@@ -14,6 +14,7 @@ import { attendanceRequired } from './domain/required.js';
 import { isUploadedBy, markMediaDeleted, removeDeletedMediaFiles, type RemovalBatch } from '../media/index.js';
 import { autoCloseAt, deriveDay, dutyIntervals, dutyStateAt, type DayEvent, type DayKind, type DutyIntervals, type EventType } from './domain/day.js';
 import { DEFAULT_LATE_RULES, monthLate, type LateKind, type LateRules } from './domain/late.js';
+import { geoReasonOf, isSelfieUploadStuck, selfieStateOf, type StoredEventFacts } from './domain/diagnostics.js';
 import { AttendanceDayModel, AttendanceEventModel, LeaveModel } from './models/attendance.model.js';
 import { weekday } from '../../core/time/index.js';
 
@@ -32,7 +33,12 @@ export const eventSchema = z.object({
   geo: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean().default(false) }).passthrough().nullable(),
   geoUnavailableReason: z.enum(['permission_denied', 'location_off', 'timeout', 'no_fix']).optional(),
   selfieMediaId: z.string().max(64).optional(),
+  // FR-ATT-016 (1.57.0): the photo was taken and is still uploading from the phone.
+  selfiePending: z.boolean().optional(),
 });
+
+/** Default of `attendance.selfiePendingAlertHours` (FR-ATT-016). */
+export const DEFAULT_SELFIE_PENDING_ALERT_HOURS = 6;
 
 async function kindOf(userId: string, date: string, shift: ShiftView, branchId: string | null): Promise<DayKind> {
   if (await LeaveModel.exists({ userId, status: 'approved', from: { $lte: date }, to: { $gte: date } })) return 'leave';
@@ -144,8 +150,11 @@ export async function recompute(user: Pick<UserView, 'id' | 'branchIds' | 'shift
   return dayView(user.id, date, doc);
 }
 
-/** FR-ATT-001/002: accept every well-formed event (idempotent by clientId); sequence anomalies are flagged, not rejected. */
-export async function recordEvent(user: AuthUser, input: z.infer<typeof eventSchema>) {
+/**
+ * FR-ATT-001/002: accept every well-formed event (idempotent by clientId); sequence anomalies are flagged, not rejected.
+ * `meta.appVersion` is the app version of the request that delivered it (FR-ATT-016).
+ */
+export async function recordEvent(user: AuthUser, input: z.infer<typeof eventSchema>, meta: { appVersion?: string | null } = {}) {
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
   const at = new Date(input.at);
@@ -176,8 +185,11 @@ export async function recordEvent(user: AuthUser, input: z.infer<typeof eventSch
       deviceTime: input.deviceTime ? new Date(input.deviceTime) : null,
       receivedAt: now,
       geo: input.geo ? { lat: input.geo.lat, lng: input.geo.lng, accuracyM: input.geo.accuracyM, mock: input.geo.mock } : null,
-      geoUnavailableReason: input.geo ? null : (input.geoUnavailableReason ?? 'no_fix'),
+      // 1.57.0 (FR-ATT-016): no reason from the app is kept as null (shown `not_reported`, an older app), no longer `no_fix`.
+      geoUnavailableReason: input.geo ? null : (input.geoUnavailableReason ?? null),
       selfieMediaId,
+      selfiePendingSince: !selfieMediaId && input.selfiePending ? now : null,
+      appVersion: meta.appVersion ?? null,
       flags: [...new Set(flags)],
     });
   } catch (e) {
@@ -206,11 +218,21 @@ export async function attachSelfie(user: AuthUser, input: z.infer<typeof attachS
   if (!ev || ev.userId !== user.id) throw notFound('attendance_event');
   if (!(await isUploadedBy(input.selfieMediaId, user.id))) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'selfieMediaId', message: 'not a photo you uploaded' }] });
   // A photo an admin deleted is not replaced from the phone's queue (FR-MED-004).
-  if (!ev.selfieMediaId && !ev.selfieDeleted) await AttendanceEventModel.updateOne({ _id: ev._id, selfieMediaId: null, selfieDeleted: null }, { $set: { selfieMediaId: input.selfieMediaId }, $pull: { flags: 'no_selfie' } });
+  // 1.57.0 (FR-ATT-016): linking ends the wait for the photo and clears the stuck flag.
+  const linked =
+    !ev.selfieMediaId &&
+    !ev.selfieDeleted &&
+    (
+      await AttendanceEventModel.updateOne(
+        { _id: ev._id, selfieMediaId: null, selfieDeleted: null },
+        { $set: { selfieMediaId: input.selfieMediaId, selfiePendingSince: null }, $pull: { flags: { $in: ['no_selfie', 'selfie_upload_stuck'] } } },
+      )
+    ).modifiedCount > 0;
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
   const day = await recompute(u, ev.businessDate as string);
   await recordChange({ entity: 'attendance_day', entityId: `${user.id}:${ev.businessDate}`, userIds: [user.id], branchId: u.branchIds[0] ?? null });
+  if (linked) await ctx().bus.emit('attendance.selfie_linked', { eventId: ev._id.toHexString(), userId: user.id, branchId: ev.branchId ?? null, businessDate: ev.businessDate });
   return day;
 }
 
@@ -229,15 +251,24 @@ export async function eventsOfDay(user: AuthUser, q: { userId: string; date: str
   if (!isIsoDate(q.date)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'date', message: 'YYYY-MM-DD' }] });
   if (!(await staffInScope(user, undefined, q.userId)).length) throw notFound('user');
   const rows = (await AttendanceEventModel.find({ userId: q.userId, businessDate: q.date }).sort({ at: 1 }).lean()) as Lean[];
+  const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : null);
   return rows.map((e) => ({
     id: e._id.toHexString(),
     type: e.type as string,
     at: (e.at as Date).toISOString(),
+    // FR-ATT-016 (1.57.0): when it reached the server, the phone clock and app version, to tell "sent late" or "old app".
+    receivedAt: iso(e.receivedAt),
+    deviceTime: iso(e.deviceTime),
+    appVersion: (e.appVersion ?? null) as string | null,
     geo: e.geo ? { lat: e.geo.lat, lng: e.geo.lng, accuracyM: e.geo.accuracyM, mock: !!e.geo.mock } : null,
+    geoUnavailableReason: geoReasonOf(e as StoredEventFacts),
     selfieMediaId: (e.selfieMediaId ?? null) as string | null,
     selfieDeleted: e.selfieDeleted ? { at: (e.selfieDeleted.at as Date).toISOString(), by: e.selfieDeleted.by as string, byName: e.selfieDeleted.byName as string } : null,
+    selfieState: selfieStateOf(e as StoredEventFacts),
+    selfiePendingSince: e.selfieMediaId || e.selfieDeleted ? null : iso(e.selfiePendingSince),
     flags: (e.flags ?? []) as string[],
     source: (e.source ?? 'app') as string,
+    correction: e.correction ? { by: e.correction.by as string, reason: e.correction.reason as string, replacesEventId: (e.correction.replacesEventId ?? null) as string | null } : null,
     replaced: !!e.replacedBy,
   }));
 }
@@ -525,6 +556,41 @@ export async function autoClose(): Promise<number> {
     await recordChange({ entity: 'attendance_day', entityId: `${d.userId}:${d.businessDate}`, userIds: [d.userId], branchId: d.branchId });
     await ctx().bus.emit('attendance.auto_closed', { userId: d.userId, branchId: d.branchId, businessDate: d.businessDate });
     n++;
+  }
+  return n;
+}
+
+/**
+ * FR-ATT-016 (1.57.0): photos the phone announced (`selfiePending`) and did not deliver within
+ * `attendance.selfiePendingAlertHours` get the flag `selfie_upload_stuck` and one inbox item for the branch office.
+ * The flag is set with a guard, so each event alerts once even when two runs overlap.
+ */
+export async function flagStuckSelfies(): Promise<number> {
+  const hours = (await getSetting<number>('attendance.selfiePendingAlertHours', null)) ?? DEFAULT_SELFIE_PENDING_ALERT_HOURS;
+  if (!(hours > 0)) return 0;
+  const now = ctx().clock.now();
+  const cutoff = new Date(now.getTime() - hours * 3_600_000);
+  const rows = (await AttendanceEventModel.find({ selfiePendingSince: { $ne: null, $lte: cutoff }, selfieMediaId: null, selfieDeleted: null, flags: { $ne: 'selfie_upload_stuck' } })
+    .limit(500)
+    .lean()) as Lean[];
+  let n = 0;
+  for (const e of rows) {
+    if (!isSelfieUploadStuck(e.selfiePendingSince as Date, now, hours)) continue;
+    const r = await AttendanceEventModel.updateOne({ _id: e._id, selfieMediaId: null, flags: { $ne: 'selfie_upload_stuck' } }, { $addToSet: { flags: 'selfie_upload_stuck' } });
+    if (!r.modifiedCount) continue;
+    n++;
+    const u = await getUser(e.userId as string);
+    if (u) await recompute(u, e.businessDate as string);
+    await recordChange({ entity: 'attendance_day', entityId: `${e.userId}:${e.businessDate}`, userIds: [e.userId as string], branchId: e.branchId ?? null });
+    await ctx().bus.emit('attendance.selfie_upload_stuck', {
+      eventId: e._id.toHexString(),
+      userId: e.userId,
+      userName: u ? u.name.en || u.name.bn || u.employeeCode : '',
+      branchId: e.branchId ?? null,
+      businessDate: e.businessDate,
+      type: e.type,
+      pendingSince: (e.selfiePendingSince as Date).toISOString(),
+    });
   }
   return n;
 }

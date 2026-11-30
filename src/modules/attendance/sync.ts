@@ -6,8 +6,8 @@ export const syncMutations: SyncMutationDef[] = [
   {
     entity: 'attendance_event',
     permission: 'attendance.record',
-    apply: async (user, payload) => {
-      const r = await s.recordEvent(user, parse(s.eventSchema, payload));
+    apply: async (user, payload, m) => {
+      const r = await s.recordEvent(user, parse(s.eventSchema, payload), { appVersion: m.meta.appVersion });
       return { entityId: `${r.body.userId}:${r.body.businessDate}`, replayed: r.statusCode === 200, status: r.body.status };
     },
   },

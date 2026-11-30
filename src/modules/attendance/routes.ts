@@ -8,7 +8,7 @@ const branchId = z.string().max(64).optional();
 
 export const attendanceRoutes = defineRoutes((r) => {
   r.post('/attendance/events', { access: perm('attendance.record') }, async (req, reply) => {
-    const res = await s.recordEvent(requireUser(req), parse(s.eventSchema, req.body));
+    const res = await s.recordEvent(requireUser(req), parse(s.eventSchema, req.body), { appVersion: requestMeta(req).appVersion });
     reply.code(res.statusCode);
     return res.body;
   });

@@ -40,6 +40,15 @@ const RAISE: Raise[] = [
   { event: 'customer.location.proposed', type: 'location.proposal', id: (p) => str(p.proposalId), entity: 'customer', summary: () => t('লোকেশন প্রস্তাব অনুমোদনের অপেক্ষায়', 'Location proposal waiting for approval'), link: () => '/location-proposals' },
   { event: 'promise.broken', type: 'promise.broken', id: (p) => str(p.promiseId), entity: 'promise', summary: () => t('প্রতিশ্রুতি রক্ষা হয়নি', 'Promise broken'), link: (p) => `/customers/${str(p.customerId)}` },
   { event: 'attendance.absent', type: 'attendance.absent', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: (p) => t(`${str(p.businessDate)} তারিখে অনুপস্থিত`, `Absent on ${str(p.businessDate)}`), link: (p) => `/attendance?userId=${str(p.userId)}` },
+  // 1.57.0 (FR-ATT-016): the phone said a photo was taken but it never arrived; one item per event, closed when it arrives.
+  {
+    event: 'attendance.selfie_upload_stuck',
+    type: 'attendance.selfie_upload_stuck',
+    id: (p) => str(p.eventId),
+    entity: 'user',
+    summary: (p) => t(`${str(p.userName)}: ${str(p.businessDate)} তারিখের হাজিরার ছবি ফোন থেকে আসেনি`, `${str(p.userName)}: attendance photo of ${str(p.businessDate)} has not arrived from the phone`),
+    link: (p) => `/attendance?userId=${str(p.userId)}&date=${str(p.businessDate)}`,
+  },
   { event: 'location.mock_detected', type: 'location.mock', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: (p) => t(`${str(p.businessDate)} তারিখে নকল GPS ধরা পড়েছে`, `Mock GPS detected on ${str(p.businessDate)}`), link: (p) => `/location/history?userId=${str(p.userId)}&date=${str(p.businessDate)}` },
   { event: 'location.tracking_lost', type: 'location.tracking_lost', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: () => t('ডিউটিতে থাকা অবস্থায় ট্র্যাকিং বন্ধ', 'Tracking stopped while on duty'), link: (p) => `/location/latest?userId=${str(p.userId)}` },
   { event: 'leave.requested', type: 'leave.requested', id: (p) => str(p.leaveId), entity: 'leave_request', summary: () => t('ছুটির আবেদন অপেক্ষমাণ', 'Leave request pending'), link: () => '/leave-requests?status=pending' },
@@ -79,6 +88,7 @@ const RESOLVE: [string, string, (p: P) => string][] = [
   ['task.cancelled', 'task.resolve_requested', (p) => str(p.taskId)],
   ['place.move_decided', 'place.move_request', (p) => `${str(p.placeId)}:${str(p.requestClientId)}`],
   ['request.top_cleared', 'request.important', (p) => str(p.requestId)],
+  ['attendance.selfie_linked', 'attendance.selfie_upload_stuck', (p) => str(p.eventId)],
 ];
 
 export const CONSUMED_EVENTS = [...new Set([...RAISE.map((r) => r.event), ...RESOLVE.map((r) => r[0])])];

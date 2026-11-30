@@ -24,7 +24,7 @@ export const manifest: ModuleManifest = {
     { key: 'leave.request', description: { en: 'Request leave', bn: 'ছুটির আবেদন' }, defaults: { field_staff: true } },
   ],
   routes: attendanceRoutes,
-  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled'], consumes: [] },
+  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled', 'attendance.selfie_upload_stuck', 'attendance.selfie_linked'], consumes: [] },
   settings: [
     { key: 'attendance.overtimeAfterMin', type: 'int', default: 30, branchOverridable: true, exposeToApp: true, description: 'FR-ATT-011 work past the shift end counts as overtime only from this many minutes (work on a weekly off day or holiday always counts)' },
     // Deprecated in 1.55.0 (ADR-073): still listed and sent to apps so older clients keep reading it; no longer used.
@@ -33,14 +33,24 @@ export const manifest: ModuleManifest = {
     { key: 'attendance.smallLatesPerAbsent', type: 'int', default: 3, schema: z.number().int().min(0).max(31), branchOverridable: false, exposeToApp: true, description: 'FR-ATT-015 this many small lates in a month count as one absent day (leftovers do not carry over); 0 turns it off; 0..31' },
     { key: 'attendance.bigLateIsHalfDay', type: 'bool', default: true, branchOverridable: false, exposeToApp: true, description: 'FR-ATT-015 a big late day is a half duty day (0.5 day deducted); off: no big tier, every late is small' },
     { key: 'attendance.selfieRequired', type: 'bool', default: true, branchOverridable: true, exposeToApp: true, description: 'FR-ATT-001 master switch: a front-camera photo is required at the events listed in attendance.selfieEvents (a missing photo is flagged, not rejected)' },
+    {
+      key: 'attendance.selfiePendingAlertHours',
+      type: 'int',
+      default: s.DEFAULT_SELFIE_PENDING_ALERT_HOURS,
+      schema: z.number().int().min(0).max(72),
+      branchOverridable: false,
+      exposeToApp: false,
+      description: 'FR-ATT-016 (1.57.0) a photo the app announced (selfiePending) and has not uploaded after this many hours is flagged selfie_upload_stuck with one inbox item for the branch office; 0 = off; 0..72',
+    },
     { key: 'attendance.selfieEvents', type: 'json', default: [...s.DEFAULT_SELFIE_EVENTS], branchOverridable: true, exposeToApp: true, description: 'FR-ATT-001 which attendance events need a photo: any of work_in, break_start, break_end, work_out (default since 1.36.0: work_in and work_out only, no photo at breaks)' },
   ],
   jobs: [
     { name: 'attendance.auto-close', schedule: '*/15 * * * *', handler: async () => void (await s.autoClose()) },
     { name: 'attendance.finalize', schedule: '15 0 * * *', handler: async () => void (await s.finalize()) },
+    { name: 'attendance.selfie-stuck', schedule: '*/15 * * * *', handler: async () => void (await s.flagStuckSelfies()) },
   ],
   notificationTypes: [{ type: 'attendance.auto_closed' }, { type: 'leave.decided' }],
-  inboxTypes: [{ type: 'attendance.absent', severity: 'low' }, { type: 'leave.requested', severity: 'low' }],
+  inboxTypes: [{ type: 'attendance.absent', severity: 'low' }, { type: 'leave.requested', severity: 'low' }, { type: 'attendance.selfie_upload_stuck', severity: 'low' }],
   syncEntities: [
     {
       entity: 'attendance_day',
@@ -71,5 +81,7 @@ export const manifest: ModuleManifest = {
       { collection: 'leave_requests', key: { userId: 1, from: 1 } },
       { collection: 'leave_requests', key: { branchId: 1, status: 1, createdAt: -1 } },
     ]),
+    // FR-ATT-016 (1.57.0): the selfie-stuck job looks for photos still awaited.
+    indexMigration('20261130-0001-attendance-selfie-pending-index', [{ collection: 'attendance_events', key: { selfiePendingSince: 1 } }]),
   ],
 };

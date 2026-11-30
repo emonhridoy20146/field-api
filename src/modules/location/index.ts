@@ -1,2 +1,2 @@
 /** Public API of the location module. */
-export { fieldStatsByUser } from './service.js';
+export { fieldStatsByUser, heartbeatStateOf } from './service.js';

@@ -12,6 +12,21 @@ const stateSchema = new Schema(
     pendingReported: { type: Number, default: 0 },
     lastError: { type: String, default: null },
     appVersion: { type: String, default: null },
+    // FR-ATT-016 (1.57.0): last sync call of any kind, and the latest state the phone reported about itself.
+    lastSeenAt: { type: Date, default: null },
+    deviceState: {
+      type: {
+        outboxPending: Number,
+        mediaPending: Number,
+        mediaFailed: Number,
+        locationPermission: String,
+        gpsOn: Boolean,
+        batteryOptimized: Boolean,
+        reportedAt: Date,
+        _id: false,
+      },
+      default: null,
+    },
   },
   { collection: 'device_sync_state', versionKey: false },
 );

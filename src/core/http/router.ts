@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { AppError } from '../errors/index.js';
+import { parseClientHeader } from './index.js';
 import { ctx } from '../context/index.js';
 import type { AuthUser } from '../security/types.js';
 import type { RoutePluginOptions } from '../module/types.js';
@@ -122,5 +123,7 @@ export const requestMeta = (req: FastifyRequest) => ({
   requestId: String(req.id),
   deviceId: (req.headers['x-device-id'] as string | undefined) ?? req.user?.deviceId ?? null,
   userAgent: (req.headers['user-agent'] as string | undefined) ?? null,
+  // 1.57.0 (FR-ATT-016): the staff app version that delivered the request, stored on attendance events and sync state.
+  appVersion: parseClientHeader(req.headers['x-client'] as string | undefined)?.version ?? null,
 });
 export type RequestMeta = ReturnType<typeof requestMeta>;

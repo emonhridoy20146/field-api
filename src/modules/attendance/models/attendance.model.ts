@@ -13,6 +13,10 @@ const eventSchema = new Schema(
     geo: { type: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, _id: false }, default: null },
     geoUnavailableReason: { type: String, default: null },
     selfieMediaId: { type: String, default: null },
+    // FR-ATT-016 (1.57.0): the app said the photo was taken and is uploading; cleared when it is linked.
+    selfiePendingSince: { type: Date, default: null },
+    // FR-ATT-016 (1.57.0): staff app version that delivered the event (X-Client); null for system / correction events.
+    appVersion: { type: String, default: null },
     // FR-MED-004 (1.37.0): an admin deleted the photo; the log replaces it ("Deleted by admin <byName> · <at>").
     selfieDeleted: { type: { at: Date, by: String, byName: String, mediaId: String, _id: false }, default: null },
     source: { type: String, enum: ['app', 'correction', 'system'], default: 'app' },
