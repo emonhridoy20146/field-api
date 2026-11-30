@@ -15,6 +15,8 @@ export interface Ports {
   permissions?: (user: AuthUser) => Promise<Set<string>>;
   flagEnabled?: (key: string, user: AuthUser | null) => Promise<boolean>;
   minAppVersion?: () => Promise<string>;
+  /** ADR-078: which push sender is installed, for /system/health. */
+  pushProvider?: () => 'fcm' | 'log';
 }
 
 export interface AppContext {

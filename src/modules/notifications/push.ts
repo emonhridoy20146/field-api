@@ -1,4 +1,6 @@
 import { ctx } from '../../core/context/index.js';
+import type { Config } from '../../core/config/index.js';
+import { FcmPushSender, parseServiceAccount, type FcmFetch } from './fcm.js';
 
 export interface PushMessage {
   type: string;
@@ -45,3 +47,27 @@ export const pushSender = () => sender;
 export const setPushSender = (s: PushSender) => {
   sender = s;
 };
+
+export type PushProvider = 'fcm' | 'log';
+let provider: PushProvider = 'log';
+export const pushProvider = () => provider;
+
+/**
+ * ADR-078: FCM when FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_JSON are both set and the JSON is usable, else the log
+ * sender (a warning names which setting is wrong, never its value). Called once at startup from the manifest init.
+ */
+export function pushSenderFromConfig(c: Pick<Config, 'FCM_PROJECT_ID' | 'FCM_SERVICE_ACCOUNT_JSON'>, now: () => Date, fetch?: FcmFetch): { sender: PushSender; provider: PushProvider } {
+  if (!c.FCM_PROJECT_ID || !c.FCM_SERVICE_ACCOUNT_JSON) return { sender: new LogPushSender(), provider: 'log' };
+  const account = parseServiceAccount(c.FCM_SERVICE_ACCOUNT_JSON);
+  if (!account) {
+    ctx().logger.warn('FCM_SERVICE_ACCOUNT_JSON is not a service-account JSON (client_email, private_key): push is only logged');
+    return { sender: new LogPushSender(), provider: 'log' };
+  }
+  return { sender: new FcmPushSender({ projectId: c.FCM_PROJECT_ID, account, now, ...(fetch ? { fetch } : {}) }), provider: 'fcm' };
+}
+
+export function installPushSenderFromConfig(): void {
+  const chosen = pushSenderFromConfig(ctx().config, () => ctx().clock.now());
+  sender = chosen.sender;
+  provider = chosen.provider;
+}
