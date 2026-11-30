@@ -15,6 +15,8 @@ import { decimalToPoisha, poishaToDecimal } from '../../../core/money/index.js';
 import type {
   ConflictCode,
   CustomerPage,
+  ErpChangeEvent,
+  ErpChangePage,
   ErpBranch,
   ErpCustomer,
   ErpEmployee,
@@ -731,4 +733,64 @@ export function mapPaymentError(status: number, body: unknown, retryAfter: strin
     message: b.message ?? `ERP ${status}`,
     details: b.error?.details ?? {},
   };
+}
+
+// ---------------- change notices (1.56.0, ADR-074, ASSUMPTION E-27) ----------------
+
+/**
+ * One ERP change notice. The webhook body is camelCase (`customerId`, `salesInvoiceId`, …, as agreed with the ERP
+ * session 2026-11-30); the change list may use Laravel's snake_case, so both spellings are read. Unknown fields are
+ * ignored. Returns null when there is no usable id or type.
+ */
+const changeEvent = z
+  .object({
+    id: id.optional(),
+    event_id: id.optional(),
+    type: z.string().max(60).optional(),
+    event: z.string().max(60).optional(),
+    occurredAt: str,
+    occurred_at: str,
+    customerId: optId,
+    customer_id: optId,
+    salesInvoiceId: optId,
+    sales_invoice_id: optId,
+    paymentId: optId,
+    payment_id: optId,
+    employeeId: optId,
+    employee_id: optId,
+    branchId: optId,
+    branch_id: optId,
+  })
+  .passthrough();
+
+export function mapChangeEvent(raw: unknown): ErpChangeEvent | null {
+  const r = changeEvent.safeParse(raw);
+  if (!r.success) return null;
+  const v = r.data;
+  const eventId = v.id ?? v.event_id;
+  const type = v.type ?? v.event;
+  if (!eventId || eventId.length > 100 || !type) return null;
+  return {
+    eventId,
+    type,
+    occurredAt: v.occurredAt ?? v.occurred_at ?? null,
+    erpCustomerId: v.customerId ?? v.customer_id ?? null,
+    erpInvoiceId: v.salesInvoiceId ?? v.sales_invoice_id ?? null,
+    erpPaymentId: v.paymentId ?? v.payment_id ?? null,
+    erpEmployeeId: v.employeeId ?? v.employee_id ?? null,
+    erpBranchId: v.branchId ?? v.branch_id ?? null,
+  };
+}
+
+/** `GET /changes` → `{ data: [notice…], meta: { next | next_since } }`; a notice that cannot be read is dropped. */
+export function mapChangePage(raw: unknown): ErpChangePage {
+  const b = z
+    .object({
+      data: z.array(z.unknown()).default([]),
+      meta: z.object({ next: optId, next_since: optId }).passthrough().nullable().optional(),
+    })
+    .passthrough()
+    .parse(raw ?? {});
+  const items = b.data.map(mapChangeEvent).filter((e): e is ErpChangeEvent => e !== null);
+  return { items, next: b.meta?.next ?? b.meta?.next_since ?? null };
 }

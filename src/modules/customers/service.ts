@@ -7,13 +7,13 @@ import { classifyCoords, haversineM, parseBbox, type LatLng } from '../../core/g
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import { formatBdt } from '../../core/money/index.js';
 import { businessDate, diffDays } from '../../core/time/index.js';
-import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
+import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
-import { getBranches, getByErpBranchId } from '../branches/index.js';
+import { getBranch, getBranches, getByErpBranchId } from '../branches/index.js';
 import { getUsers } from '../users/index.js';
 import { getSetting } from '../settings/index.js';
-import { refreshCustomer as erpRefresh, ErpUnavailableError, type ErpCustomer } from '../erp-gateway/index.js';
+import { fetchCustomerFresh, refreshCustomer as erpRefresh, ErpUnavailableError, type ErpCustomer, type SyncTargetResolver } from '../erp-gateway/index.js';
 import { badges, deriveCustomer, isBadTag, payState, worstPayState, worstStatus, type CustomerStatus, type PayState } from './domain/status.js';
 import { MAX_EXTRA_PHONES, mergePhones, normalizeMobile, planAdd, type ExtraPhone, type PhoneInput } from './domain/phones.js';
 import { paidThisMonthFilter, type PaidThisMonth } from './domain/paid-month.js';
@@ -298,8 +298,11 @@ function derivedFor(plans: ErpCustomer['plans'], date: string) {
   return { ...d, computedFor: date };
 }
 
-/** Upsert one customer from an ERP sync event. Emits balance_cleared and change-feed entries. */
-export async function upsertFromErp(c: ErpCustomer, fetchedAt: Date): Promise<string | null> {
+/**
+ * Upsert one customer from an ERP sync event. Emits balance_cleared and change-feed entries. `nudge` (1.56.0, the
+ * ERP pushed this change): also `customer.erp_changed`, so the phones holding the customer pull now.
+ */
+export async function upsertFromErp(c: ErpCustomer, fetchedAt: Date, opts: { nudge?: boolean } = {}): Promise<string | null> {
   const branch = await getByErpBranchId(c.erpBranchId);
   if (!branch) {
     ctx().logger.warn({ erpBranchId: c.erpBranchId }, 'customer for unknown branch skipped');
@@ -367,6 +370,9 @@ export async function upsertFromErp(c: ErpCustomer, fetchedAt: Date): Promise<st
   // Moved to another branch: the old branch's devices drop it (their loader finds it out of scope).
   if (prev?.branchId && prev.branchId !== branch.id) feed.push(await customerFeed(id, prev.branchId, [], { reason: 'out_of_scope' }));
   await recordChanges(feed);
+  // Who holds it = who the feed entry reaches: the assignee, and the branch's devices where staff see it whole.
+  if (opts.nudge)
+    await ctx().bus.emit('customer.erp_changed', { customerId: id, branchId: branch.id, assigneeId: doc.fos?.assigneeId ?? null, fanoutBranchId: feed[0]!.fanoutBranchId ?? null });
   return id;
 }
 
@@ -1421,6 +1427,36 @@ export async function map(
 }
 
 // ---------------- on-demand refresh (FR-ERP-003) ----------------
+
+/**
+ * 1.56.0 (FR-ERP-012): `GET /customers/{id}?fresh=true`. Scope first (404 as always), then a live ERP fetch of at most
+ * `erp.freshFetchTimeoutSec`; when the ERP is slow or down the cached copy is answered with its `erpFetchedAt`.
+ */
+export async function detailFresh(user: AuthUser, id: string) {
+  const c = await loadInScope(user, id);
+  const r = await fetchCustomerFresh(c.erpCustomerId as string);
+  const d = (await detail(user, id)) as Record<string, unknown> & { erpFetchedAt?: string | null };
+  const erpFetchedAt = d.erpFetchedAt ?? null;
+  const freshness =
+    r === 'fresh'
+      ? { source: 'erp' as const, erpFetchedAt }
+      : { source: 'cache' as const, reason: r === 'timeout' ? ('timeout' as const) : r === 'not_found' ? ('not_in_erp' as const) : ('erp_unavailable' as const), erpFetchedAt };
+  return { ...d, freshness };
+}
+
+/**
+ * 1.56.0: the admin's force sync of one branch or one customer (`POST /system/erp-sync`). Resolves the FOS id to the
+ * ERP id under the caller's scope; out of scope or unknown → 404 (registered with erp-gateway from init).
+ */
+export const resolveSyncTarget: SyncTargetResolver = async (user, q) => {
+  if (q.customerId) {
+    const c = await loadInScope(user, q.customerId);
+    return { kind: 'customer', erpCustomerId: c.erpCustomerId as string };
+  }
+  const b = q.branchId && canSeeBranch(user, q.branchId) ? await getBranch(q.branchId) : null;
+  if (!b) throw notFound('branch');
+  return { kind: 'branch', erpBranchId: b.erpBranchId };
+};
 
 export async function refresh(user: AuthUser, id: string) {
   const c = await loadInScope(user, id);

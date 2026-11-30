@@ -145,6 +145,7 @@ Key columns: `id, invoice_number (nullable until first payment for some flows), 
 | E-24 | Phone format `01XXXXXXXXX` | 96 % clean, 4 % messy text | changed — mapper normalizes |
 | E-25 | Bangla name stored | No | changed — `name.bn = name.en` until FOS stores one |
 | E-26 | Read load ~1 rps OK | Small data (3 k customers); one full read ≈ 1,441 buyers | likely fine |
+| E-27 | ERP change list and webhook (1.56.0, ADR-074, ERP side built separately) | ASSUMPTION: `GET /changes?since=<event id>&limit=` answers `{ data: [event…], meta: { next \| next_since } }` with the webhook's event shape (camelCase or snake_case), events after `since` in id order, 404 while disabled; the webhook sends `customerId` on every customer/invoice/payment/schedule event | open — confirm with the ERP session; without `customerId` FOS waits for the delta sync |
 
 ## 4. What this means for our three apps (all built in field-api contract 1.13.0)
 

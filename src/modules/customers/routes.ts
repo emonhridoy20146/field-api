@@ -92,6 +92,7 @@ const decisionBody = z.object({ decision: z.enum(['approve', 'reject']), reason:
 const proposalsQuery = z.object({ branchId: z.string().max(64).optional(), status: z.enum(['pending', 'approved', 'rejected']).optional() });
 
 const idOf = (req: { params: unknown }) => (req.params as { id: string }).id;
+const freshQuery = z.object({ fresh: z.enum(['true', 'false']).transform((v) => v === 'true').optional() });
 const VIEW = perm('customer.view');
 
 export const customerRoutes = defineRoutes((r) => {
@@ -102,7 +103,10 @@ export const customerRoutes = defineRoutes((r) => {
     return s.list(requireUser(req), { ...q, near });
   });
   r.get('/customers/map', { access: VIEW }, async (req) => s.map(requireUser(req), parse(mapQuery, req.query)));
-  r.get('/customers/:id', { access: VIEW }, async (req) => s.detail(requireUser(req), idOf(req)));
+  // 1.56.0 (FR-ERP-012): fresh=true fetches the customer from the ERP first (pull-to-refresh on the customer page).
+  r.get('/customers/:id', { access: VIEW }, async (req) =>
+    parse(freshQuery, req.query).fresh ? s.detailFresh(requireUser(req), idOf(req)) : s.detail(requireUser(req), idOf(req)),
+  );
   r.get('/customers/:id/timeline', { access: VIEW }, async (req) => {
     const q = parse(pageQuery, req.query);
     return s.timeline(requireUser(req), idOf(req), q.limit, q.cursor);

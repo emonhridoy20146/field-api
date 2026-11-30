@@ -14,6 +14,7 @@ import { attendanceRequired } from '../attendance/index.js';
 import { cashPositionOf } from '../cash/index.js';
 import { myTarget } from '../targets/index.js';
 import { getUsers } from '../users/index.js';
+import { freshPull } from '../erp-gateway/index.js';
 import { DeviceSyncStateModel } from './models/sync.model.js';
 
 const now = () => ctx().clock.now();
@@ -59,8 +60,11 @@ async function envelope(user: AuthUser) {
 
 // ---------------- pull (FR-SYNC-001) ----------------
 
-export async function pull(user: AuthUser, q: { cursor: string; limit: number }) {
+export async function pull(user: AuthUser, q: { cursor: string; limit: number; fresh?: boolean | undefined }) {
   const since = parseCursor(q.cursor);
+  // 1.56.0 (FR-ERP-012): pull-to-refresh runs a short ERP sync first (skipped when recent; never fails the pull).
+  // Done before reading the feed so the customers it brings are in this page.
+  const erpSync = q.fresh ? await freshPull() : undefined;
   const { head, floor } = await feedBounds();
   // A cursor ahead of the feed (database restored), behind the retained window (30-day TTL) or below a resync floor
   // (taken before the server widened the scope, e.g. ADR-038) cannot be continued: the device takes a fresh snapshot.
@@ -97,7 +101,7 @@ export async function pull(user: AuthUser, q: { cursor: string; limit: number })
   // When the page is the tail, jump to the feed head so other users' changes are not rescanned.
   const next = hasMore ? page[page.length - 1]!.seq : head;
   await touchState(user, { lastPullSeq: next, lastPullAt: now() });
-  return { changes, nextCursor: cursorOf(next), hasMore, ...(await envelope(user)) };
+  return { changes, nextCursor: cursorOf(next), hasMore, ...(erpSync ? { erpSync } : {}), ...(await envelope(user)) };
 }
 
 // ---------------- bootstrap (FR-SYNC-006) ----------------

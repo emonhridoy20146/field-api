@@ -108,6 +108,10 @@ Since 1.54.0 (FR-PRM-007, ADR-072): `fos.promiseCycle` (null = no promise) = `{ 
 
 ### erp_sync_state
 `{ _id: 'customers:branch:6731…', cursor, lastSuccessAt, lastErrorAt, lastError, consecutiveFailures, lagSec, resume? }`. 1.17.0: `resume: { cursor, since, serverTime }` is set while a budgeted pull (the manual sync) stopped mid-branch; the next run continues there and only then moves `cursor`. A second document `{ _id: 'manual-sync', lockedUntil }` is the lock of the "Sync from ERP" button. Both are optional (no migration). 1.44.0 (ADR-056): `resume` is saved after every page of any pull (`cursor` = the page being worked on, `null` for the first) and gains `done: [erpCustomerId]` (customers of that page already handled); `lastSkipped: [{ erpCustomerId, error }]` (≤ 50) lists the rows of the branch the mapper could not read on the last run. `scope` = the `erp.customerScope` the watermark was made with (absent = `receivables`); `resume.scope` likewise; a different setting makes the branch start over (ADR-057). `plans[].kind` may be `cash` (no schedule, `completed`/`closed`). Optional fields, no migration.
+1.56.0 (ADR-074), three more optional documents: `{ _id: 'delta-run', lastRunAt, lastPartial }` (when a full delta sync last ended; pull-to-refresh age check), `{ _id: 'changes', cursor, supported, checkedAt, lastSuccessAt, lastError, lastErrorAt, consecutiveFailures }` (ERP change list: `cursor` = last event id handled, `supported: false` = the ERP answered 404, asked again after an hour), `{ _id: 'webhook', lastReceivedAt, lastEventType }`. The `manual-sync` lock is shared by the button, queued runs and pull-to-refresh.
+
+### erp_webhook_events (1.56.0, ADR-074)
+`{ _id: <ERP event id>, type, erpCustomerId|null, status: 'received'|'applied'|'queued'|'ignored', receivedAt, expiresAt }` · `{ expiresAt: 1 }` TTL 0 (kept 7 days, migration `erp-gateway/20261130-0001-erp-webhook-events-ttl`). Ids only, never money or names; the `_id` makes a repeated event a no-op.
 
 ## 4. Field operations
 

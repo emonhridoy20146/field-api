@@ -36,6 +36,8 @@ const schema = z
     ERP_API_TOKEN_NEXT: z.string().optional(),
     ERP_MODE: z.enum(['live', 'record_only', 'mock']).default('mock'),
     ERP_TIMEOUT_MS: z.coerce.number().int().positive().default(10000),
+    // 1.56.0 (ADR-074): shared secret of the ERP webhook (POST /erp/webhook). Unset = the webhook is off (404).
+    ERP_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(32, 'at least 32 characters').optional()),
     S3_ENDPOINT: z.string().optional(),
     S3_REGION: z.string().default('auto'),
     S3_BUCKET_MEDIA: z.string().default('fos-media'),

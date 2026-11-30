@@ -73,6 +73,8 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
   app.removeContentTypeParser('application/json');
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
     const text = typeof body === 'string' ? body : body.toString('utf8');
+    // 1.56.0: kept for signature checks (ERP webhook HMAC over the exact text received).
+    req.rawBody = text;
     if (text.trim() === '') return done(null, undefined);
     defaultJson(req, text, done);
   });
@@ -80,6 +82,7 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
   app.decorateRequest('user', null);
   app.decorateRequest('authError', null);
   app.decorateRequest('perms', null);
+  app.decorateRequest('rawBody', null);
 
   // admin-web is served from its own origin. @fastify/cors allows only GET, HEAD
   // and POST by default, so list every method the routes use, or the browser's

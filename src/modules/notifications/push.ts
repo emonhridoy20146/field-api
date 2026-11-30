@@ -5,6 +5,13 @@ export interface PushMessage {
   title: string;
   body: string;
   data: Record<string, string>;
+  /**
+   * 1.56.0 (ADR-074): send as an FCM data-only message (no notification shown; the app acts on `data`), e.g. the
+   * `sync` nudge. The provider sends no title/body for it.
+   */
+  dataOnly?: boolean;
+  /** FCM collapse key: newer messages with the same key replace older undelivered ones. */
+  collapseKey?: string;
 }
 
 /**

@@ -1,5 +1,4 @@
 import { ctx } from '../../core/context/index.js';
-import { AppError } from '../../core/errors/index.js';
 import { outboxCounts, setOutboxPaused, type OutboxResult } from '../../core/events/outbox.js';
 import { getSetting } from '../settings/index.js';
 import { LaravelErpClient } from './client/laravel-client.js';
@@ -72,9 +71,12 @@ export async function syncBranches(): Promise<number> {
   }
 }
 
-/** Emit one customer to consumers (customers module upserts the read model). */
-export async function publishCustomer(customer: ErpCustomer, opts: { reconcile?: boolean } = {}): Promise<void> {
-  await ctx().bus.emit('erp.customer.synced', { customer, fetchedAt: ctx().clock.now(), reconcile: !!opts.reconcile });
+/**
+ * Emit one customer to consumers (customers module upserts the read model). `nudge` (1.56.0): the change came from
+ * the ERP pushing it (webhook, change list), so the phones holding the customer are told to pull now.
+ */
+export async function publishCustomer(customer: ErpCustomer, opts: { reconcile?: boolean; nudge?: boolean } = {}): Promise<void> {
+  await ctx().bus.emit('erp.customer.synced', { customer, fetchedAt: ctx().clock.now(), reconcile: !!opts.reconcile, nudge: !!opts.nudge });
 }
 
 interface SyncResume {
@@ -114,12 +116,14 @@ function logSkipped(erpBranchId: string, rows: PageSkip[]) {
  * - a page that answers with the same cursor again ends the branch instead of looping.
  */
 export async function deltaSync(
-  opts: { budgetMs?: number } = {},
+  opts: { budgetMs?: number; erpBranchIds?: string[] } = {},
 ): Promise<{ customers: number; branches: number; partial: boolean; skipped: number; failedBranches: number }> {
   const startedAtMs = ctx().clock.now().getTime();
   const overBudget = () => opts.budgetMs !== undefined && ctx().clock.now().getTime() - startedAtMs >= opts.budgetMs;
-  const branches = await erpClient().listBranches();
-  await ctx().bus.emit('erp.branches.synced', { branches });
+  const all = await erpClient().listBranches();
+  await ctx().bus.emit('erp.branches.synced', { branches: all });
+  // 1.56.0: the admin's force sync of one branch (same watermark and resume state as the full run).
+  const branches = opts.erpBranchIds ? all.filter((b) => opts.erpBranchIds!.includes(b.erpBranchId)) : all;
   const scope = await customerScope();
   let total = 0;
   let skipped = 0;
@@ -212,37 +216,6 @@ export async function deltaSync(
 }
 
 /**
- * 1.17.0 (owner request 2026-11-18): the admin panel's "Sync from ERP" button. One run at a time (a Mongo lock, so it
- * also holds across serverless instances); a run is cut at `budgetMs` and the answer says `partial: true`, so the
- * button calls again until it is false. ERP unreachable → `ERP_UNAVAILABLE`.
- */
-export async function manualSync(budgetMs: number) {
-  const now = ctx().clock.now();
-  const lockUntil = new Date(now.getTime() + budgetMs + 20_000);
-  try {
-    const got = await ErpSyncStateModel.findOneAndUpdate(
-      { _id: 'manual-sync', $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
-      { $set: { lockedUntil: lockUntil } },
-      { upsert: true, new: true },
-    ).lean();
-    if (!got) throw new AppError('RATE_LIMITED', { reason: 'SYNC_RUNNING', retryAfterSec: 10 });
-  } catch (e) {
-    // upsert collides with the existing locked document (duplicate _id) → somebody else is syncing
-    if (e instanceof AppError) throw e;
-    throw new AppError('RATE_LIMITED', { reason: 'SYNC_RUNNING', retryAfterSec: 10 });
-  }
-  const t0 = ctx().clock.now().getTime();
-  try {
-    const out = await deltaSync({ budgetMs });
-    return { ...out, durationMs: ctx().clock.now().getTime() - t0, finishedAt: ctx().clock.now().toISOString() };
-  } catch (e) {
-    throw new AppError('ERP_UNAVAILABLE', { reason: e instanceof Error ? e.message.slice(0, 120) : 'unknown' });
-  } finally {
-    await ErpSyncStateModel.updateOne({ _id: 'manual-sync' }, { $set: { lockedUntil: null } });
-  }
-}
-
-/**
  * Nightly full reconcile: catches missed deltas and marks ERP-missing customers (never deletes).
  * 1.44.0: one branch failing no longer stops the others; a row the mapper could not read still counts as seen (it
  * is in the ERP), and when such a row has no id the branch marks nobody missing.
@@ -287,9 +260,9 @@ export async function listErpEmployees() {
   return { items: rows.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name)) };
 }
 
-export async function refreshCustomer(erpCustomerId: string): Promise<ErpCustomer | null> {
+export async function refreshCustomer(erpCustomerId: string, opts: { nudge?: boolean } = {}): Promise<ErpCustomer | null> {
   const c = await erpClient().getCustomer(erpCustomerId, { scope: await customerScope() });
-  if (c) await publishCustomer(c);
+  if (c) await publishCustomer(c, { nudge: !!opts.nudge });
   return c;
 }
 

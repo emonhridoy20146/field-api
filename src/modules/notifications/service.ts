@@ -77,6 +77,32 @@ export async function notify(input: NotifyInput): Promise<number> {
   return userIds.length;
 }
 
+// ---------------- sync nudge (1.56.0, FR-ERP-010, ADR-074) ----------------
+
+/**
+ * The ERP pushed a change to a customer: a data-only push `{ type: sync }` to the phones that hold it (assignee, and
+ * the branch's field staff where staff see the whole branch), so the app pulls now. Not stored, not a notification
+ * the user sees, so quiet hours do not apply. Best effort: the change is in the feed either way.
+ */
+export async function syncNudge(p: { customerId: string; assigneeId: string | null; fanoutBranchId: string | null }): Promise<number> {
+  try {
+    const ids = new Set<string>(p.assigneeId ? [p.assigneeId] : []);
+    if (p.fanoutBranchId) for (const u of await listByRole(['field_staff'], [p.fanoutBranchId])) ids.add(u.id);
+    if (!ids.size) return 0;
+    const tokens = await pushTokensFor([...ids]);
+    if (!tokens.length) return 0;
+    const res = await pushSender().send(
+      tokens.map((t) => t.token),
+      { type: 'sync', title: '', body: '', data: { type: 'sync', reason: 'erp', customerId: p.customerId }, dataOnly: true, collapseKey: 'sync' },
+    );
+    for (const bad of res.invalidTokens) await dropPushToken(bad);
+    return tokens.length;
+  } catch (err) {
+    ctx().logger.warn({ err }, 'sync nudge failed');
+    return 0;
+  }
+}
+
 // ---------------- center (self-service) ----------------
 
 export async function list(user: AuthUser, q: { limit: number; cursor?: string | undefined; unread?: boolean | undefined }) {

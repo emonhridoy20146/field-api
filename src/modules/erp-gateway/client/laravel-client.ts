@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CircuitBreaker } from './circuit-breaker.js';
 import {
   mapBranch,
+  mapChangePage,
   mapCustomer,
   mapCustomerPage,
   mapEmployee,
@@ -200,6 +201,16 @@ export class LaravelErpClient implements ErpClient {
       data: unknown[];
     };
     return b.data.map(mapPayment);
+  }
+
+  /** 1.56.0 (ASSUMPTION E-27): `GET /changes?since=<event id>&limit=`; 404 = the ERP has no change list (yet). */
+  async listChanges(since: string | null, limit = 100) {
+    const p = new URLSearchParams();
+    if (since) p.set('since', since);
+    p.set('limit', String(limit));
+    const r = await this.get(`/changes?${p.toString()}`);
+    if (r.status === 404) return null;
+    return mapChangePage(this.ok(r, 'changes'));
   }
 
   async getPaymentByKey(key: string) {

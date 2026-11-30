@@ -1,7 +1,10 @@
 import type { ModuleManifest } from '../../core/module/types.js';
+import { z } from 'zod';
 import { registerOutboxHandler } from '../../core/events/outbox.js';
+import { indexMigration } from '../../core/db/migrations.js';
 import { erpRoutes } from './routes.js';
-import { deltaSync, handlePostPayment, onPostPaymentGaveUp, reconcile } from './service.js';
+import { handlePostPayment, onPostPaymentGaveUp, reconcile } from './service.js';
+import { OUTBOX_REFRESH, OUTBOX_SYNC, handleRefreshCustomer, handleSyncRequest, runDeltaSync } from './freshness.js';
 
 export const manifest: ModuleManifest = {
   name: 'erp-gateway',
@@ -26,7 +29,7 @@ export const manifest: ModuleManifest = {
       'erp.payment.deferred',
       'erp.auth_failed',
     ],
-    consumes: ['outbox:erp.post_payment'],
+    consumes: ['outbox:erp.post_payment', 'outbox:erp.refresh_customer', 'outbox:erp.sync_request'],
   },
   settings: [
     { key: 'erp.recordOnly', type: 'bool', default: false, description: 'FR-ERP-005 record-only fallback' },
@@ -39,14 +42,35 @@ export const manifest: ModuleManifest = {
       description:
         'FR-ERP-008 (1.44.0, owner decision 2026-11-23): which ERP customers and invoices are pulled. all (default) = every customer and every invoice, cash sales included (shown, never due); receivables = only customers with an installment or credit invoice (the pull before 1.44.0). A change makes the next pull start over for every branch',
     },
+    {
+      key: 'erp.freshPullMaxAgeSec',
+      type: 'int',
+      default: 60,
+      schema: z.number().int().min(0).max(3600),
+      description: 'FR-ERP-012 (1.56.0): pull-to-refresh (GET /sync/pull?fresh=true) runs a short ERP sync first only when the last one ended longer ago than this; 0..3600 seconds',
+    },
+    {
+      key: 'erp.freshFetchTimeoutSec',
+      type: 'int',
+      default: 8,
+      schema: z.number().int().min(1).max(20),
+      description: 'FR-ERP-010/012 (1.56.0): how long a live fetch of one customer waits for the ERP (webhook, GET /customers/{id}?fresh=true) before the cache is used and the refresh is queued; 1..20 seconds',
+    },
+  ],
+  migrations: [
+    // 1.56.0 (ADR-074): webhook event ids, kept 7 days so repeats do nothing.
+    indexMigration('20261130-0001-erp-webhook-events-ttl', [{ collection: 'erp_webhook_events', key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } }]),
   ],
   jobs: [
     // 1.45.0 (owner request 2026-11-23): every 2 minutes, so the app is fresh without anyone pressing "Sync from ERP".
     // In a serverless cron call the run gets the call's time left (budgetMs) and resumes on the next call (1.17.0).
-    { name: 'erp.delta-sync', schedule: '*/2 * * * *', catchUpMin: 10, handler: async (o) => void (await deltaSync(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {})) },
+    // 1.56.0: reads the ERP change list first (when the ERP has one), then the delta sync in the time left.
+    { name: 'erp.delta-sync', schedule: '*/2 * * * *', catchUpMin: 10, handler: async (o) => void (await runDeltaSync(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {})) },
     { name: 'erp.nightly-reconcile', schedule: '0 2 * * *', heavy: true, handler: async () => void (await reconcile()) },
   ],
   init() {
     registerOutboxHandler('erp.post_payment', handlePostPayment, onPostPaymentGaveUp);
+    registerOutboxHandler(OUTBOX_REFRESH, handleRefreshCustomer);
+    registerOutboxHandler(OUTBOX_SYNC, handleSyncRequest);
   },
 };
