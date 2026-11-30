@@ -40,7 +40,8 @@ export interface ListExtras {
   /** Field collections recorded this month that are not in the ERP yet (never added to ERP money). */
   monthPendingPoisha?: number;
   /** `by` (1.44.0, FR-CUS-021): who made this month's promises (cancelled ones left out). */
-  monthPromises?: { made: number; kept: number; broken: number; by?: ActivityPerson[] };
+  /** `keptFull` / `partial` (1.54.0, FR-PRM-007): `kept` split into fully and partly kept. */
+  monthPromises?: { made: number; kept: number; broken: number; by?: ActivityPerson[]; keptFull?: number; partial?: number };
   /** 1.44.0 (FR-CUS-021): field collections of this month with their collector, to name who took the money. */
   monthCollections?: MonthCollectionRef[];
 }
@@ -520,6 +521,53 @@ export async function setTag(customerId: string, tag: Record<string, unknown> | 
   if (c) await recordChange(await customerFeed(customerId, c.branchId, [c.fos?.assigneeId]));
 }
 
+/**
+ * 1.54.0 (FR-PRM-007, ADR-072): the customer's promise cycle, worked out by the promises module (which owns promises)
+ * and stored on the overlay so `filter=promise_broken` and its sort are one indexed query. Written only when it
+ * changed; then `version` goes up and the customer goes through the change feed so phones get it.
+ */
+export interface PromiseCycleOverlay {
+  state: 'open' | 'broken' | 'partial' | 'resolved';
+  resolvedBy: 'kept' | 'paid' | null;
+  brokenDate: string | null;
+  breakCount: number;
+  paidAfterLatestPromise: boolean;
+  latest: {
+    id: string;
+    status: string;
+    createdDate: string;
+    promisedDate: string;
+    promisedAmountPoisha: number;
+    paidTowardsPoisha: number;
+    createdBy: string;
+  };
+}
+
+const sameCycle = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+export async function setPromiseCycle(customerId: string, cycle: PromiseCycleOverlay | null): Promise<boolean> {
+  if (!isOid(customerId)) return false;
+  const prev = (await CustomerModel.findById(customerId).select({ 'fos.promiseCycle': 1, branchId: 1, 'fos.assigneeId': 1 }).lean()) as Doc | null;
+  if (!prev || sameCycle(prev.fos?.promiseCycle, cycle)) return false;
+  await CustomerModel.updateOne({ _id: customerId }, { $set: { 'fos.promiseCycle': cycle }, $inc: { version: 1 } });
+  await recordChange(await customerFeed(customerId, prev.branchId, [prev.fos?.assigneeId]));
+  return true;
+}
+
+/**
+ * 1.54.0 (FR-PRM-007): the customer's cached ERP payments that count (not removed, not paid to a returned invoice,
+ * FR-CUS-024) and the ids of its returned invoices (so field collections on them can be left out too).
+ */
+export async function countedErpPayments(customerId: string): Promise<{ payments: { date: string; amountPoisha: number; erpPlanId: string | null }[]; returnedPlanIds: string[] }> {
+  if (!isOid(customerId)) return { payments: [], returnedPlanIds: [] };
+  const c = (await CustomerModel.findById(customerId).select({ recentPayments: 1, 'returnedPlans.erpPlanId': 1 }).lean()) as Doc | null;
+  const returned = returnedIdSet(c?.returnedPlans);
+  const payments = ((c?.recentPayments ?? []) as LooseObject[])
+    .filter((p) => !p.reversed && !isReturnedPayment(p, returned) && typeof p.date === 'string')
+    .map((p) => ({ date: p.date as string, amountPoisha: (p.amountPoisha as number) ?? 0, erpPlanId: (p.erpPlanId as string | undefined) ?? null }));
+  return { payments, returnedPlanIds: [...returned] };
+}
+
 export async function setOpenPromiseDates(customerId: string, dates: string[]): Promise<void> {
   if (!isOid(customerId)) return;
   await CustomerModel.updateOne({ _id: customerId }, { $set: { 'fos.openPromiseDates': dates } });
@@ -670,10 +718,33 @@ function phonesView(c: Doc) {
   return { phones: list.map((p) => p.number), phoneDetails: list };
 }
 
+/** 1.54.0 (FR-PRM-007): the stored cycle as the API shows it, with today's days since the break and this month's counters. */
+function promiseCycleView(c: Doc, x: ListExtras, date: string, nameOf: (id: string) => string) {
+  const cy = c.fos?.promiseCycle as PromiseCycleOverlay | null | undefined;
+  const m = x.monthPromises;
+  const month = { month: date.slice(0, 7), made: m?.made ?? 0, kept: m?.keptFull ?? 0, partial: m?.partial ?? 0, broken: m?.broken ?? 0 };
+  if (!cy) return { state: 'none' as const, resolvedBy: null, brokenDate: null, daysSinceBroken: null, breakCount: 0, paidAfterLatestPromise: false, latest: null, month };
+  return {
+    state: cy.state,
+    resolvedBy: cy.state === 'resolved' ? (cy.resolvedBy ?? null) : null,
+    brokenDate: cy.brokenDate ?? null,
+    daysSinceBroken: cy.brokenDate ? Math.max(0, diffDays(cy.brokenDate, date)) : null,
+    breakCount: cy.breakCount ?? 0,
+    paidAfterLatestPromise: !!cy.paidAfterLatestPromise,
+    latest: cy.latest ? { ...cy.latest, createdByName: nameOf(cy.latest.createdBy) } : null,
+    month,
+  };
+}
+
 async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
   const ids = rows.map((r) => r._id.toHexString());
   const date = today();
-  const assignees = await getUsers(rows.map((r) => r.fos?.assigneeId).filter(Boolean));
+  const cycleBy = rows.map((r) => (r.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.latest?.createdBy).filter(Boolean);
+  const assignees = await getUsers([...rows.map((r) => r.fos?.assigneeId).filter(Boolean), ...cycleBy]);
+  const nameOf = (id: string) => {
+    const u = assignees.get(id);
+    return u ? u.name.en || u.name.bn : '';
+  };
   const branches = await getBranches([...new Set(rows.map((r) => r.branchId).filter(Boolean) as string[])]);
   const extras = new Map<string, ListExtras>();
   for (const e of enrichers) {
@@ -706,6 +777,8 @@ async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
       // 1.53.0 (FR-CUS-024): marks customers with returned invoices; onlyReturned rows are not opened by clients.
       ...returnedMarkerOf(c),
       activity: monthActivity(c, x, date),
+      // 1.54.0 (FR-PRM-007, ADR-072)
+      promiseCycle: promiseCycleView(c, x, date, nameOf),
       tag: tagView(c),
       openPromise: x.openPromise ?? null,
       lastVisitAt: x.lastVisitAt ?? null,
@@ -745,6 +818,8 @@ export interface ListQuery {
   includeTotal?: boolean;
 }
 
+export const PROMISE_BROKEN_STATES = ['broken', 'partial'];
+
 const STATUS_FILTERS: Record<string, (date: string) => Record<string, unknown>> = {
   overdue: () => ({ 'derived.overdue': true }),
   due_today: () => ({ 'derived.dueToday': true }),
@@ -752,6 +827,8 @@ const STATUS_FILTERS: Record<string, (date: string) => Record<string, unknown>> 
   bad_suggested: () => ({ 'derived.badSuggested': true }),
   tagged_bad: () => ({ 'fos.tag.state': 'tagged' }),
   paid_up: () => ({ 'derived.totalOutstandingPoisha': 0 }),
+  // 1.54.0 (FR-PRM-007): latest promise broken or partly kept and not paid since, from any earlier date.
+  promise_broken: () => ({ 'fos.promiseCycle.state': { $in: PROMISE_BROKEN_STATES } }),
   no_location: () => ({ locationStatus: { $nin: ['ok', 'overridden'] } }),
   unassigned: () => ({ 'fos.assigneeId': null }),
 };
@@ -831,7 +908,12 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
   name: { 'name.en': 1, _id: 1 },
   '-totalOutstanding': { 'derived.totalOutstandingPoisha': -1, _id: 1 },
   nextDueDate: { 'derived.nextDueDate': 1, _id: 1 },
+  // 1.54.0 (FR-PRM-007): newest break first; customers without one (null) sort last.
+  '-promiseBrokenDate': { 'fos.promiseCycle.brokenDate': -1, _id: 1 },
 };
+
+/** 1.54.0: the broken list comes newest break first unless the caller picks a sort. */
+const defaultSort = (q: ListQuery) => q.sort ?? (q.filter.includes('promise_broken') ? '-promiseBrokenDate' : '-daysOverdue');
 
 /**
  * 1.46.0: only the fields listItems() reads, so a 1000-row page does not carry every plan's schedule, the
@@ -869,6 +951,7 @@ export const LIST_PROJECTION = {
   'fos.tag': 1,
   'fos.openPromiseDates': 1,
   'fos.extraPhones': 1,
+  'fos.promiseCycle': 1,
 } as const;
 
 /** sort=distance sorts in memory; it only ever covers the nearest this many in the radius. */
@@ -897,7 +980,7 @@ export async function list(user: AuthUser, q: ListQuery) {
   } else {
     const found = (await CustomerModel.find(filter)
       .select(LIST_PROJECTION)
-      .sort(SORTS[q.sort ?? '-daysOverdue'] ?? SORTS['-daysOverdue']!)
+      .sort(SORTS[defaultSort(q)] ?? SORTS['-daysOverdue']!)
       .skip(offset)
       .limit(q.limit + 1)
       .lean()) as Doc[];
@@ -1307,6 +1390,8 @@ export async function map(
     missedCount: missedOf(c),
     // 1.53.0 (FR-CUS-024)
     ...returnedMarkerOf(c),
+    // 1.54.0 (FR-PRM-007)
+    promiseState: ((c.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.state ?? 'none') as string,
   }));
   if ((q.zoom ?? 15) >= 13 && pins.length <= 2000) return { pins, clusters: [] };
   // Grid clustering: cell ≈ 1/8 of a tile at this zoom.
@@ -1935,6 +2020,8 @@ export async function searchCustomers(user: AuthUser, term: string, limit = 10) 
     // 1.53.0 (FR-CUS-024): an invoice-number search may find a customer by a returned invoice; the hit says so.
     returnedInvoiceCount: c.returnedInvoiceCount,
     onlyReturned: c.onlyReturned,
+    // 1.54.0 (FR-PRM-007): the hit shows the broken-promise marker.
+    promiseState: c.promiseCycle.state,
   }));
 }
 
@@ -2081,6 +2168,11 @@ export async function payStateCounts(filter: Record<string, unknown>): Promise<{
     { $facet: Object.fromEntries(states.map((p) => [p, [{ $match: PAY_FILTERS[p] }, { $count: 'n' }]])) },
   ]);
   return states.map((p) => ({ payState: p, count: r?.[p]?.[0]?.n ?? 0 }));
+}
+
+/** 1.54.0 (FR-PRM-007): customers of `filter` in the broken list (GET /customers?filter=promise_broken). */
+export async function promiseBrokenCount(filter: Record<string, unknown>): Promise<number> {
+  return CustomerModel.countDocuments({ $and: [filter, { 'fos.promiseCycle.state': { $in: PROMISE_BROKEN_STATES } }] });
 }
 
 /**

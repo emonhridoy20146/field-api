@@ -7,7 +7,7 @@ import * as s from './service.js';
 import { PAY_STATES, type PayState } from './domain/status.js';
 import { PAID_THIS_MONTH, type PaidThisMonth } from './domain/paid-month.js';
 
-const FILTERS = ['overdue', 'due_today', 'promised_today', 'bad_suggested', 'tagged_bad', 'no_location', 'unassigned', 'paid_up'] as const;
+const FILTERS = ['overdue', 'due_today', 'promised_today', 'bad_suggested', 'tagged_bad', 'no_location', 'unassigned', 'paid_up', 'promise_broken'] as const;
 /** `filter=overdue,due_today` (form style, explode=false); unknown values are a 400. */
 const filterList = z
   .string()
@@ -37,7 +37,7 @@ const listQuery = z.object({
   q: z.string().trim().min(1).max(100).optional(),
   near: z.string().optional(),
   radiusM: z.coerce.number().int().min(50).max(100_000).default(5000),
-  sort: z.enum(['distance', '-daysOverdue', 'name', '-totalOutstanding', 'nextDueDate']).optional(),
+  sort: z.enum(['distance', '-daysOverdue', 'name', '-totalOutstanding', 'nextDueDate', '-promiseBrokenDate']).optional(),
   // 1.46.0: up to 1000 rows a page and an optional 0-based offset (wins over cursor) for the admin pager.
   limit: z.coerce.number().int().min(1).max(1000).default(50),
   cursor: z.string().max(200).optional(),

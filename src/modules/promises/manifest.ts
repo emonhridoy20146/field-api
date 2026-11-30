@@ -5,23 +5,25 @@ import { indexMigration } from '../../core/db/migrations.js';
 import type { AuthUser } from '../../core/security/types.js';
 import { registerDetailContributor, registerListEnricher, registerTimelineSource } from '../customers/index.js';
 import { registerSummaryContributor } from '../handovers/index.js';
+import { replaceUntouchedGlobal } from '../settings/index.js';
 import { promiseRoutes } from './routes.js';
 import * as s from './service.js';
 
 export const manifest: ModuleManifest = {
   name: 'promises',
   version: '1.0.0',
-  description: 'Promise-to-pay with supersede, reminders and nightly evaluation (FR-PRM-001..003)',
+  description: 'Promise-to-pay with supersede, reminders, nightly evaluation and customer promise cycles (FR-PRM-001..003, FR-PRM-007)',
   featureFlag: { key: 'module.promises', default: false, description: 'Promises to pay', owner: 'field-api' },
-  dependsOn: ['settings', 'users', 'customers', 'handovers', 'audit', 'inbox'],
+  dependsOn: ['settings', 'users', 'customers', 'collections', 'handovers', 'audit', 'inbox'],
   permissions: [
     { key: 'promise.create', description: { en: 'Record/update promise-to-pay', bn: 'প্রতিশ্রুতি রেকর্ড' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
     { key: 'promise.view', description: { en: 'View promises in scope', bn: 'প্রতিশ্রুতি দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
   ],
   routes: promiseRoutes,
-  events: { emits: ['promise.created', 'promise.kept', 'promise.broken', 'promise.due', 'promise.follow_up_overdue'], consumes: ['customer.payments_synced', 'handover.accepted'] },
+  events: { emits: ['promise.created', 'promise.kept', 'promise.broken', 'promise.due', 'promise.follow_up_overdue'], consumes: ['customer.payments_synced', 'handover.accepted', 'collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'] },
   settings: [
-    { key: 'promises.graceDays', type: 'int', default: 1, branchOverridable: true, exposeToApp: true, description: 'FR-PRM-003 grace days after the promised date' },
+    // 1.54.0 (owner decision 2026-11-30): grace 0, a promise not paid by the end of its date is judged at 00:30 next day.
+    { key: 'promises.graceDays', type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'FR-PRM-003 grace days after the promised date (default 0 since 1.54.0)' },
     { key: 'promises.followUpAlertDays', type: 'int', default: 2, branchOverridable: true, description: 'FR-PRM-006 Dhaka days after a broken / partially kept promise without a follow-up before the office is alerted' },
   ],
   jobs: [
@@ -61,11 +63,22 @@ export const manifest: ModuleManifest = {
       { collection: 'promises', key: { followUpOf: 1 } },
       { collection: 'promises', key: { customerId: 1, createdAt: -1 } },
     ]),
+    // 1.54.0 (FR-PRM-007): GET /promises?customerId= history pages (newest first by _id).
+    indexMigration('20261130-0001-promises-history-index', [{ collection: 'promises', key: { customerId: 1, _id: -1 } }]),
+    // 1.54.0: the old default 1 stored as a global value by a system write (never saved by a person) becomes 0.
+    // A value an admin saved, and branch overrides, are kept: the owner changes those in Settings.
+    { id: '20261130-0002-grace-days-zero', up: async () => void (await replaceUntouchedGlobal('promises.graceDays', 1, 0)) },
+    // 1.54.0 (FR-PRM-007, ADR-072): every customer with a promise gets its cycle once; changed customers go through
+    // the change feed so phones receive `promiseCycle` as ordinary deltas (no resync floor).
+    { id: '20261130-0003-promise-cycle-backfill', up: async () => void (await s.recomputeAllCycles()) },
   ],
   init() {
     const bus = ctx().bus;
     bus.on('customer.payments_synced', async (p) => s.onPaymentsSynced(p.customerId as string));
     bus.on('handover.accepted', async (p) => s.onHandoverAccepted(p as never));
+    // FR-PRM-007: field money arriving or going away moves the customer on or off the broken list.
+    for (const e of ['collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'])
+      bus.on(e, async (p) => void (typeof p.customerId === 'string' ? await s.recomputeCycle(p.customerId) : undefined));
     registerListEnricher(async (ids) => new Map([...(await s.openByCustomer(ids))].map(([k, v]) => [k, { openPromise: v }])));
     registerListEnricher(async (ids) => new Map([...(await s.monthByCustomer(ids))].map(([k, v]) => [k, { monthPromises: v }])));
     registerTimelineSource(async (customerId, _u, before, limit) => s.timelineItems(customerId, before, limit));

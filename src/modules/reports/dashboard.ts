@@ -1,7 +1,7 @@
 import { addDays } from '../../core/time/index.js';
 import { branchQuery, type AuthUser } from '../../core/security/types.js';
 import { getUsers } from '../users/index.js';
-import { payStateCounts, pendingProposalCount, scopeFilter as customerScope } from '../customers/index.js';
+import { payStateCounts, pendingProposalCount, promiseBrokenCount, scopeFilter as customerScope } from '../customers/index.js';
 import { collectedByUser, collectionDayCells, type CollectionDayCell } from '../collections/index.js';
 import { visitDashboardStats, visitsByUser } from '../visits/index.js';
 import { promiseDashboardStats } from '../promises/index.js';
@@ -103,6 +103,11 @@ export async function dashboardStats(user: AuthUser, x: DashboardInputs) {
     keptRate: rate(ps.kept, decided),
     brokenRate: rate(ps.broken, decided),
     brokenWithoutFollowUp: { count: ps.brokenWithoutFollowUp, link: prLink({ from, to, brokenWithoutFollowUp: 'true' }) },
+    // 1.54.0 (FR-PRM-007): customers on the broken list now (any range), opening GET /customers?filter=promise_broken.
+    customersPromiseBroken: {
+      count: on['module.promises'] && on['module.customers'] ? await promiseBrokenCount({ ...(await customerScope(user)), ...(branchId ? branchQuery(user, branchId) : {}) }) : 0,
+      link: linkTo('/customers', { ...b, filter: 'promise_broken' }),
+    },
   };
 
   // ---- customers ----

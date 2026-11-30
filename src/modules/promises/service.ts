@@ -12,7 +12,9 @@ import * as audit from '../audit/index.js';
 import { raiseInboxItem, resolveInboxItem } from '../inbox/index.js';
 import { getSetting } from '../settings/index.js';
 import { getUsers } from '../users/index.js';
-import { erpPaidBetween, getCustomerRef, getCustomerRefs, setOpenPromiseDates, type ActivityPerson, type TimelineItem } from '../customers/index.js';
+import { countedErpPayments, erpPaidBetween, getCustomerRef, getCustomerRefs, inScope, setOpenPromiseDates, setPromiseCycle, type ActivityPerson, type PromiseCycleOverlay, type TimelineItem } from '../customers/index.js';
+import { pendingFieldPayments } from '../collections/index.js';
+import { cycleOf, monthCounters, type CyclePromise } from './domain/cycle.js';
 import { dateInRange, isDue, promiseFor, verdict } from './domain/evaluate.js';
 import { FOLLOW_UP_STATUSES, attemptOf, chainRootOf, followUpOverdue, followUpProblem, newestFollowUp, nextInChain } from './domain/follow-up.js';
 import { PromiseModel } from './models/promise.model.js';
@@ -45,6 +47,8 @@ function view(p: Lean) {
     status: p.status,
     paidTowardsPoisha: p.paidTowardsPoisha ?? 0,
     createdAt: (p.createdAt as Date).toISOString(),
+    // 1.54.0 (FR-PRM-007): the Dhaka day it was made (payments from this day count towards it).
+    createdDate: p.createdDate as string,
     // 1.45.0 (FR-PRM-006): null on a first promise.
     followUpOf: (p.followUpOf as string | null | undefined) ?? null,
     followUpId: (p.followUpId as string | null | undefined) ?? null,
@@ -88,6 +92,62 @@ async function touch(p: Lean) {
 }
 
 const noFollowUpKey = (promiseId: string) => `promise.no_follow_up:${promiseId}`;
+
+const asCyclePromise = (p: Lean): CyclePromise => ({
+  id: p._id.toHexString(),
+  status: p.status as string,
+  createdDate: p.createdDate as string,
+  promisedDate: p.promisedDate as string,
+  promisedAmountPoisha: p.promisedAmountPoisha as number,
+  paidTowardsPoisha: (p.paidTowardsPoisha as number | undefined) ?? 0,
+  createdBy: (p.createdBy as string | undefined) ?? (p.ownerId as string),
+  createdAt: p.createdAt as Date,
+});
+
+/**
+ * FR-PRM-007 (ADR-072): work out the customer's promise cycle and store it on the customer (the customers module
+ * sends it to phones when it changed). Runs when a promise is made, cancelled or judged and when an ERP payment or a
+ * field collection of the customer arrives or goes away. Counted money: ERP payments (not removed, not to a returned
+ * invoice) and field collections the ERP does not have yet (not on a returned invoice).
+ */
+export async function recomputeCycle(customerId: string): Promise<boolean> {
+  const rows = (await PromiseModel.find({ customerId })
+    .select({ status: 1, createdDate: 1, promisedDate: 1, promisedAmountPoisha: 1, paidTowardsPoisha: 1, createdBy: 1, ownerId: 1, createdAt: 1 })
+    .lean()) as Lean[];
+  // Promises are never deleted: a customer without one never had a cycle, so there is nothing to write.
+  if (!rows.length) return false;
+  const erp = await countedErpPayments(customerId);
+  const returned = new Set(erp.returnedPlanIds);
+  const field = (await pendingFieldPayments(customerId)).filter((f) => !f.erpPlanId || !returned.has(f.erpPlanId));
+  const c = cycleOf(rows.map(asCyclePromise), [...erp.payments, ...field]);
+  const overlay: PromiseCycleOverlay | null =
+    c.state === 'none' || !c.latest
+      ? null
+      : {
+          state: c.state,
+          resolvedBy: c.resolvedBy,
+          brokenDate: c.brokenDate,
+          breakCount: c.breakCount,
+          paidAfterLatestPromise: c.paidAfterLatestPromise,
+          latest: {
+            id: c.latest.id,
+            status: c.latest.status,
+            createdDate: c.latest.createdDate,
+            promisedDate: c.latest.promisedDate,
+            promisedAmountPoisha: c.latest.promisedAmountPoisha,
+            paidTowardsPoisha: c.latest.paidTowardsPoisha,
+            createdBy: c.latest.createdBy,
+          },
+        };
+  return setPromiseCycle(customerId, overlay);
+}
+
+/** One-time backfill (migration 20261130-0003): every customer that has a promise gets its cycle; phones get it. */
+export async function recomputeAllCycles(): Promise<number> {
+  let n = 0;
+  for (const id of (await PromiseModel.distinct('customerId')) as string[]) if (await recomputeCycle(String(id))) n++;
+  return n;
+}
 
 /** FR-PRM-006: the promise a new one follows up, checked against the caller's read scope and the customer. */
 async function followUpParent(user: AuthUser, parentId: string, customerId: string): Promise<Lean> {
@@ -151,6 +211,7 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
     await syncOverlay(c.id);
     await touch(lean);
     if (parent) await refreshFollowUpId(parent._id.toHexString());
+    await recomputeCycle(c.id);
     // FR-AUD-001: the office recording a promise from admin-web is audited (the app's promises are the staff's own work).
     if (user.client === 'web')
       await audit.record({ actor: user, action: 'promise.created', entity: 'promise', entityId: lean._id.toHexString(), branchId: c.branchId, after: { customerId: c.id, erpPlanId, promisedDate: input.promisedDate, promisedAmountPoisha: input.promisedAmountPoisha, followUpOf: lean.followUpOf ?? null }, ...(meta ? { meta } : {}) });
@@ -171,6 +232,7 @@ export async function cancel(user: AuthUser, id: string, reason: string) {
   await syncOverlay(p.customerId);
   await touch(p);
   if (p.followUpOf) await refreshFollowUpId(p.followUpOf as string);
+  await recomputeCycle(p.customerId as string);
   return named((await PromiseModel.findById(id).lean()) as Lean);
 }
 
@@ -202,7 +264,11 @@ export async function list(user: AuthUser, q: { branchId?: string | undefined; o
     f.status = { $in: [...FOLLOW_UP_STATUSES] };
     f.followUpId = null; // also matches promises older than 1.45.0 that have no such field
   }
-  if (q.customerId) f.customerId = q.customerId;
+  if (q.customerId) {
+    // 1.54.0 (FR-PRM-007): a customer's history only for a customer in the caller's customer scope (CLAUDE.md §2.7).
+    if (!(await inScope(user, q.customerId))) throw notFound('customer');
+    f.customerId = q.customerId;
+  }
   // `date` wins over the inclusive `from`/`to` range on the promised date.
   if (q.date) f.promisedDate = q.date;
   else if (q.from || q.to) f.promisedDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) };
@@ -278,6 +344,7 @@ async function closeWith(p: Lean, status: 'kept' | 'partially_kept' | 'broken', 
   if (r.modifiedCount !== 1) return;
   await syncOverlay(p.customerId);
   await touch(p);
+  await recomputeCycle(p.customerId as string);
   await ctx().bus.emit(status === 'kept' ? 'promise.kept' : 'promise.broken', { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, status, paidTowardsPoisha: paid });
 }
 
@@ -289,7 +356,7 @@ export async function evaluateDue(): Promise<number> {
   const date = today();
   let n = 0;
   for (const p of (await PromiseModel.find({ status: 'open', promisedDate: { $lt: date } }).limit(5000).lean()) as Lean[]) {
-    const grace = (await getSetting<number>('promises.graceDays', p.branchId)) ?? 1;
+    const grace = (await getSetting<number>('promises.graceDays', p.branchId)) ?? 0;
     if (!isDue(p.promisedDate, grace, date)) continue;
     const paid = await paidFor(p, date);
     await closeWith(p, verdict(paid, p.promisedAmountPoisha), paid);
@@ -308,6 +375,8 @@ export async function onPaymentsSynced(customerId: string) {
       await touch(p);
     }
   }
+  // FR-PRM-007: a payment after a broken promise takes the customer off the broken list straight away.
+  await recomputeCycle(customerId);
 }
 
 /** FR-PRM-002: 09:00 Dhaka — one `promise.due` event per promise per day (FCM backup of the local reminder). */
@@ -351,7 +420,7 @@ export async function openByCustomer(customerIds: string[]) {
  */
 export async function monthByCustomer(
   customerIds: string[],
-): Promise<Map<string, { made: number; kept: number; broken: number; by: ActivityPerson[] }>> {
+): Promise<Map<string, { made: number; kept: number; broken: number; by: ActivityPerson[]; keptFull: number; partial: number }>> {
   const month = businessDate(ctx().clock.now()).slice(0, 7);
   const inMonth = { $gte: `${month}-01`, $lte: `${month}-31` };
   const rows = (await PromiseModel.find({ customerId: { $in: customerIds }, $or: [{ createdDate: inMonth }, { promisedDate: inMonth }] })
@@ -359,9 +428,9 @@ export async function monthByCustomer(
     .lean()) as Lean[];
   const made = rows.filter((r) => String(r.createdDate).startsWith(month) && r.status !== 'cancelled');
   const users = await getUsers([...new Set(made.map((r) => (r.createdBy ?? r.ownerId) as string))]);
-  const out = new Map<string, { made: number; kept: number; broken: number; by: ActivityPerson[] }>();
+  const out = new Map<string, { made: number; kept: number; broken: number; by: ActivityPerson[]; keptFull: number; partial: number }>();
   for (const r of rows) {
-    const x = out.get(r.customerId) ?? { made: 0, kept: 0, broken: 0, by: [] };
+    const x = out.get(r.customerId) ?? { made: 0, kept: 0, broken: 0, by: [], keptFull: 0, partial: 0 };
     if (String(r.createdDate).startsWith(month) && r.status !== 'cancelled') {
       x.made++;
       const who = (r.createdBy ?? r.ownerId) as string;
@@ -380,6 +449,14 @@ export async function monthByCustomer(
       else if (r.status === 'broken') x.broken++;
     }
     out.set(r.customerId, x);
+  }
+  // 1.54.0 (FR-PRM-007): `promiseCycle.month` shows fully and partly kept apart (same rows, same month).
+  const byCustomer = new Map<string, Lean[]>();
+  for (const r of rows) byCustomer.set(r.customerId, [...(byCustomer.get(r.customerId) ?? []), r]);
+  for (const [id, x] of out) {
+    const m = monthCounters((byCustomer.get(id) ?? []).map((r) => ({ status: r.status as string, createdDate: String(r.createdDate), promisedDate: String(r.promisedDate) })), month);
+    x.keptFull = m.kept;
+    x.partial = m.partial;
   }
   for (const x of out.values()) x.by.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   return out;
@@ -452,7 +529,7 @@ export async function promisesBehind(
   const promises = rows.map((p) => ({ id: p._id.toHexString() as string, customerId: p.customerId as string, erpPlanId: (p.erpPlanId ?? null) as string | null, createdDate: p.createdDate as string, promisedDate: p.promisedDate as string, status: p.status as string, promisedAmountPoisha: p.promisedAmountPoisha as number }));
   const grace = new Map<string, number>();
   for (const c of collections) {
-    if (!grace.has(c.branchId)) grace.set(c.branchId, (await getSetting<number>('promises.graceDays', c.branchId)) ?? 1);
+    if (!grace.has(c.branchId)) grace.set(c.branchId, (await getSetting<number>('promises.graceDays', c.branchId)) ?? 0);
     const p = promiseFor(promises, c, grace.get(c.branchId)!);
     out.set(c.id, p ? { id: p.id, promisedDate: p.promisedDate, promisedAmountPoisha: p.promisedAmountPoisha, status: p.status as PromiseMatch['status'], onTime: c.businessDate <= p.promisedDate } : null);
   }

@@ -4,6 +4,7 @@ export {
   getMany,
   appSettings,
   setSystem,
+  replaceUntouchedGlobal,
   clearSettingsCache,
   resolveShift,
   isWorkingDay,
