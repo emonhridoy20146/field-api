@@ -11,7 +11,8 @@ import {
   mapPosted,
   toPaymentRequest,
 } from '../mappers/laravel-v1.js';
-import { ErpUnavailableError, type ErpClient, type PostPaymentInput, type PostPaymentResult } from '../types.js';
+import * as hrMap from '../mappers/laravel-hr-v1.js';
+import { ErpUnavailableError, type ErpClient, type ErpHrApi, type ErpHrWriteResult, type PostPaymentInput, type PostPaymentResult } from '../types.js';
 
 export interface LaravelClientOptions {
   baseUrl: string; // e.g. https://erp.example.com/api/field/v1
@@ -46,7 +47,7 @@ export class LaravelErpClient implements ErpClient {
   }
 
   private async raw(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body?: unknown,
     headers: Record<string, string> = {},
@@ -222,6 +223,53 @@ export class LaravelErpClient implements ErpClient {
     if (r.status === 404) return null;
     return mapPosted(this.ok(r, 'payment-by-key'));
   }
+
+  // ---------------- 1.59.0: HR attendance v2 + payroll v2 (ADR-077, E-30..E-38) ----------------
+
+  /** A read of an HR feature: 404 = the feature is off in the ERP (null); other non-2xx = unavailable. */
+  private async hrRead<T>(path: string, map: (body: unknown) => T, what: string): Promise<T | null> {
+    const r = await this.get(path);
+    if (r.status === 404) return null;
+    return map(this.ok(r, what));
+  }
+
+  /** An HR write. Network errors are transient; the caller decides (outbox retry, or 503 to the person). */
+  private async hrWrite(method: 'POST' | 'PUT', path: string, body: unknown, headers: Record<string, string> = {}): Promise<ErpHrWriteResult> {
+    try {
+      const r = await this.raw(method, path, body, headers);
+      return hrMap.mapHrWrite(r.status, r.body, r.retryAfter);
+    } catch (e) {
+      return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  readonly hr: ErpHrApi = {
+    postAttendanceEvent: (i) => this.hrWrite('POST', '/attendance-events', hrMap.toAttendanceEventRequest(i), { 'Idempotency-Key': i.clientId }),
+    correctAttendanceDay: (i) =>
+      this.hrWrite('PUT', `/attendance-days/${encodeURIComponent(i.erpEmployeeId)}/${i.date}`, hrMap.toAttendanceCorrectionRequest(i)),
+    listAttendanceDays: (q) =>
+      this.hrRead(`/attendance-days?${new URLSearchParams({ employee_id: q.erpEmployeeId, from: q.from, to: q.to }).toString()}`, hrMap.mapAttendanceDays, 'attendance-days'),
+    getAttendanceSummary: (q) =>
+      this.hrRead(`/attendance-summary?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapAttendanceSummary, 'attendance-summary'),
+    listShifts: () => this.hrRead('/shifts', hrMap.mapShifts, 'shifts'),
+    listHolidays: (q) => this.hrRead(`/holidays?year=${q.year}`, hrMap.mapHolidays, 'holidays'),
+    getEmployeeRules: (id) => this.hrRead(`/hr-employee-rules/${encodeURIComponent(id)}`, hrMap.mapEmployeeRules, 'hr-employee-rules'),
+    putEmployeeRules: (id, i) => this.hrWrite('PUT', `/hr-employee-rules/${encodeURIComponent(id)}`, hrMap.toEmployeeRulesRequest(i)),
+    listOffDayPlans: (q) =>
+      this.hrRead(`/off-day-plans?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapOffDayPlans, 'off-day-plans'),
+    putOffDayPlan: (id, date, i) => this.hrWrite('PUT', `/off-day-plans/${encodeURIComponent(id)}/${date}`, hrMap.toOffDayPlanRequest(i)),
+    listPayslips: (q) => {
+      const [y, m] = q.month.split('-');
+      return this.hrRead(`/payroll/${y}/${Number(m)}/lines?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, hrMap.mapPayslips, 'payroll-lines');
+    },
+    listAdvances: (q) => this.hrRead(`/advances?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, hrMap.mapAdvances, 'advances'),
+    getEmployeeTarget: (q) =>
+      this.hrRead(`/employee-targets?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapEmployeeTarget, 'employee-targets'),
+    putEmployeeTarget: (i) =>
+      this.hrWrite('PUT', `/employee-targets/${encodeURIComponent(i.erpEmployeeId)}/${i.month}`, hrMap.toEmployeeTargetRequest(i)),
+    getEmployeePerformance: (q) =>
+      this.hrRead(`/employee-performance?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapEmployeePerformance, 'employee-performance'),
+  };
 
   async postPayment(input: PostPaymentInput): Promise<PostPaymentResult> {
     // 1.35.0 (ADR-049): a collector with no ERP employee is posted by name; the ERP leaves the referrer empty.

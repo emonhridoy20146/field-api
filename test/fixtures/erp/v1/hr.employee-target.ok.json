@@ -1,0 +1,1 @@
+{ "data": { "employee_id": 7, "month": "2026-11", "amount": "300000.00", "branches": [ { "branch_id": 3, "amount": "250000.00" }, { "branch_id": 99, "amount": "50000.00" } ], "updated_at": "2026-11-01T04:00:00Z" } }

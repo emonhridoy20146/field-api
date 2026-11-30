@@ -9,5 +9,6 @@ export {
   resolveShift,
   isWorkingDay,
   isHoliday,
+  listHolidays,
   type ShiftView,
 } from './service.js';

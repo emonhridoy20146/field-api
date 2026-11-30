@@ -56,6 +56,20 @@ export const manifest: ModuleManifest = {
       schema: z.number().int().min(1).max(20),
       description: 'FR-ERP-010/012 (1.56.0): how long a live fetch of one customer waits for the ERP (webhook, GET /customers/{id}?fresh=true) before the cache is used and the refresh is queued; 1..20 seconds',
     },
+    {
+      key: 'erp.hrSync',
+      type: 'bool',
+      default: false,
+      description:
+        'FR-HR-001..006 (1.59.0, ADR-077): use the ERP HR attendance v2 and payroll v2 APIs. On: attendance events and corrections are sent to the ERP, the ERP day results, month summary, shifts, weekly offs, holidays, off-day plans, payslips, advances, targets and performance are read from it. Off (default): nothing is sent, the /hr routes answer 403 FEATURE_DISABLED and attendance stays as derived by FOS. Turn on after HR_ATTENDANCE_V2_ENABLED / PAYROLL_V2_ENABLED are on in the ERP and the integration user has field-api.hr-write',
+    },
+    {
+      key: 'erp.hrCacheMin',
+      type: 'int',
+      default: 10,
+      schema: z.number().int().min(1).max(1440),
+      description: 'FR-HR-002 (1.59.0): an ERP HR read (day results, summary, rules, payslips, targets, performance) younger than this is served from the FOS cache; the ERP webhook refreshes it sooner; 1..1440 minutes',
+    },
   ],
   migrations: [
     // 1.56.0 (ADR-074): webhook event ids, kept 7 days so repeats do nothing.

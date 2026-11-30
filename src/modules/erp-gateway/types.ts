@@ -267,6 +267,10 @@ export interface ErpChangeEvent {
   erpPaymentId: string | null;
   erpEmployeeId: string | null;
   erpBranchId: string | null;
+  /** 1.59.0 (ADR-077): HR events (`attendance.changed`) name a day; absent on other events. */
+  date?: string | null;
+  /** 1.59.0: `payroll.changed` names a month (YYYY-MM); absent on other events. */
+  month?: string | null;
 }
 
 /** A page of the ERP change list; `next` = the `since` value for the following call (null = caught up). */
@@ -304,6 +308,192 @@ export interface ErpClient {
    * when the ERP has no change list (404: not built or not enabled yet); the caller then relies on the delta sync.
    */
   listChanges?(since: string | null, limit?: number): Promise<ErpChangePage | null>;
+  /**
+   * 1.59.0 (FR-HR-001..006, ADR-077): ERP HR attendance v2 + payroll v2 (`HR_ATTENDANCE_V2_ENABLED`,
+   * `PAYROLL_V2_ENABLED`). Absent on a client that has none; the hr module then answers from FOS data only.
+   */
+  hr?: ErpHrApi;
+}
+
+// ---------------- 1.59.0: HR attendance v2 + payroll v2 (ADR-077) ----------------
+
+export type ErpAttendanceEventType = 'work_in' | 'break_start' | 'break_end' | 'work_out';
+export type ErpAttendanceSource = 'app' | 'correction' | 'system';
+
+/** One FOS attendance event forwarded to the ERP (idempotent there by `clientId`). */
+export interface ErpAttendanceEventInput {
+  clientId: string;
+  erpEmployeeId: string;
+  type: ErpAttendanceEventType;
+  at: Date;
+  source: ErpAttendanceSource;
+  deviceTime: Date | null;
+  geo: { lat: number; lng: number; accuracyM: number; mock: boolean } | null;
+  /** FOS media id of the selfie (the photo stays in FOS; the ERP keeps the reference). */
+  selfieRef: string | null;
+  flags: string[];
+}
+
+/** An admin correction of one ERP attendance day: the whole corrected event list and the reason. */
+export interface ErpAttendanceCorrectionInput {
+  erpEmployeeId: string;
+  date: string;
+  reason: string;
+  correctedBy: string;
+  events: { clientId: string; type: ErpAttendanceEventType; at: Date; source: ErpAttendanceSource }[];
+}
+
+/** Result of an ERP HR write (attendance event, correction, off-day plan, target, rules). */
+export type ErpHrWriteResult =
+  | { kind: 'ok'; erpId: string | null; replay: boolean; data?: unknown }
+  | { kind: 'rejected'; code: string; message: string; status: number }
+  | { kind: 'transient'; error: string; retryAfterSec?: number }
+  | { kind: 'fatal'; error: string; code: 'AUTH' | 'NOT_ENABLED' | 'UNKNOWN' };
+
+export type ErpLateKind = 'none' | 'small' | 'big';
+
+/** The ERP's result for one employee day (the ERP decides late kind, half day, off-day duty and overtime). */
+export interface ErpAttendanceDay {
+  erpEmployeeId: string;
+  date: string;
+  status: string;
+  firstIn: string | null;
+  lastOut: string | null;
+  lateMin: number;
+  lateKind: ErpLateKind;
+  halfDay: boolean;
+  offDayDuty: boolean;
+  overtimeMin: number;
+  dutyMin: number;
+  corrected: boolean;
+  updatedAt: string | null;
+}
+
+export interface ErpAttendanceSummary {
+  erpEmployeeId: string;
+  month: string;
+  presentDays: number;
+  absentDays: number;
+  leaveDays: number;
+  holidays: number;
+  weeklyOffs: number;
+  lateDays: number;
+  smallLates: number;
+  bigLates: number;
+  halfDays: number;
+  lateAbsences: number;
+  offDayDuties: number;
+  overtimeMin: number;
+  /** Days the ERP deducts for the month (absences + late absences + half days), as the ERP counts them. */
+  deductionDays: number;
+}
+
+export interface ErpShift {
+  erpShiftId: string;
+  name: string;
+  start: string;
+  end: string;
+  lateGraceMin: number;
+  maxBreakMin: number;
+}
+
+export interface ErpHoliday {
+  date: string;
+  name: string;
+  erpBranchIds: string[];
+}
+
+/** The ERP's HR rules of one employee: shift and weekly off days (0 = Sunday … 6 = Saturday). */
+export interface ErpEmployeeRules {
+  erpEmployeeId: string;
+  shift: ErpShift | null;
+  weeklyOffs: number[];
+  updatedAt: string | null;
+}
+
+export type ErpOffDayPlanKind = 'work' | 'off';
+
+export interface ErpOffDayPlan {
+  date: string;
+  plan: ErpOffDayPlanKind;
+  status: 'pending' | 'approved' | 'rejected';
+  note: string | null;
+  updatedAt: string | null;
+}
+
+export interface ErpPayslipLine {
+  label: string;
+  kind: 'earning' | 'deduction';
+  amountPoisha: number;
+}
+
+/** One payroll line (payslip) of one employee and month. Money as the ERP computed it; FOS never recomputes it. */
+export interface ErpPayslip {
+  erpEmployeeId: string;
+  month: string;
+  status: 'draft' | 'final' | 'paid';
+  grossPoisha: number;
+  deductionsPoisha: number;
+  netPoisha: number;
+  advanceRecoveredPoisha: number;
+  paidAt: string | null;
+  lines: ErpPayslipLine[];
+}
+
+export interface ErpAdvance {
+  erpAdvanceId: string;
+  date: string;
+  amountPoisha: number;
+  recoveredPoisha: number;
+  outstandingPoisha: number;
+  status: string;
+}
+
+export interface ErpBranchAmount {
+  erpBranchId: string;
+  targetPoisha: number;
+  achievedPoisha: number;
+  payments: number;
+}
+
+export interface ErpEmployeeTarget {
+  erpEmployeeId: string;
+  month: string;
+  targetPoisha: number;
+  branches: { erpBranchId: string; targetPoisha: number }[];
+  updatedAt: string | null;
+}
+
+export interface ErpEmployeePerformance {
+  erpEmployeeId: string;
+  month: string;
+  targetPoisha: number;
+  achievedPoisha: number;
+  payments: number;
+  branches: ErpBranchAmount[];
+  computedAt: string | null;
+}
+
+/**
+ * ERP HR + payroll reads and writes (ASSUMPTIONS E-30..E-38). Reads resolve `null` when the ERP answers 404 for the
+ * feature (flag off on the ERP); they throw ErpUnavailableError when the ERP cannot be reached.
+ */
+export interface ErpHrApi {
+  postAttendanceEvent(input: ErpAttendanceEventInput): Promise<ErpHrWriteResult>;
+  correctAttendanceDay(input: ErpAttendanceCorrectionInput): Promise<ErpHrWriteResult>;
+  listAttendanceDays(q: { erpEmployeeId: string; from: string; to: string }): Promise<ErpAttendanceDay[] | null>;
+  getAttendanceSummary(q: { erpEmployeeId: string; month: string }): Promise<ErpAttendanceSummary | null>;
+  listShifts(): Promise<ErpShift[] | null>;
+  listHolidays(q: { year: number }): Promise<ErpHoliday[] | null>;
+  getEmployeeRules(erpEmployeeId: string): Promise<ErpEmployeeRules | null>;
+  putEmployeeRules(erpEmployeeId: string, input: { erpShiftId: string | null; weeklyOffs: number[] }): Promise<ErpHrWriteResult>;
+  listOffDayPlans(q: { erpEmployeeId: string; month: string }): Promise<ErpOffDayPlan[] | null>;
+  putOffDayPlan(erpEmployeeId: string, date: string, input: { plan: ErpOffDayPlanKind; note: string | null }): Promise<ErpHrWriteResult>;
+  listPayslips(q: { erpEmployeeId: string; month: string }): Promise<ErpPayslip[] | null>;
+  listAdvances(q: { erpEmployeeId: string }): Promise<ErpAdvance[] | null>;
+  getEmployeeTarget(q: { erpEmployeeId: string; month: string }): Promise<ErpEmployeeTarget | null>;
+  putEmployeeTarget(input: { erpEmployeeId: string; month: string; targetPoisha: number; branches: { erpBranchId: string; targetPoisha: number }[] }): Promise<ErpHrWriteResult>;
+  getEmployeePerformance(q: { erpEmployeeId: string; month: string }): Promise<ErpEmployeePerformance | null>;
 }
 
 export class ErpUnavailableError extends Error {

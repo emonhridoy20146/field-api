@@ -1,0 +1,8 @@
+{
+  "data": [
+    { "employee_id": 7, "date": "2026-11-12", "status": "present", "first_in": "2026-11-12T03:05:00Z", "last_out": "2026-11-12T12:10:00Z", "late_minutes": 5, "late_kind": "small", "half_day": false, "off_day_duty": false, "overtime_minutes": 0, "duty_minutes": 520, "corrected": false, "updated_at": "2026-11-12T12:11:00Z" },
+    { "employee_id": 7, "date": "2026-11-13", "status": "present", "first_in": "2026-11-13T05:30:00Z", "last_out": "2026-11-13T12:00:00Z", "late_minutes": 150, "late_kind": "big", "half_day": 1, "off_day_duty": false, "overtime_minutes": 0, "duty_minutes": 380, "corrected": false, "updated_at": "2026-11-13T12:01:00Z" },
+    { "employee_id": "7", "date": "2026-11-14", "status": "present", "first_in": "2026-11-14T03:00:00Z", "last_out": "2026-11-14T09:00:00Z", "late_minutes": "0", "late_kind": "none", "half_day": false, "off_day_duty": true, "overtime_minutes": 360, "duty_minutes": 360, "corrected": "1", "updated_at": null },
+    { "employee_id": 7, "status": "present" }
+  ]
+}

@@ -1,0 +1,4 @@
+{ "data": [
+  { "id": 2, "name": "Field day", "start_time": "09:00:00", "end_time": "18:00:00", "late_grace_minutes": 10, "max_break_minutes": 60 },
+  { "id": 3, "name": "Early", "start_time": "08:00", "end_time": "17:00", "late_grace_minutes": 5, "max_break_minutes": 45 }
+] }

@@ -1,11 +1,23 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.57.0
+  version: 1.59.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.59.0 (additive; FR-HR-001..006, ADR-077, owner request 2026-11-30): ERP HR attendance v2 + payroll v2, all behind
+    the new setting `erp.hrSync` (default off: nothing changes). New tag `hr`: GET /hr/me/attendance and
+    GET /hr/users/{id}/attendance (ERP day results and month summary, `source` erp | local fallback), GET
+    /hr/me/schedule (shift, weekly offs, holidays), GET /hr/settings, GET/PUT /hr/users/{id}/rules (ERP shift and
+    weekly offs), GET /hr/me/off-day-plans and PUT /hr/me/off-day-plans/{date} (00:00 Dhaka two days before until
+    12:00 Dhaka on the day), GET /me/payslips and GET /users/{id}/payslips (new permission `payroll.view`), GET
+    /hr/me/performance, GET /hr/users/{id}/performance and PUT /hr/users/{id}/target (ERP monthly target and
+    achievement per branch), GET /hr/data-quality (staff not linked to an ERP employee, refused attendance). New sync
+    entities `hr_month`, `hr_schedule`, `payslip`, `hr_performance` in SyncChange (pushed after the ERP webhooks
+    attendance.changed, hr_settings.changed, payroll.changed). New error rules `OFF_DAY_PLAN_WINDOW`, `ERP_REJECTED`;
+    409 INVALID_STATE `NOT_LINKED_TO_ERP`. Existing attendance routes are unchanged; their events are also sent to the
+    ERP when the setting is on. (1.58.0 is the tracking-watchdog contract of another branch.)
     1.57.0 (additive; FR-ATT-016, ADR-075, owner request 2026-11-30): why an attendance event has no location or photo.
     `AttendanceEvent` (GET /attendance/events, POST /attendance/photos/delete) adds `geoUnavailableReason`, `receivedAt`,
     `deviceTime`, `appVersion`, `selfieState` (none_required | attached | pending_on_phone | missing | deleted),
@@ -102,6 +114,7 @@ tags:
   - name: prospects
   - name: requests
   - name: audit
+  - name: hr
 
 paths:
   /auth/login:
@@ -2773,6 +2786,308 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
 
+  /hr/me/attendance:
+    get:
+      tags: [hr]
+      operationId: hrMyAttendance
+      description: |
+        Added in 1.59.0 (FR-HR-002, ADR-077). attendance.record. The caller's own days and month summary as the ERP
+        HR attendance v2 decided them (late kind, half day, off-day duty, overtime, deduction days). `source: erp` when
+        setting `erp.hrSync` is on and the caller is linked to an ERP employee; otherwise, or when the ERP cannot be
+        reached and nothing is cached, `source: local` with FOS's own derivation (the same numbers as
+        GET /attendance/me/month) and `reason`. `erpFetchedAt` = when the ERP answered; `stale: true` = the ERP could
+        not be reached now and this is its last answer. Bad `month` → 400.
+      parameters: [ { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrAttendanceMonth' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /hr/users/{id}/attendance:
+    get:
+      tags: [hr]
+      operationId: hrUserAttendance
+      description: 'Added in 1.59.0 (FR-HR-002). attendance.view. One staff member''s month as GET /hr/me/attendance. Out of scope → 404.'
+      parameters: [ { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrAttendanceMonth' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /hr/me/schedule:
+    get:
+      tags: [hr]
+      operationId: hrMySchedule
+      description: |
+        Added in 1.59.0 (FR-HR-002). attendance.record. The caller's shift, weekly off days (0 = Sunday … 6 = Saturday)
+        and the holidays of the month. From the ERP (`source: erp`, shift id `erp:<id>`) when `erp.hrSync` is on and the
+        caller is linked; else FOS's own shift and holidays (`source: local`, as GET /attendance/me/shift). The sync
+        entity `hr_schedule` (id = user id) tells the phone to reload it.
+      parameters: [ { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrSchedule' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /hr/settings:
+    get:
+      tags: [hr]
+      operationId: hrSettings
+      description: 'Added in 1.59.0 (FR-HR-002). attendance.manage. The ERP''s shifts and the holidays of `year` (default this year), to pick a shift for a person. 403 FEATURE_DISABLED while `erp.hrSync` is off; 503 ERP_UNAVAILABLE when the ERP cannot be reached and nothing is cached.'
+      parameters: [ { name: year, in: query, schema: { type: integer, minimum: 2000, maximum: 2100 } } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [erpFetchedAt, stale, shifts, holidays]
+                properties:
+                  erpFetchedAt: { type: [string, 'null'] }
+                  stale: { type: boolean }
+                  shifts: { type: array, items: { $ref: '#/components/schemas/HrShift' } }
+                  holidays: { type: array, items: { type: object, required: [date, name, erpBranchIds], properties: { date: { type: string, format: date }, name: { type: string }, erpBranchIds: { type: array, items: { type: string }, description: 'Empty = every branch' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/users/{id}/rules:
+    get:
+      tags: [hr]
+      operationId: hrUserRules
+      description: 'Added in 1.59.0 (FR-HR-002). attendance.manage. A person''s ERP shift and weekly off days, read from the ERP now. 403 FEATURE_DISABLED while `erp.hrSync` is off; 409 INVALID_STATE `details.reason: NOT_LINKED_TO_ERP` without an ERP employee; out of scope → 404; 503 ERP_UNAVAILABLE.'
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrRules' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [hr]
+      operationId: hrSetUserRules
+      description: |
+        Added in 1.59.0 (FR-HR-002). attendance.manage. Sets a person's shift (an ERP shift id from GET /hr/settings, or
+        null) and weekly off days in the ERP (the ERP stores them; FOS keeps no copy but a cache). Audited
+        (`hr.rules_set`). The ERP refusing it → 422 BUSINESS_RULE `ERP_REJECTED` (`details.erpCode`, `details.message`).
+        Other errors as GET.
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [shiftId, weeklyOffs]
+              properties:
+                shiftId: { type: [string, 'null'] }
+                weeklyOffs: { type: array, maxItems: 7, items: { type: integer, minimum: 0, maximum: 6 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrRules' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/me/off-day-plans:
+    get:
+      tags: [hr]
+      operationId: hrMyOffDayPlans
+      description: 'Added in 1.59.0 (FR-HR-003). attendance.record. The caller''s off-day plans of a month from the ERP, each with whether it can still be changed (`editable`, window `opensAt`..`closesAt`). 403 FEATURE_DISABLED while `erp.hrSync` is off; 409 NOT_LINKED_TO_ERP; 503 ERP_UNAVAILABLE.'
+      parameters: [ { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, erpFetchedAt, stale, items]
+                properties:
+                  month: { type: string }
+                  erpFetchedAt: { type: [string, 'null'] }
+                  stale: { type: boolean }
+                  items: { type: array, items: { $ref: '#/components/schemas/HrOffDayPlan' } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/me/off-day-plans/{date}:
+    put:
+      tags: [hr]
+      operationId: hrSetMyOffDayPlan
+      description: |
+        Added in 1.59.0 (FR-HR-003). attendance.record. The caller says whether they will work (`work`) or stay off
+        (`off`) on an off day. Allowed from 00:00 Asia/Dhaka two days before the date until 12:00 Asia/Dhaka on the
+        date; outside → 422 BUSINESS_RULE `OFF_DAY_PLAN_WINDOW` (`details.opensAt`, `details.closesAt`). Sent to the
+        ERP now (the ERP approves it); ERP refusal → 422 `ERP_REJECTED`; ERP down → 503. Audited (`hr.off_day_plan_set`).
+      parameters: [ { name: date, in: path, required: true, schema: { type: string, format: date } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan]
+              properties:
+                plan: { type: string, enum: [work, off] }
+                note: { type: string, maxLength: 300 }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrOffDayPlan' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /me/payslips:
+    get:
+      tags: [hr]
+      operationId: myPayslips
+      description: |
+        Added in 1.59.0 (FR-HR-004). Self-service (any signed-in user). The caller's payslip(s) of a month from the ERP
+        payroll v2 and their salary advances with what is still owed. The ERP computes every amount; FOS only converts
+        taka to poisha (CLAUDE.md §2.1). `linked: false` (no ERP employee) → no items. 403 FEATURE_DISABLED while
+        `erp.hrSync` is off; 503 ERP_UNAVAILABLE when the ERP cannot be reached and nothing is cached (else `stale`).
+        The sync entity `payslip` (id `<userId>:<YYYY-MM>`) tells the phone to reload it.
+      parameters: [ { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrPayslips' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /users/{id}/payslips:
+    get:
+      tags: [hr]
+      operationId: userPayslips
+      description: 'Added in 1.59.0 (FR-HR-004). payroll.view. A staff member''s payslips and advances as GET /me/payslips. Out of scope → 404.'
+      parameters: [ { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrPayslips' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/me/performance:
+    get:
+      tags: [hr]
+      operationId: hrMyPerformance
+      description: |
+        Added in 1.59.0 (FR-HR-005). Self-service. The caller's monthly ERP target and what the ERP attributes to them
+        (collections they are the collector of), in total and per branch. `progressPct` = floor(achieved × 100 /
+        target), null without a target. Not the FOS daily targets (GET /targets/me, FR-COL-015), which stay as they
+        are. 403 FEATURE_DISABLED while `erp.hrSync` is off; 503 ERP_UNAVAILABLE. Sync entity `hr_performance`.
+      parameters: [ { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrPerformance' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/users/{id}/performance:
+    get:
+      tags: [hr]
+      operationId: hrUserPerformance
+      description: 'Added in 1.59.0 (FR-HR-005). target.view. A staff member''s ERP monthly target and achievement as GET /hr/me/performance. Out of scope → 404.'
+      parameters: [ { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Month' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrPerformance' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/users/{id}/target:
+    put:
+      tags: [hr]
+      operationId: hrSetUserTarget
+      description: |
+        Added in 1.59.0 (FR-HR-005). target.manage. Sets a person's monthly target in the ERP (employee-targets),
+        optionally split by branch (FOS branch ids in the caller's scope; the parts must add up to `targetPoisha`).
+        Audited (`hr.target_set`). Returns the performance after the change. 409 NOT_LINKED_TO_ERP; 422 `ERP_REJECTED`;
+        403 FEATURE_DISABLED while `erp.hrSync` is off; out of scope → 404; 503 ERP_UNAVAILABLE.
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month, targetPoisha]
+              properties:
+                month: { type: string, example: 2026-12 }
+                targetPoisha: { type: integer, minimum: 0 }
+                branches: { type: array, maxItems: 50, items: { type: object, additionalProperties: false, required: [branchId, targetPoisha], properties: { branchId: { type: string }, targetPoisha: { type: integer, minimum: 0 } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HrPerformance' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/data-quality:
+    get:
+      tags: [hr]
+      operationId: hrDataQuality
+      description: |
+        Added in 1.59.0 (FR-HR-001). report.view. For the admin data-quality page: field staff in scope with no ERP
+        employee (`unlinked`; their attendance waits and is sent once they are linked, with `waitingEvents` and the
+        oldest day), and attendance the ERP refused or that could not be sent for 24 h (`problems`, newest first, at
+        most 200). `hrSync` = whether setting `erp.hrSync` is on.
+      parameters: [ { $ref: '#/components/parameters/BranchId' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hrSync, unlinked, problems]
+                properties:
+                  hrSync: { type: boolean }
+                  unlinked:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId, name, employeeCode, branchId, waitingEvents, oldestDate]
+                      properties:
+                        userId: { type: string }
+                        name: { $ref: '#/components/schemas/I18nText' }
+                        employeeCode: { type: string }
+                        branchId: { type: [string, 'null'] }
+                        waitingEvents: { type: integer }
+                        oldestDate: { type: [string, 'null'], format: date }
+                  problems:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, userId, branchId, businessDate, status, code, message, at]
+                      properties:
+                        id: { type: string }
+                        kind: { type: string, enum: [event, correction] }
+                        userId: { type: string }
+                        branchId: { type: [string, 'null'] }
+                        businessDate: { type: string, format: date }
+                        status: { type: string, enum: [rejected, failed] }
+                        code: { type: [string, 'null'] }
+                        message: { type: [string, 'null'] }
+                        at: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -2787,6 +3102,7 @@ components:
     PaidThisMonth: { name: paidThisMonth, in: query, schema: { type: string, enum: [yes, no] }, description: 'Added in 1.29.0 (FR-CUS-019). `yes` = paid something in the current Asia/Dhaka month: an ERP payment dated this month (removed ones left out; since 1.53.0 also payments to a returned invoice, FR-CUS-024) or a field collection of this month still waiting for the ERP; `no` = neither. The same two sources as the row''s `activity.paidPoisha` / `activity.pendingPoisha`, so the filter agrees with the row''s money mark. Narrows with AND like the other parameters' }
     Limit: { name: limit, in: query, schema: { type: integer, default: 25, minimum: 1, maximum: 100 } }
     Cursor: { name: cursor, in: query, schema: { type: string } }
+    Month: { name: month, in: query, required: true, schema: { type: string, pattern: '^\\d{4}-(0[1-9]|1[0-2])$', example: 2026-11 }, description: 'An Asia/Dhaka calendar month YYYY-MM (1.59.0)' }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
     IfMatch: { name: If-Match, in: header, schema: { type: string } }
   responses:
@@ -2796,6 +3112,148 @@ components:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
   schemas:
+    HrDay:
+      type: object
+      description: '1.59.0 (FR-HR-002). One day as the ERP HR attendance v2 decided it (or FOS''s own derivation when `source: local`).'
+      required: [businessDate, status, firstIn, lastOut, lateMin, lateKind, halfDay, offDayDuty, overtimeMin, dutyMin, corrected]
+      properties:
+        businessDate: { type: string, format: date }
+        status: { type: string, description: 'The ERP''s day status as sent (e.g. present, absent, leave, holiday, weekly_off); with `source: local` the FOS AttendanceDay status' }
+        firstIn: { type: [string, 'null'] }
+        lastOut: { type: [string, 'null'] }
+        lateMin: { type: integer }
+        lateKind: { type: string, enum: [none, small, big] }
+        halfDay: { type: boolean }
+        offDayDuty: { type: boolean, description: 'Worked on a weekly off day or holiday' }
+        overtimeMin: { type: integer }
+        dutyMin: { type: integer }
+        corrected: { type: boolean }
+    HrSummary:
+      type: object
+      description: '1.59.0 (FR-HR-002). The month as the ERP counts it. `deductionDays` = days deducted (absences, late absences, half days; may be x.5).'
+      required: [presentDays, absentDays, leaveDays, holidays, weeklyOffs, lateDays, smallLates, bigLates, halfDays, lateAbsences, offDayDuties, overtimeMin, deductionDays]
+      properties:
+        presentDays: { type: integer }
+        absentDays: { type: integer }
+        leaveDays: { type: integer }
+        holidays: { type: integer }
+        weeklyOffs: { type: integer }
+        lateDays: { type: integer }
+        smallLates: { type: integer }
+        bigLates: { type: integer }
+        halfDays: { type: integer }
+        lateAbsences: { type: integer }
+        offDayDuties: { type: integer }
+        overtimeMin: { type: integer }
+        deductionDays: { type: number }
+    HrAttendanceMonth:
+      type: object
+      required: [month, source, reason, erpFetchedAt, stale, days, summary]
+      properties:
+        month: { type: string, example: 2026-11 }
+        source: { type: string, enum: [erp, local] }
+        reason: { type: [string, 'null'], enum: [hr_sync_off, not_linked, erp_hr_off, erp_unavailable, null], description: 'Why `source` is local (null when erp)' }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        days: { type: array, items: { $ref: '#/components/schemas/HrDay' } }
+        summary: { oneOf: [ { $ref: '#/components/schemas/HrSummary' }, { type: 'null' } ] }
+    HrShift:
+      type: object
+      required: [id, name, start, end, lateGraceMin, maxBreakMin]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        start: { type: string, example: '09:00' }
+        end: { type: string, example: '18:00' }
+        lateGraceMin: { type: integer }
+        maxBreakMin: { type: integer }
+    HrSchedule:
+      type: object
+      required: [month, source, reason, erpFetchedAt, stale, shift, weeklyOffs, holidays]
+      properties:
+        month: { type: string }
+        source: { type: string, enum: [erp, local] }
+        reason: { type: [string, 'null'] }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        shift: { oneOf: [ { $ref: '#/components/schemas/HrShift' }, { type: 'null' } ] }
+        weeklyOffs: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }
+        holidays: { type: array, items: { type: object, required: [date, name], properties: { date: { type: string, format: date }, name: { type: string } } } }
+    HrRules:
+      type: object
+      required: [userId, erpFetchedAt, stale, shiftId, shiftName, weeklyOffs]
+      properties:
+        userId: { type: string }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        shiftId: { type: [string, 'null'], description: ERP shift id }
+        shiftName: { type: [string, 'null'] }
+        weeklyOffs: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }
+    HrOffDayPlan:
+      type: object
+      required: [date, plan, status, note, updatedAt, editable, opensAt, closesAt]
+      properties:
+        date: { type: string, format: date }
+        plan: { type: string, enum: [work, off] }
+        status: { type: string, enum: [pending, approved, rejected] }
+        note: { type: [string, 'null'] }
+        updatedAt: { type: [string, 'null'] }
+        editable: { type: boolean }
+        opensAt: { type: string, format: date-time }
+        closesAt: { type: string, format: date-time }
+    HrPayslip:
+      type: object
+      description: '1.59.0 (FR-HR-004). One ERP payroll line. Every amount is the ERP''s; FOS never recomputes it.'
+      required: [month, status, grossPoisha, deductionsPoisha, netPoisha, advanceRecoveredPoisha, paidAt, lines]
+      properties:
+        month: { type: string }
+        status: { type: string, enum: [draft, final, paid] }
+        grossPoisha: { type: integer }
+        deductionsPoisha: { type: integer }
+        netPoisha: { type: integer }
+        advanceRecoveredPoisha: { type: integer }
+        paidAt: { type: [string, 'null'] }
+        lines: { type: array, items: { type: object, required: [label, kind, amountPoisha], properties: { label: { type: string }, kind: { type: string, enum: [earning, deduction] }, amountPoisha: { type: integer } } } }
+    HrPayslips:
+      type: object
+      required: [month, linked, erpFetchedAt, stale, items, advances]
+      properties:
+        month: { type: string }
+        linked: { type: boolean }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        items: { type: array, items: { $ref: '#/components/schemas/HrPayslip' } }
+        advances:
+          type: object
+          required: [outstandingPoisha, items]
+          properties:
+            outstandingPoisha: { type: integer, description: 'Sum of the ERP''s outstanding per advance' }
+            items: { type: array, items: { type: object, required: [id, date, amountPoisha, recoveredPoisha, outstandingPoisha, status], properties: { id: { type: string }, date: { type: string, format: date }, amountPoisha: { type: integer }, recoveredPoisha: { type: integer }, outstandingPoisha: { type: integer }, status: { type: string } } } }
+    HrPerformance:
+      type: object
+      required: [userId, month, linked, erpFetchedAt, stale, targetPoisha, achievedPoisha, payments, progressPct, branches]
+      properties:
+        userId: { type: string }
+        month: { type: string }
+        linked: { type: boolean }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean }
+        targetPoisha: { type: integer }
+        achievedPoisha: { type: integer }
+        payments: { type: integer }
+        progressPct: { type: [integer, 'null'] }
+        branches:
+          type: array
+          items:
+            type: object
+            required: [branchId, erpBranchId, name, targetPoisha, achievedPoisha, payments]
+            properties:
+              branchId: { type: [string, 'null'], description: 'FOS branch id; null when FOS does not know the ERP branch' }
+              erpBranchId: { type: string }
+              name: { oneOf: [ { $ref: '#/components/schemas/I18nText' }, { type: 'null' } ] }
+              targetPoisha: { type: integer }
+              achievedPoisha: { type: integer }
+              payments: { type: integer }
     TrackingToken:
       type: object
       required: [token, expiresAt]
@@ -4338,7 +4796,7 @@ components:
       type: object
       properties:
         seq: { type: integer }
-        entity: { type: string, enum: [customer, collection, visit, note, promise, tag, handover, assignment, area, deposit, attendance_day, notification, broadcast, setting, contact_attempt, location_proposal, cowork_session, task, place, prospect, request] }
+        entity: { type: string, enum: [customer, collection, visit, note, promise, tag, handover, assignment, area, deposit, attendance_day, notification, broadcast, setting, contact_attempt, location_proposal, cowork_session, task, place, prospect, request, hr_month, hr_schedule, payslip, hr_performance], description: '1.59.0: hr_month (id `<userId>:<YYYY-MM>`, data = GET /hr/me/attendance), hr_schedule (id = user id, data = GET /hr/me/schedule of the current month), payslip (id `<userId>:<YYYY-MM>`, data = GET /me/payslips), hr_performance (id `<userId>:<YYYY-MM>`, data = GET /hr/me/performance)' }
         op: { type: string, enum: [upsert, delete] }
         id: { type: string }
         data:

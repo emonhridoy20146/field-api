@@ -6,6 +6,7 @@ import { deltaSync } from '../../src/modules/erp-gateway/index.js';
 import { getByErpId } from '../../src/modules/customers/index.js';
 import { invalidatePermissions } from '../../src/modules/rbac/index.js';
 import { manifests } from '../../src/app/register-modules.js';
+import { createSystemUser } from '../../src/modules/users/index.js';
 
 /** Role `area_manager` (1.48.0, ADR-065): every branch, most of the work, no user/role/password/flag/settings management. */
 let t: TestApp;
@@ -128,7 +129,10 @@ describe('what an area manager does', () => {
   });
 
   it('every guarded route: 403 exactly when the area manager lacks the key', async () => {
-    const am = await web(AM);
+    // A second area manager runs the sweep: it calls every route, and the rate limit (100 a minute per user) must not
+    // spill into the next tests of the first one. Same role, same defaults, so the same answers.
+    await createSystemUser({ name: { en: 'Area Manager 2', bn: 'Area Manager 2' }, phone: '01700000018', role: 'area_manager', branchIds: [s.branchA], employeeCode: 'AM002', password: PASSWORD });
+    const am = await web('01700000018');
     const routes = (await collectRoutes()).filter((r) => typeof r.access === 'object');
     const holds = (r: (typeof routes)[number]) => {
       const a = r.access as { permission: string } | { anyOf: string[] };

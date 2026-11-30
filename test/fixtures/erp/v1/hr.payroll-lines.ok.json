@@ -1,0 +1,5 @@
+{ "data": [
+  { "employee_id": 7, "year": 2026, "month": 10, "status": "paid", "gross": "18500.00", "total_deductions": "1250.50", "net": "17249.50", "advance_recovered": "1000.00", "paid_at": "2026-11-05T06:00:00Z",
+    "lines": [ { "label": "Basic", "kind": "earning", "amount": "15000.00" }, { "label": "Overtime", "kind": "earning", "amount": 3500 }, { "label": "Late deduction", "kind": "deduction", "amount": "250.50" }, { "label": "Advance", "kind": "deduction", "amount": "1000" }, { "label": "bad", "kind": "other", "amount": "1" } ] },
+  { "employee_id": 7, "year": 2026, "month": 13, "status": "paid", "gross": "1", "net": "1" }
+] }

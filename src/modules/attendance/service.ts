@@ -198,7 +198,7 @@ export async function recordEvent(user: AuthUser, input: z.infer<typeof eventSch
   }
   const day = await recompute(u, date);
   await recordChange({ entity: 'attendance_day', entityId: `${user.id}:${date}`, userIds: [user.id], branchId: u.branchIds[0] ?? null });
-  await ctx().bus.emit('attendance.event', { userId: user.id, branchId: u.branchIds[0] ?? null, businessDate: date, type: input.type, at, status: day.status, flags: day.flags });
+  await ctx().bus.emit('attendance.event', { userId: user.id, branchId: u.branchIds[0] ?? null, businessDate: date, type: input.type, at, status: day.status, flags: day.flags, clientId: input.clientId });
   return { statusCode: 201 as const, body: day };
 }
 
@@ -484,7 +484,7 @@ export async function summary(user: AuthUser, q: { branchId?: string | undefined
  * 1.55.0 (FR-ATT-015): the caller's own days and summary of a month for the staff app. Someone exempt from attendance
  * (FR-ATT-014) has no days and no summary.
  */
-export async function myMonth(user: AuthUser, month: string) {
+export async function myMonth(user: Pick<AuthUser, 'id'>, month: string) {
   const { from, to } = monthRange(month);
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
@@ -493,6 +493,24 @@ export async function myMonth(user: AuthUser, month: string) {
   if (!me || from > today()) return { month, days: [], summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
   const mine = await daysOf([me], from, to);
   return { month, days: mine, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
+}
+
+/**
+ * 1.59.0 (FR-HR-001, ADR-077): the events of one person's day in force (corrected ones left out), with what the ERP
+ * HR API needs: client id, source, place and the photo reference. Read by the hr module when it sends a day.
+ */
+export async function eventsForErp(userId: string, date: string) {
+  const rows = (await AttendanceEventModel.find({ userId, businessDate: date, replacedBy: null }).sort({ at: 1, _id: 1 }).lean()) as Lean[];
+  return rows.map((e) => ({
+    clientId: (e.clientId as string | null) ?? `event:${e._id.toHexString()}`,
+    type: e.type as EventType,
+    at: e.at as Date,
+    source: ((e.source as string | undefined) ?? 'app') as 'app' | 'correction' | 'system',
+    deviceTime: (e.deviceTime as Date | null) ?? null,
+    geo: e.geo ? { lat: e.geo.lat as number, lng: e.geo.lng as number, accuracyM: (e.geo.accuracyM as number) ?? 0, mock: !!e.geo.mock } : null,
+    selfieMediaId: (e.selfieMediaId as string | null) ?? null,
+    flags: (e.flags ?? []) as string[],
+  }));
 }
 
 // ---------------- corrections (FR-ATT-006) ----------------
@@ -530,7 +548,8 @@ export async function correct(actor: AuthUser, input: z.infer<typeof correctionS
   });
   const day = await recompute(u, input.businessDate);
   await recordChange({ entity: 'attendance_day', entityId: `${u.id}:${input.businessDate}`, userIds: [u.id], branchId: u.branchIds[0] ?? null });
-  await ctx().bus.emit('attendance.corrected', { userId: u.id, businessDate: input.businessDate, by: actor.id });
+  // 1.59.0 (FR-HR-001): the reason and event id go with the event, so the hr module can send the correction to the ERP.
+  await ctx().bus.emit('attendance.corrected', { userId: u.id, businessDate: input.businessDate, by: actor.id, eventId: id, reason: input.reason });
   return { eventId: id, day };
 }
 

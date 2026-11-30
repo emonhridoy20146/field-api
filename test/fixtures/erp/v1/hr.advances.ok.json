@@ -1,0 +1,4 @@
+{ "data": [
+  { "employee_id": 7, "id": 41, "date": "2026-09-10", "amount": "5000.00", "recovered": "3000.00", "outstanding": "2000.00", "status": "open" },
+  { "employee_id": 7, "id": 42, "date": "2026-11-02", "amount": "1500", "recovered": "0", "outstanding": "1500", "status": "open" }
+] }

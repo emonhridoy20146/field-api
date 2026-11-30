@@ -35,6 +35,9 @@ export async function startMockErp(
   const postedTpl = fixture('payment.posted.json') as { data: Json } & Json;
   const validationError = fixture('payment.error.validation.json');
   const payments = new Map<string, { body: Json; fingerprint: string }>();
+  // 1.59.0 (ADR-077): HR attendance v2 + payroll v2, replayed from the hr.* fixtures.
+  const hr = (name: string) => fixture(`hr.${name}.ok.json`);
+  const hrEvents = new Set<string>();
   let seq = 78_000;
 
   const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -145,7 +148,42 @@ export async function startMockErp(
       payments.set(key, { body: out, fingerprint });
       return send(res, 201, out);
     }
+    const hrAnswer = await hrRoute(req, path);
+    if (hrAnswer) return send(res, hrAnswer[0], hrAnswer[1]);
     return send(res, 404, { message: 'Not found' });
+  };
+
+  /** HR attendance v2 + payroll v2 (1.59.0). Idempotent by the Idempotency-Key header (the event client id). */
+  const hrRoute = async (req: IncomingMessage, path: string): Promise<[number, unknown] | null> => {
+    if (req.method === 'POST' && path === '/attendance-events') {
+      const key = req.headers['idempotency-key'];
+      await readBody(req);
+      if (typeof key !== 'string' || !key) return [422, { message: 'Idempotency-Key required.' }];
+      const replay = hrEvents.has(key);
+      hrEvents.add(key);
+      return [replay ? 200 : 201, { data: { id: `ae-${key}` }, meta: { replay } }];
+    }
+    if (req.method === 'PUT') {
+      const put = /^\/(attendance-days|hr-employee-rules|off-day-plans|employee-targets)\/[^/]+(\/[^/]+)?$/.exec(path);
+      if (!put) return null;
+      await readBody(req);
+      return [200, { data: { id: path.split('/').slice(2).join(':') } }];
+    }
+    if (req.method !== 'GET') return null;
+    const reads: [RegExp, string][] = [
+      [/^\/attendance-days$/, 'attendance-days'],
+      [/^\/attendance-summary$/, 'attendance-summary'],
+      [/^\/shifts$/, 'shifts'],
+      [/^\/holidays$/, 'holidays'],
+      [/^\/hr-employee-rules\/[^/]+$/, 'employee-rules'],
+      [/^\/payroll\/\d{4}\/\d{1,2}\/lines$/, 'payroll-lines'],
+      [/^\/advances$/, 'advances'],
+      [/^\/employee-targets$/, 'employee-target'],
+      [/^\/employee-performance$/, 'employee-performance'],
+    ];
+    if (path === '/off-day-plans') return [200, { data: [] }];
+    const hit = reads.find(([rx]) => rx.test(path));
+    return hit ? [200, hr(hit[1])] : null;
   };
 
   const server = createServer((req, res) => {

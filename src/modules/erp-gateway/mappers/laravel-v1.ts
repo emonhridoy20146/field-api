@@ -760,8 +760,20 @@ const changeEvent = z
     employee_id: optId,
     branchId: optId,
     branch_id: optId,
+    // 1.59.0 (ADR-077, E-38): HR events name a day (attendance.changed) or a month (payroll.changed).
+    date: str,
+    month: z.union([z.string(), z.number()]).nullable().optional(),
+    year: z.union([z.string(), z.number()]).nullable().optional(),
   })
   .passthrough();
+
+/** payroll.changed names `month` as "YYYY-MM", or `year` + `month` numbers. */
+function eventMonth(v: { month?: string | number | null; year?: string | number | null }): string | null {
+  if (typeof v.month === 'string' && /^\d{4}-\d{2}/.test(v.month)) return v.month.slice(0, 7);
+  const y = Number(v.year);
+  const m = Number(v.month);
+  return Number.isInteger(y) && y > 2000 && Number.isInteger(m) && m >= 1 && m <= 12 ? `${y}-${String(m).padStart(2, '0')}` : null;
+}
 
 export function mapChangeEvent(raw: unknown): ErpChangeEvent | null {
   const r = changeEvent.safeParse(raw);
@@ -779,6 +791,8 @@ export function mapChangeEvent(raw: unknown): ErpChangeEvent | null {
     erpPaymentId: v.paymentId ?? v.payment_id ?? null,
     erpEmployeeId: v.employeeId ?? v.employee_id ?? null,
     erpBranchId: v.branchId ?? v.branch_id ?? null,
+    ...(v.date && /^\d{4}-\d{2}-\d{2}/.test(v.date) ? { date: v.date.slice(0, 10) } : {}),
+    ...(eventMonth(v) ? { month: eventMonth(v) } : {}),
   };
 }
 

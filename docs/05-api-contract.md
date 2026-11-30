@@ -670,6 +670,44 @@ The sender sees it: `GET /broadcasts/6770…/recipients` → `{ "recipientCount"
 
 A call to the guarantor is logged like any contact attempt with `"target": "guarantor"` (REST or sync `contact_attempt`); the customer timeline says "জামিনদারকে কল".
 
+### 3.9s ERP HR attendance v2 + payroll v2 (1.59.0, FR-HR-001..006, ADR-077)
+Everything below needs setting `erp.hrSync` on (default off). While off: `/hr/me/attendance` and `/hr/me/schedule` answer with `source: "local"`, `reason: "hr_sync_off"`; every other route here is 403 `FEATURE_DISABLED` `{ details: { feature: "erp.hrSync" } }` (hide the screen).
+```http
+GET /api/v1/hr/me/attendance?month=2026-11                      (attendance.record)
+→ 200 { "month": "2026-11", "source": "erp", "reason": null, "erpFetchedAt": "2026-11-15T04:00:00.000Z", "stale": false,
+        "days": [ { "businessDate": "2026-11-13", "status": "present", "firstIn": "2026-11-13T05:30:00Z", "lastOut": "2026-11-13T12:00:00Z",
+                    "lateMin": 150, "lateKind": "big", "halfDay": true, "offDayDuty": false, "overtimeMin": 0, "dutyMin": 380, "corrected": false } ],
+        "summary": { "presentDays": 3, "absentDays": 1, "leaveDays": 0, "holidays": 1, "weeklyOffs": 2, "lateDays": 2, "smallLates": 1,
+                     "bigLates": 1, "halfDays": 1, "lateAbsences": 0, "offDayDuties": 1, "overtimeMin": 360, "deductionDays": 1.5 } }
+# ERP down and nothing cached → same shape, "source": "local", "reason": "erp_unavailable" (FOS's own days)
+
+PUT /api/v1/hr/me/off-day-plans/2026-11-16   { "plan": "work", "note": "market day" }      (attendance.record)
+→ 200 { "date": "2026-11-16", "plan": "work", "status": "pending", "note": "market day", "updatedAt": null,
+        "editable": true, "opensAt": "2026-11-13T18:00:00.000Z", "closesAt": "2026-11-16T06:00:00.000Z" }
+→ 422 { "code": "BUSINESS_RULE", "details": { "rule": "OFF_DAY_PLAN_WINDOW", "opensAt": "…", "closesAt": "…" } }
+
+GET /api/v1/me/payslips?month=2026-10                            (self)
+→ 200 { "month": "2026-10", "linked": true, "erpFetchedAt": "…", "stale": false,
+        "items": [ { "month": "2026-10", "status": "paid", "grossPoisha": 1850000, "deductionsPoisha": 125050, "netPoisha": 1724950,
+                     "advanceRecoveredPoisha": 100000, "paidAt": "2026-11-05T06:00:00Z",
+                     "lines": [ { "label": "Basic", "kind": "earning", "amountPoisha": 1500000 } ] } ],
+        "advances": { "outstandingPoisha": 350000, "items": [ { "id": "41", "date": "2026-09-10", "amountPoisha": 500000, "recoveredPoisha": 300000, "outstandingPoisha": 200000, "status": "open" } ] } }
+
+GET /api/v1/hr/me/performance?month=2026-11                      (self)
+→ 200 { "userId": "…", "month": "2026-11", "linked": true, "erpFetchedAt": "…", "stale": false, "targetPoisha": 30000000,
+        "achievedPoisha": 12345678, "payments": 42, "progressPct": 41,
+        "branches": [ { "branchId": "6750…", "erpBranchId": "3", "name": { "en": "Barishal", "bn": "বরিশাল" }, "targetPoisha": 25000000, "achievedPoisha": 12000000, "payments": 40 } ] }
+
+PUT /api/v1/hr/users/6750…a1/target  { "month": "2026-12", "targetPoisha": 100000, "branches": [ { "branchId": "6750…", "targetPoisha": 100000 } ] }   (target.manage)
+PUT /api/v1/hr/users/6750…a1/rules   { "shiftId": "3", "weeklyOffs": [5] }                                                                 (attendance.manage)
+→ 409 { "code": "INVALID_STATE", "details": { "reason": "NOT_LINKED_TO_ERP" } }   · 422 { "details": { "rule": "ERP_REJECTED", "erpCode": "SHIFT_NOT_FOUND" } }
+
+GET /api/v1/hr/data-quality?branchId=6750…                       (report.view)
+→ 200 { "hrSync": true, "unlinked": [ { "userId": "…", "name": { "en": "No Link", "bn": "…" }, "employeeCode": "FS031", "branchId": "…", "waitingEvents": 3, "oldestDate": "2026-11-15" } ],
+        "problems": [ { "id": "9b2f…", "kind": "event", "userId": "…", "branchId": "…", "businessDate": "2026-11-15", "status": "rejected", "code": "ERP_VALIDATION", "message": "…", "at": "…" } ] }
+```
+Sync change entities (after the ERP webhooks): `hr_month` (`<userId>:<YYYY-MM>`), `hr_schedule` (`<userId>`), `payslip` (`<userId>:<YYYY-MM>`), `hr_performance` (`<userId>:<YYYY-MM>`); `data` = the GET answer above. Staff-app wording: `source: erp` → "ERP অনুযায়ী" / "as the office counts it"; `source: local` → "অ্যাপের হিসাব" / "as the app counts it"; `stale` → "ERP-এর শেষ তথ্য" / "last ERP data, {erpFetchedAt}".
+
 ### 3.9r Why an attendance event has no location or photo (1.57.0, FR-ATT-016, ADR-075)
 ```http
 GET /api/v1/attendance/events?userId=6750…a1&date=2026-11-30        (attendance.view; out of scope → 404)
@@ -733,7 +771,7 @@ Fields never reported are absent. An app that does not send `deviceState` still 
 | 412 | `PRECONDITION_FAILED` | Reload and retry edit. |
 | 413 | `PAYLOAD_TOO_LARGE` | Split batch. |
 | 422 | `OFF_DUTY` | Location outside duty; drop points. |
-| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0)). |
+| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0), `OFF_DAY_PLAN_WINDOW` (1.59.0, `details.opensAt`, `details.closesAt`), `ERP_REJECTED` (1.59.0, the ERP refused an HR write: `details.erpCode`, `details.message`)). 409 `INVALID_STATE` with `details.reason: NOT_LINKED_TO_ERP` (1.59.0): the user has no ERP employee. |
 | 423 | `ACCOUNT_LOCKED` | `details.until`; since 1.47.0 also `details.retryAfterSec`, `details.scope` (`account` \| `ip`) and `Retry-After`. |
 | 426 | `UPGRADE_REQUIRED` | `details.minVersion`, `details.storeUrl`. |
 | 429 | `RATE_LIMITED` | Honour `Retry-After`. |

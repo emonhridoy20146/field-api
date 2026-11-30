@@ -18,6 +18,9 @@ export {
   registerSyncTargetResolver,
   runDeltaSync,
   webhookInfo,
+  registerErpEventHandler,
+  type ErpEventHandler,
+  type ErpEventOutcome,
   type FreshFetch,
   type FreshOutcome,
   type SyncTarget,
@@ -25,6 +28,7 @@ export {
 } from './freshness.js';
 export { signWebhook } from './domain/webhook-signature.js';
 export { MockErpClient } from './client/mock-client.js';
+export { MockErpHr } from './client/mock-hr.js';
 export { LaravelErpClient } from './client/laravel-client.js';
 export { CircuitBreaker } from './client/circuit-breaker.js';
 export type {
@@ -45,5 +49,24 @@ export type {
   PostPaymentResult,
   ConflictCode,
   PaymentMethod,
+  ErpHrApi,
+  ErpHrWriteResult,
+  ErpAttendanceEventInput,
+  ErpAttendanceCorrectionInput,
+  ErpAttendanceDay,
+  ErpAttendanceSummary,
+  ErpAttendanceEventType,
+  ErpAttendanceSource,
+  ErpShift,
+  ErpHoliday,
+  ErpEmployeeRules,
+  ErpOffDayPlan,
+  ErpOffDayPlanKind,
+  ErpPayslip,
+  ErpPayslipLine,
+  ErpAdvance,
+  ErpEmployeeTarget,
+  ErpEmployeePerformance,
+  ErpLateKind,
 } from './types.js';
 export { ErpUnavailableError } from './types.js';

@@ -13,5 +13,7 @@ export {
   checkPasswordPolicy,
   displayName,
   searchUsers,
+  getUserInScope,
+  findByErpEmployeeId,
   type UserView,
 } from './service.js';

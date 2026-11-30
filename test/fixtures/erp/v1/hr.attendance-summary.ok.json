@@ -1,0 +1,1 @@
+{ "data": { "employee_id": 7, "month": "2026-11", "present_days": 3, "absent_days": 1, "leave_days": 0, "holidays": 1, "weekly_offs": 2, "late_days": 2, "small_lates": 1, "big_lates": 1, "half_days": 1, "late_absences": 0, "off_day_duties": 1, "overtime_minutes": 360, "deduction_days": "1.5" } }

@@ -101,6 +101,11 @@ export async function listByRole(roles: Role[], branchIds?: string[]): Promise<U
   return (await UserModel.find(filter).lean()).map((u) => toView(u as unknown as Lean));
 }
 
+/** 1.59.0 (ADR-077): active users linked to this ERP employee (an ERP HR event names the employee). */
+export async function findByErpEmployeeId(erpEmployeeId: string): Promise<UserView[]> {
+  return (await UserModel.find({ erpEmployeeId, active: true }).lean()).map((u) => toView(u as unknown as Lean));
+}
+
 export async function getUserInScope(actor: AuthUser, id: string): Promise<UserView> {
   const u = await getUser(id);
   if (!u || !inViewScope(actor, u)) throw notFound('user');
