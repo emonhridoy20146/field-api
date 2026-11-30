@@ -672,6 +672,59 @@ The sender sees it: `GET /broadcasts/6770…/recipients` → `{ "recipientCount"
 
 A call to the guarantor is logged like any contact attempt with `"target": "guarantor"` (REST or sync `contact_attempt`); the customer timeline says "জামিনদারকে কল".
 
+### 3.9t ERP HR attendance v2 + payroll v2 (1.59.0, FR-HR-001..006, ADR-077)
+Everything below needs setting `erp.hrSync` on (default off). While off: `/hr/me/attendance` and `/hr/me/schedule` answer with `source: "local"`, `reason: "hr_sync_off"`; every other route here is 403 `FEATURE_DISABLED` `{ details: { feature: "erp.hrSync" } }` (hide the screen).
+```http
+GET /api/v1/hr/me/attendance?month=2026-11                      (attendance.record)
+→ 200 { "month": "2026-11", "source": "erp", "reason": null, "erpFetchedAt": "2026-11-15T04:00:00.000Z", "stale": false,
+        "days": [ { "businessDate": "2026-11-13", "status": "half_day", "dayKind": "working", "holidayName": null, "shiftStart": "10:00", "shiftEnd": "19:00",
+                    "firstIn": "2026-11-13T12:30:00+06:00", "lastOut": "2026-11-13T19:00:00+06:00", "lateMin": 150, "lateKind": "big", "halfDay": true,
+                    "offDayDuty": false, "overtimeMin": 0, "planChoice": null, "source": "app", "corrected": false, "correction": null, "locked": false } ],
+        "summary": { "presentDays": 3, "absentDays": 1, "halfDays": 1, "manualHalfDays": 0, "holidays": 1, "weeklyOffs": 2, "offDayDuties": 1, "pendingDays": 0,
+                     "smallLates": 1, "bigLates": 1, "lateDeductionDays": 0.5, "overtimeNormalMin": 10, "overtimeOffDayMin": 360, "overtimeDays": 2,
+                     "payableDays": 27.5, "offDayDutyRate": "1.50", "offDayDutyPayPoisha": 75000, "locked": false } }
+# ERP down and nothing cached → same shape, "source": "local", "reason": "erp_unavailable" (FOS's own days; pay fields null)
+
+GET /api/v1/hr/me/schedule?month=2026-11
+→ 200 { "month": "2026-11", "source": "erp", "reason": null, "erpFetchedAt": "…", "stale": false,
+        "shift": { "scope": "employee", "start": "09:30", "end": "18:30", "graceMin": 5 }, "weeklyOffs": [5, 6], "weeklyOffsScope": "employee",
+        "holidays": [ { "date": "2026-11-20", "name": "Local fair" } ] }
+
+PUT /api/v1/hr/users/6750…a1/rules   { "shift": null, "weeklyOffs": [5], "offDayDutyRate": "1.50" }      (attendance.manage; shift null = back to the branch rule)
+
+PUT /api/v1/hr/me/off-day-plans/2026-11-16   { "plan": "work" }      (attendance.record)
+→ 200 { "date": "2026-11-16", "plan": "work", "chosenAt": null, "source": "field", "editable": true,
+        "opensAt": "2026-11-13T18:00:00.000Z", "closesAt": "2026-11-16T06:00:00.000Z" }
+→ 422 { "code": "BUSINESS_RULE", "details": { "rule": "OFF_DAY_PLAN_WINDOW", "opensAt": "…", "closesAt": "…" } }
+→ 422 { "code": "BUSINESS_RULE", "details": { "rule": "ERP_REJECTED", "erpCode": "NOT_OFF_DAY", "message": "…" } }
+
+GET /api/v1/me/payslips?month=2026-10                            (self)
+→ 200 { "month": "2026-10", "linked": true, "erpFetchedAt": "…", "stale": false,
+        "items": [ { "month": "2026-10", "status": "finalized", "finalizedAt": "…", "components": [ { "key": "basic_salary", "amountPoisha": 1200000 } ],
+                     "grossPoisha": 1800000, "perDayRatePoisha": 58065, "attendance": { "daysInMonth": 31, "absentDays": 1, "…": "…" },
+                     "deductions": { "absentPoisha": 58065, "halfDayPoisha": 29032, "latePoisha": 0, "notEmployedPoisha": 0, "totalPoisha": 87097, "appliedPoisha": 87097, "capped": false },
+                     "additions": { "offDayPayPoisha": 87097, "performanceBonusPoisha": 50000, "overtimeBonusPoisha": 0, "totalPoisha": 137097 },
+                     "advance": { "outstandingPoisha": 350000, "plannedPoisha": 100000, "deductionPoisha": 100000, "carriedForwardPoisha": 250000 },
+                     "netPoisha": 1750000, "paidPoisha": 1000000, "unpaidPoisha": 750000, "updatedAt": "…" } ],
+        "advances": { "outstandingPoisha": 350000, "advancedPoisha": 650000, "recoveredPoisha": 300000, "plannedNextDeductionPoisha": 100000,
+                      "items": [ { "id": "41", "date": "2026-09-10", "amountPoisha": 500000, "plannedMonthlyDeductionPoisha": 100000, "notes": "family" } ] } }
+# A month the ERP has no payroll for yet → "items": []
+
+GET /api/v1/hr/me/performance?month=2026-11                      (self)
+→ 200 { "userId": "…", "month": "2026-11", "linked": true, "erpFetchedAt": "…", "stale": false,
+        "salesTargetPoisha": 50000000, "collectionTargetPoisha": 30000000, "notes": "festival month",
+        "salesPoisha": 12500000, "collectionsPoisha": 12345678, "salesAchievementPct": 25, "collectionAchievementPct": 41.15,
+        "branches": [ { "branchId": "6750…", "erpBranchId": "3", "name": { "en": "Barishal", "bn": "বরিশাল" }, "erpBranchName": "Barishal", "salesPoisha": 10000000, "salesCount": 4, "collectionsPoisha": 12000000 } ] }
+
+PUT /api/v1/hr/users/6750…a1/target  { "month": "2026-12", "salesTargetPoisha": 10000000, "collectionTargetPoisha": 5000000 }   (target.manage; both null removes)
+→ 409 { "code": "INVALID_STATE", "details": { "reason": "NOT_LINKED_TO_ERP" } }
+
+GET /api/v1/hr/data-quality?branchId=6750…                       (report.view)
+→ 200 { "hrSync": true, "unlinked": [ { "userId": "…", "name": { "en": "No Link", "bn": "…" }, "employeeCode": "FS031", "branchId": "…", "waitingEvents": 3, "oldestDate": "2026-11-15" } ],
+        "problems": [ { "id": "correction:…", "kind": "correction", "userId": "…", "branchId": "…", "businessDate": "2026-11-13", "status": "rejected", "code": "LOCKED", "message": "…", "at": "…" } ] }
+```
+Sync change entities (after the ERP webhooks; the current month unless the event names one): `hr_month` (`<userId>:<YYYY-MM>`), `hr_schedule` (`<userId>`), `payslip` (`<userId>:<YYYY-MM>`), `hr_performance` (`<userId>:<YYYY-MM>`); `data` = the GET answer above. Staff-app wording: `source: erp` → "ERP অনুযায়ী" / "as the office counts it"; `source: local` → "অ্যাপের হিসাব" / "as the app counts it"; `stale` → "ERP-এর শেষ তথ্য" / "last ERP data, {erpFetchedAt}"; `locked` → "বেতন চূড়ান্ত" / "payroll finalized".
+
 ### 3.9r Why an attendance event has no location or photo (1.57.0, FR-ATT-016, ADR-075)
 ```http
 GET /api/v1/attendance/events?userId=6750…a1&date=2026-11-30        (attendance.view; out of scope → 404)
@@ -774,7 +827,7 @@ Pushes to the staff phone while an incident is open: visible `tracking.alert` on
 | 412 | `PRECONDITION_FAILED` | Reload and retry edit. |
 | 413 | `PAYLOAD_TOO_LARGE` | Split batch. |
 | 422 | `OFF_DUTY` | Location outside duty; drop points. |
-| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0)). |
+| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0), `OFF_DAY_PLAN_WINDOW` (1.59.0, `details.opensAt`, `details.closesAt`), `ERP_REJECTED` (1.59.0, the ERP refused an HR write: `details.erpCode`, `details.message`)). 409 `INVALID_STATE` with `details.reason: NOT_LINKED_TO_ERP` (1.59.0): the user has no ERP employee. |
 | 423 | `ACCOUNT_LOCKED` | `details.until`; since 1.47.0 also `details.retryAfterSec`, `details.scope` (`account` \| `ip`) and `Retry-After`. |
 | 426 | `UPGRADE_REQUIRED` | `details.minVersion`, `details.storeUrl`. |
 | 429 | `RATE_LIMITED` | Honour `Retry-After`. |

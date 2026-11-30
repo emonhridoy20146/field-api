@@ -1,6 +1,7 @@
 import { ctx } from '../../../core/context/index.js';
 import { businessDate, diffDays } from '../../../core/time/index.js';
 import { mapBranch, mapCustomer, mapEmployee } from '../mappers/laravel-v1.js';
+import { MockErpHr } from './mock-hr.js';
 import type {
   ErpBranch,
   ErpChangeEvent,
@@ -55,6 +56,8 @@ export class MockErpClient implements ErpClient {
   changesPrunedBefore: string | null = null;
   /** Test hook: getCustomer waits this long first (a slow ERP). */
   getCustomerDelayMs = 0;
+  /** 1.59.0 (ADR-077): HR attendance v2 + payroll v2. */
+  readonly hr = new MockErpHr();
 
   seedLaravel(data: { branches?: unknown[]; customers?: unknown[]; employees?: unknown[] }): this {
     for (const b of data.branches ?? []) {

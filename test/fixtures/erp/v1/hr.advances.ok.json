@@ -1,0 +1,8 @@
+{ "data": [
+  { "id": 41, "employee_id": 7, "date": "2026-09-10", "amount": "5000.00", "planned_monthly_deduction": "1000.00", "wallet_id": 2, "notes": "family", "created_at": "2026-09-10T10:00:00+06:00" },
+  { "id": 42, "employee_id": 7, "date": "2026-11-02", "amount": "1500.00", "planned_monthly_deduction": "500.00", "wallet_id": 2, "notes": null, "created_at": "2026-11-02T10:00:00+06:00" },
+  { "id": 43, "employee_id": 8, "date": "2026-11-02", "amount": "100.00", "planned_monthly_deduction": "100.00", "wallet_id": 2, "notes": null, "created_at": null }
+], "balances": [
+  { "employee_id": 7, "advanced": "6500.00", "recovered": "3000.00", "outstanding": "3500.00", "planned_next_deduction": "1000.00" },
+  { "employee_id": 8, "advanced": "100.00", "recovered": "0.00", "outstanding": "100.00", "planned_next_deduction": "100.00" }
+] }

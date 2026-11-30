@@ -6,6 +6,7 @@ import { deltaSync } from '../../src/modules/erp-gateway/index.js';
 import { getByErpId } from '../../src/modules/customers/index.js';
 import { invalidatePermissions } from '../../src/modules/rbac/index.js';
 import { manifests } from '../../src/app/register-modules.js';
+import { createSystemUser } from '../../src/modules/users/index.js';
 
 /** Role `area_manager` (1.48.0, ADR-065): every branch, most of the work, no user/role/password/flag/settings management. */
 let t: TestApp;
@@ -165,7 +166,12 @@ describe('what an area manager does', () => {
   // Runs last: it sends one request per route as the area manager, close to the 100/min per-user rate limit, so a
   // test after it in the same minute would get 429.
   it('every guarded route: 403 exactly when the area manager lacks the key', async () => {
-    const am = await web(AM);
+    // 1.59.0: with the /hr routes the sweep sends more than the 100/min per-user rate limit, so it alternates between
+    // two area managers (same role, same defaults, so the same answers).
+    await createSystemUser({ name: { en: 'Area Manager 2', bn: 'Area Manager 2' }, phone: '01700000018', role: 'area_manager', branchIds: [s.branchA], employeeCode: 'AM002', password: PASSWORD });
+    const both = [await web(AM), await web('01700000018')];
+    let turn = 0;
+    const next = () => both[turn++ % 2]!;
     const routes = (await collectRoutes()).filter((r) => typeof r.access === 'object');
     const holds = (r: (typeof routes)[number]) => {
       const a = r.access as { permission: string } | { anyOf: string[] };
@@ -178,12 +184,12 @@ describe('what an area manager does', () => {
       const url = fake(r.path);
       if (!holds(r)) {
         // The guard answers before the handler, so a fake id and an empty body never reach the service.
-        const res = await am[r.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'](url);
+        const res = await next()[r.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'](url);
         expect(res.status, `${r.method} ${r.path}`).toBe(403);
         expect(res.body.code, `${r.method} ${r.path}`).toBe('FORBIDDEN');
         denied++;
       } else if (r.method === 'GET' && !r.path.includes('{')) {
-        const res = await am.get(url);
+        const res = await next().get(url);
         expect(res.body?.code === 'FORBIDDEN', `${r.method} ${r.path} → ${res.status}`).toBe(false);
         allowed++;
       }

@@ -31,8 +31,14 @@ export function verifyWebhook(p: {
   return want.length === got.length && timingSafeEqual(want, got) ? 'ok' : 'mismatch';
 }
 
-/** What a webhook event type asks FOS to do. Employees are read live (nothing cached), so they need nothing. */
-export type WebhookAction = 'refresh_customer' | 'ignore';
+/**
+ * What a webhook event type asks FOS to do. Employees are read live (nothing cached), so they need nothing.
+ * 1.59.0 (ADR-077): `hr` = an HR or payroll change, handed to the hr module (caches, change feed).
+ */
+export type WebhookAction = 'refresh_customer' | 'hr' | 'ignore';
+
+/** 1.59.0: the ERP's HR attendance v2 / payroll v2 events (E-38). */
+export const HR_EVENT_TYPES = new Set(['attendance.changed', 'hr_settings.changed', 'payroll.changed']);
 
 // The ERP's names (howlader-ERP PR #6, E-27), plus the short aliases agreed first (invoice.*, schedule.changed).
 const CUSTOMER_TYPES = new Set([
@@ -56,5 +62,6 @@ const CUSTOMER_TYPES = new Set([
 ]);
 
 export function webhookAction(type: string): WebhookAction {
+  if (HR_EVENT_TYPES.has(type)) return 'hr';
   return CUSTOMER_TYPES.has(type) ? 'refresh_customer' : 'ignore';
 }

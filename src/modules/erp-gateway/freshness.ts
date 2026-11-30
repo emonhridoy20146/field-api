@@ -14,6 +14,7 @@ import { AppError, notFound } from '../../core/errors/index.js';
 import { isDuplicateKey } from '../../core/db/index.js';
 import { enqueue, outboxCounts, type OutboxResult } from '../../core/events/outbox.js';
 import type { AuthUser } from '../../core/security/types.js';
+import type { ErpChangeEvent } from './types.js';
 import { getSetting } from '../settings/index.js';
 import { mapChangeEvent } from './mappers/laravel-v1.js';
 import { ErpSyncStateModel } from './models/sync-state.model.js';
@@ -81,6 +82,31 @@ export async function handleRefreshCustomer(payload: Record<string, unknown>): P
   return r === 'fresh' || r === 'not_found' ? { status: 'done' } : { status: 'retry', error: `erp ${r}` };
 }
 
+// ---------------- HR / payroll events (1.59.0, ADR-077) ----------------
+
+/** What the hr module did with an ERP HR event: applied now, or left for its own retry. */
+export type ErpEventOutcome = 'applied' | 'queued' | 'ignored';
+export type ErpEventHandler = (ev: ErpChangeEvent) => Promise<ErpEventOutcome>;
+
+let hrHandler: ErpEventHandler | null = null;
+/**
+ * The hr module handles `attendance.changed`, `hr_settings.changed` and `payroll.changed` (webhook and change list).
+ * Registered from its init, so erp-gateway never imports it (hr depends on erp-gateway).
+ */
+export function registerErpEventHandler(h: ErpEventHandler): void {
+  hrHandler = h;
+}
+
+async function handleHrEvent(ev: ErpChangeEvent): Promise<ErpEventOutcome> {
+  if (!hrHandler) return 'ignored';
+  try {
+    return await hrHandler(ev);
+  } catch (e) {
+    ctx().logger.warn({ err: e, type: ev.type }, 'erp hr event failed');
+    return 'queued';
+  }
+}
+
 // ---------------- ERP change list (catch-up) ----------------
 
 /**
@@ -116,7 +142,8 @@ export async function catchUpChanges(deadlineMs: number | null): Promise<{ refre
           cut = true;
           break;
         }
-        if (webhookAction(ev.type) === 'refresh_customer' && ev.erpCustomerId && !seen.has(ev.erpCustomerId)) {
+        if (webhookAction(ev.type) === 'hr') await handleHrEvent(ev);
+        else if (webhookAction(ev.type) === 'refresh_customer' && ev.erpCustomerId && !seen.has(ev.erpCustomerId)) {
           seen.add(ev.erpCustomerId);
           const r = await fetchCustomerFresh(ev.erpCustomerId, { nudge: true });
           if (r === 'timeout' || r === 'unavailable') await enqueue(OUTBOX_REFRESH, { erpCustomerId: ev.erpCustomerId, eventId: ev.eventId });
@@ -349,6 +376,7 @@ export async function receiveWebhook(h: {
     return { received: true as const, eventId: ev.eventId, status };
   };
   if (webhookAction(ev.type) === 'ignore') return done('ignored');
+  if (webhookAction(ev.type) === 'hr') return done(await handleHrEvent(ev));
   // No customer named: the next delta sync (every 2 min, or a phone's pull-to-refresh) brings the change.
   if (!ev.erpCustomerId) return done('queued');
   const r = await fetchCustomerFresh(ev.erpCustomerId, { nudge: true });

@@ -1,0 +1,2 @@
+{ "data": [ { "employee_id": 7, "month": "2026-11", "sales_target": "500000.00", "collection_target": "300000.00", "sales": "125000.00", "collections": "123456.78", "sales_achievement_pct": 25, "collection_achievement_pct": "41.15",
+  "branches": [ { "branch_id": 3, "branch_name": "Barishal", "sales": "100000.00", "sales_count": 4, "collections": "120000.00" }, { "branch_id": 99, "branch_name": "Old depot", "sales": "25000.00", "sales_count": 1, "collections": "3456.78" } ] } ] }

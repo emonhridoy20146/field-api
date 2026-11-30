@@ -38,5 +38,6 @@ import { manifest as places } from '../modules/places/manifest.js';
 import { manifest as prospects } from '../modules/prospects/manifest.js';
 import { manifest as requests } from '../modules/requests/manifest.js';
 import { manifest as microfinance } from '../modules/microfinance/manifest.js';
+import { manifest as hr } from '../modules/hr/manifest.js';
 
-export const manifests: ModuleManifest[] = [audit, settings, flags, erpGateway, branches, users, rbac, auth, devices, system, customers, tags, assignments, handovers, collections, cash, media, visits, notes, promises, attendance, sync, notifications, inbox, reports, search, location, cowork, targets, tasks, activity, places, prospects, requests, microfinance];
+export const manifests: ModuleManifest[] = [audit, settings, flags, erpGateway, branches, users, rbac, auth, devices, system, customers, tags, assignments, handovers, collections, cash, media, visits, notes, promises, attendance, sync, notifications, inbox, reports, search, location, cowork, targets, tasks, activity, places, prospects, requests, microfinance, hr];

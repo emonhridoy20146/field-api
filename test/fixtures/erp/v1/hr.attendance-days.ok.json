@@ -1,0 +1,8 @@
+{
+  "data": [
+    { "employee_id": 7, "date": "2026-11-12", "status": "present", "day_kind": "working", "branch_id": 3, "holiday_name": null, "shift_start": "10:00", "shift_end": "19:00", "first_in": "2026-11-12T10:05:00+06:00", "last_out": "2026-11-12T19:10:00+06:00", "late_min": 5, "late_kind": "small", "half_day": false, "off_day_duty": false, "overtime_min": 10, "plan_choice": null, "source": "app", "correction": null, "locked": false },
+    { "employee_id": 7, "date": "2026-11-13", "status": "half_day", "day_kind": "working", "branch_id": 3, "holiday_name": null, "shift_start": "10:00", "shift_end": "19:00", "first_in": "2026-11-13T12:30:00+06:00", "last_out": "2026-11-13T19:00:00+06:00", "late_min": 150, "late_kind": "big", "half_day": 1, "off_day_duty": false, "overtime_min": 0, "plan_choice": null, "source": "app", "correction": null, "locked": false },
+    { "employee_id": "7", "date": "2026-11-14", "status": "off_day_duty", "day_kind": "weekly_off", "branch_id": 3, "holiday_name": null, "shift_start": "10:00", "shift_end": "19:00", "first_in": "2026-11-14T10:00:00+06:00", "last_out": "2026-11-14T16:00:00+06:00", "late_min": "0", "late_kind": "none", "half_day": false, "off_day_duty": true, "overtime_min": 360, "plan_choice": "work", "source": "correction", "correction": { "status": "present", "first_in": "10:00", "last_out": "16:00", "reason": "forgot to work out", "by_user_id": 2, "by_name": "HR Officer", "at": "2026-11-14T18:00:00+06:00" }, "locked": "1" },
+    { "employee_id": 7, "status": "present" }
+  ]
+}

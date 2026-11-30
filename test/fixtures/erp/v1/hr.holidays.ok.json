@@ -1,0 +1,5 @@
+{ "data": [
+  { "id": 1, "date": "2026-12-16", "name": "Victory Day", "branch_ids": null },
+  { "id": 2, "date": "2026-11-20", "name": "Local fair (Barishal only)", "branch_ids": [3] },
+  { "id": 3, "date": "2026-11-21", "name": "Patuakhali event", "branch_ids": [4] }
+] }

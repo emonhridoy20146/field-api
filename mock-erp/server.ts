@@ -35,6 +35,9 @@ export async function startMockErp(
   const postedTpl = fixture('payment.posted.json') as { data: Json } & Json;
   const validationError = fixture('payment.error.validation.json');
   const payments = new Map<string, { body: Json; fingerprint: string }>();
+  // 1.59.0 (ADR-077): HR attendance v2 + payroll v2, replayed from the hr.* fixtures.
+  const hr = (name: string) => fixture(`hr.${name}.ok.json`);
+  const hrEvents = new Set<string>();
   let seq = 78_000;
 
   const send = (res: ServerResponse, status: number, body: unknown) => {
@@ -145,7 +148,59 @@ export async function startMockErp(
       payments.set(key, { body: out, fingerprint });
       return send(res, 201, out);
     }
+    const hrAnswer = await hrRoute(req, path);
+    if (hrAnswer) return send(res, hrAnswer[0], hrAnswer[1]);
     return send(res, 404, { message: 'Not found' });
+  };
+
+  /** HR attendance v2 + payroll v2 (1.59.0): replays the hr.* fixtures; events idempotent by `client_id`. */
+  const hrRoute = async (req: IncomingMessage, path: string): Promise<[number, unknown] | null> => {
+    if (req.method === 'POST' && path === '/attendance-events') {
+      const body = await readBody(req);
+      const events = Array.isArray(body.events) ? (body.events as Json[]) : [];
+      if (!events.length || events.length > 500)
+        return [422, { message: 'events: 1..500', error: { code: 'VALIDATION_FAILED' } }];
+      return [
+        200,
+        {
+          data: events.map((e) => {
+            const id = String(e.client_id);
+            const duplicate = hrEvents.has(id);
+            hrEvents.add(id);
+            return {
+              client_id: id,
+              status: duplicate ? 'duplicate' : 'created',
+              id: `ae-${id}`,
+              attendance_date: String(e.at).slice(0, 10),
+              locked: false,
+            };
+          }),
+        },
+      ];
+    }
+    if (req.method === 'PUT') {
+      const puts =
+        /^\/(attendance-days\/[^/]+\/[^/]+|shifts|weekly-offs|holidays|hr-employee-rules|off-day-plans|employee-targets)$/;
+      if (!puts.test(path)) return null;
+      await readBody(req);
+      return [200, { data: { id: path.split('/').slice(1).join(':') } }];
+    }
+    if (req.method !== 'GET') return null;
+    const reads: [RegExp, string][] = [
+      [/^\/attendance-days$/, 'attendance-days'],
+      [/^\/attendance-summary$/, 'attendance-summary'],
+      [/^\/shifts$/, 'shifts'],
+      [/^\/weekly-offs$/, 'weekly-offs'],
+      [/^\/holidays$/, 'holidays'],
+      [/^\/hr-employee-rules$/, 'employee-rules'],
+      [/^\/off-day-plans$/, 'off-day-plans'],
+      [/^\/payroll\/\d{4}\/\d{1,2}\/lines$/, 'payroll-lines'],
+      [/^\/advances$/, 'advances'],
+      [/^\/employee-targets$/, 'employee-targets'],
+      [/^\/employee-performance$/, 'employee-performance'],
+    ];
+    const hit = reads.find(([rx]) => rx.test(path));
+    return hit ? [200, hr(hit[1])] : null;
   };
 
   const server = createServer((req, res) => {

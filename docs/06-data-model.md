@@ -113,6 +113,12 @@ Since 1.54.0 (FR-PRM-007, ADR-072): `fos.promiseCycle` (null = no promise) = `{ 
 ### erp_webhook_events (1.56.0, ADR-074)
 `{ _id: <ERP event id>, type, erpCustomerId|null, status: 'received'|'applied'|'queued'|'ignored', receivedAt, expiresAt }` · `{ expiresAt: 1 }` TTL 0 (kept 7 days, migration `erp-gateway/20261130-0001-erp-webhook-events-ttl`). Ids only, never money or names; the `_id` makes a repeated event a no-op.
 
+### hr_erp_pushes (1.59.0, FR-HR-001, ADR-077)
+`{ _id: <event clientId> | 'correction:<eventId>' | 'day:<userId>:<date>', kind: 'event'|'correction', userId, branchId|null, businessDate, status: 'sent'|'unlinked'|'rejected'|'failed', erpId|null, code|null, message|null, reason|null, by|null, at, expiresAt }` — what happened to each attendance event / correction on its way to the ERP (no place, no photo, no phone number). Indexes: `{ expiresAt: 1 }` TTL 0 (kept 400 days), `{ status: 1, businessDate: 1 }`, `{ status: 1, branchId: 1, at: -1 }` (migration `hr/20261130-0002-hr-erp-indexes`).
+
+### hr_erp_cache (1.59.0, FR-HR-002..005, ADR-077)
+`{ _id: 'att:<userId>:<YYYY-MM>' | 'rules:<userId>' | 'holidays:<year>' | 'shifts' | 'weeklyoffs' | 'plans:<userId>:<YYYY-MM>' | 'pay:<userId>:<YYYY-MM>' | 'adv:<userId>' | 'target:<userId>:<YYYY-MM>' | 'perf:<userId>:<YYYY-MM>', userId|null, value (the mapped ERP answer), erpFetchedAt, expiresAt }` — the ERP's last answer, never truth; younger than `erp.hrCacheMin` it is served without asking the ERP; removed by the ERP webhooks. Indexes: `{ expiresAt: 1 }` TTL 0 (40 days), `{ userId: 1 }`.
+
 ## 4. Field operations
 
 ### tag_events (append-only)
