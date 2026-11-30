@@ -31,7 +31,19 @@ export const createSchema = z.object({
   note: z.string().max(500).optional(),
   /** 1.45.0 (FR-PRM-006): the broken / partially kept promise of the same customer this one follows up. */
   followUpOf: z.string().max(64).nullish(),
+  /** 1.58.0 (FR-LOC-018): where the staff member was; null with a reason when the phone had no fix. */
+  geo: z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean().default(false), fixAt: z.string().optional() }).nullish(),
+  geoUnavailableReason: z.enum(['permission_denied', 'location_off', 'timeout', 'no_fix']).optional(),
 });
+
+/**
+ * FR-LOC-018 (1.58.0, ADR-076): a promise made in the staff app without a location is kept and flagged `no_location`,
+ * like a visit or collection (never refused, ADR-018). The office records promises from admin-web without one.
+ */
+export function locationFlags(client: 'app' | 'web', geo: { mock?: boolean } | null | undefined): string[] {
+  if (geo) return geo.mock ? ['mock_location'] : [];
+  return client === 'app' ? ['no_location'] : [];
+}
 
 function view(p: Lean) {
   return {
@@ -55,6 +67,10 @@ function view(p: Lean) {
     attempt: attemptOf({ attempt: p.attempt as number | null | undefined }),
     chainRootId: chainRootOf({ id: p._id.toHexString(), chainRootId: p.chainRootId as string | null | undefined }),
     closedAt: p.closedAt ? (p.closedAt as Date).toISOString() : null,
+    // 1.58.0 (FR-LOC-018): promises older than 1.58.0 have neither.
+    geo: (p.geo as { lat: number; lng: number; accuracyM: number; mock: boolean } | null | undefined) ?? null,
+    ...(p.geoUnavailableReason ? { geoUnavailableReason: p.geoUnavailableReason as string } : {}),
+    flags: (p.flags as string[] | undefined) ?? [],
   };
 }
 
@@ -200,6 +216,9 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
       note: input.note ?? null,
       createdAt: now,
       createdDate: today(),
+      geo: input.geo ? { lat: input.geo.lat, lng: input.geo.lng, accuracyM: input.geo.accuracyM, mock: input.geo.mock } : null,
+      geoUnavailableReason: !input.geo && user.client === 'app' ? (input.geoUnavailableReason ?? 'no_fix') : null,
+      flags: locationFlags(user.client, input.geo),
       // A first promise is the root of its own chain.
       ...(parent ? { followUpOf: parent._id.toHexString(), ...nextInChain({ id: parent._id.toHexString(), customerId: parent.customerId, status: parent.status, attempt: parent.attempt, chainRootId: parent.chainRootId }) } : { attempt: 1, chainRootId: id }),
     });

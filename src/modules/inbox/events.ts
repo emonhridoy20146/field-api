@@ -51,6 +51,28 @@ const RAISE: Raise[] = [
   },
   { event: 'location.mock_detected', type: 'location.mock', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: (p) => t(`${str(p.businessDate)} তারিখে নকল GPS ধরা পড়েছে`, `Mock GPS detected on ${str(p.businessDate)}`), link: (p) => `/location/history?userId=${str(p.userId)}&date=${str(p.businessDate)}` },
   { event: 'location.tracking_lost', type: 'location.tracking_lost', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: () => t('ডিউটিতে থাকা অবস্থায় ট্র্যাকিং বন্ধ', 'Tracking stopped while on duty'), link: (p) => `/location/latest?userId=${str(p.userId)}` },
+  // 1.58.0 (FR-LOC-017): one item per tracking incident, closed when points resume (or GPS is back, or duty ends).
+  {
+    event: 'location.tracking_incident_opened',
+    type: 'tracking.lost',
+    when: (p) => p.kind === 'tracking_lost',
+    id: (p) => str(p.incidentId),
+    entity: 'user',
+    summary: (p) => t(`${str(p.userName)}: ডিউটিতে লোকেশন আসছে না (অ্যাপ বন্ধ বা ফোন বন্ধ)`, `${str(p.userName)}: no location while on duty (app or phone off)`),
+    link: (p) => `/tracking?userId=${str(p.userId)}&date=${str(p.businessDate)}`,
+  },
+  {
+    event: 'location.tracking_incident_opened',
+    type: 'tracking.gps_off',
+    when: (p) => p.kind === 'gps_off',
+    id: (p) => str(p.incidentId),
+    entity: 'user',
+    summary: (p) =>
+      p.reason === 'permission_denied'
+        ? t(`${str(p.userName)}: ডিউটিতে লোকেশনের অনুমতি বন্ধ`, `${str(p.userName)}: location permission denied while on duty`)
+        : t(`${str(p.userName)}: ডিউটিতে GPS বন্ধ`, `${str(p.userName)}: GPS off while on duty`),
+    link: (p) => `/tracking?userId=${str(p.userId)}&date=${str(p.businessDate)}`,
+  },
   { event: 'leave.requested', type: 'leave.requested', id: (p) => str(p.leaveId), entity: 'leave_request', summary: () => t('ছুটির আবেদন অপেক্ষমাণ', 'Leave request pending'), link: () => '/leave-requests?status=pending' },
   // 1.38.0 (FR-PLC-004): a staff member asked to move a map place; one item per request, closed by the decision.
   // 1.42.0 (ADR-054): places belong to no branch, so the item goes to every `place.manage` holder.
@@ -89,6 +111,8 @@ const RESOLVE: [string, string, (p: P) => string][] = [
   ['place.move_decided', 'place.move_request', (p) => `${str(p.placeId)}:${str(p.requestClientId)}`],
   ['request.top_cleared', 'request.important', (p) => str(p.requestId)],
   ['attendance.selfie_linked', 'attendance.selfie_upload_stuck', (p) => str(p.eventId)],
+  ['location.tracking_incident_resolved', 'tracking.lost', (p) => str(p.incidentId)],
+  ['location.tracking_incident_resolved', 'tracking.gps_off', (p) => str(p.incidentId)],
 ];
 
 export const CONSUMED_EVENTS = [...new Set([...RAISE.map((r) => r.event), ...RESOLVE.map((r) => r[0])])];
