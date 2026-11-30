@@ -1,4 +1,6 @@
 { "data": [
-  { "id": 2, "name": "Field day", "start_time": "09:00:00", "end_time": "18:00:00", "late_grace_minutes": 10, "max_break_minutes": 60 },
-  { "id": 3, "name": "Early", "start_time": "08:00", "end_time": "17:00", "late_grace_minutes": 5, "max_break_minutes": 45 }
-] }
+  { "id": 2, "scope": "branch", "branch_id": 3, "employee_id": null, "start_time": "10:00", "end_time": "19:00", "grace_minutes": 10, "updated_at": "2026-11-01T00:00:00+06:00" },
+  { "id": 3, "scope": "branch", "branch_id": 4, "employee_id": null, "start_time": "09:00", "end_time": "18:00", "grace_minutes": null, "updated_at": null },
+  { "id": 4, "scope": "employee", "branch_id": null, "employee_id": 7, "start_time": "09:30:00", "end_time": "18:30:00", "grace_minutes": 5, "updated_at": null },
+  { "id": 5, "scope": "region", "start_time": "09:00", "end_time": "17:00" }
+], "defaults": { "start_time": "09:00", "end_time": "21:00", "grace_minutes": 15 } }

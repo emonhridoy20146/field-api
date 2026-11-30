@@ -234,9 +234,9 @@ export class LaravelErpClient implements ErpClient {
   }
 
   /** An HR write. Network errors are transient; the caller decides (outbox retry, or 503 to the person). */
-  private async hrWrite(method: 'POST' | 'PUT', path: string, body: unknown, headers: Record<string, string> = {}): Promise<ErpHrWriteResult> {
+  private async hrWrite(method: 'POST' | 'PUT', path: string, body: unknown): Promise<ErpHrWriteResult> {
     try {
-      const r = await this.raw(method, path, body, headers);
+      const r = await this.raw(method, path, body);
       return hrMap.mapHrWrite(r.status, r.body, r.retryAfter);
     } catch (e) {
       return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
@@ -244,31 +244,53 @@ export class LaravelErpClient implements ErpClient {
   }
 
   readonly hr: ErpHrApi = {
-    postAttendanceEvent: (i) => this.hrWrite('POST', '/attendance-events', hrMap.toAttendanceEventRequest(i), { 'Idempotency-Key': i.clientId }),
-    correctAttendanceDay: (i) =>
-      this.hrWrite('PUT', `/attendance-days/${encodeURIComponent(i.erpEmployeeId)}/${i.date}`, hrMap.toAttendanceCorrectionRequest(i)),
+    postAttendanceEvents: async (events) => {
+      try {
+        const r = await this.raw('POST', '/attendance-events', hrMap.toAttendanceEventsRequest(events));
+        return hrMap.mapAttendanceEventsAnswer(r.status, r.body, r.retryAfter);
+      } catch (e) {
+        return { kind: 'transient', error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+    correctAttendanceDay: (i) => this.hrWrite('PUT', `/attendance-days/${encodeURIComponent(i.erpEmployeeId)}/${i.date}`, hrMap.toAttendanceCorrectionRequest(i)),
     listAttendanceDays: (q) =>
       this.hrRead(`/attendance-days?${new URLSearchParams({ employee_id: q.erpEmployeeId, from: q.from, to: q.to }).toString()}`, hrMap.mapAttendanceDays, 'attendance-days'),
     getAttendanceSummary: (q) =>
-      this.hrRead(`/attendance-summary?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapAttendanceSummary, 'attendance-summary'),
+      this.hrRead(
+        `/attendance-summary?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`,
+        (b) => hrMap.mapAttendanceSummary(b, q.erpEmployeeId, q.month),
+        'attendance-summary',
+      ).then((x) => x ?? null),
     listShifts: () => this.hrRead('/shifts', hrMap.mapShifts, 'shifts'),
+    putEmployeeShift: (id, shift) => this.hrWrite('PUT', '/shifts', hrMap.toEmployeeShiftRequest(id, shift)),
+    listWeeklyOffs: () => this.hrRead('/weekly-offs', hrMap.mapWeeklyOffs, 'weekly-offs'),
+    putEmployeeWeeklyOffs: (id, weekdays) => this.hrWrite('PUT', '/weekly-offs', hrMap.toEmployeeWeeklyOffsRequest(id, weekdays)),
     listHolidays: (q) => this.hrRead(`/holidays?year=${q.year}`, hrMap.mapHolidays, 'holidays'),
-    getEmployeeRules: (id) => this.hrRead(`/hr-employee-rules/${encodeURIComponent(id)}`, hrMap.mapEmployeeRules, 'hr-employee-rules'),
-    putEmployeeRules: (id, i) => this.hrWrite('PUT', `/hr-employee-rules/${encodeURIComponent(id)}`, hrMap.toEmployeeRulesRequest(i)),
+    getEmployeeRules: (id) =>
+      this.hrRead(`/hr-employee-rules?employee_id=${encodeURIComponent(id)}`, (b) => hrMap.mapEmployeeRules(b, id), 'hr-employee-rules').then((x) => x ?? null),
+    putEmployeeRules: (id, i) => this.hrWrite('PUT', '/hr-employee-rules', hrMap.toEmployeeRulesRequest(id, i)),
     listOffDayPlans: (q) =>
-      this.hrRead(`/off-day-plans?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapOffDayPlans, 'off-day-plans'),
-    putOffDayPlan: (id, date, i) => this.hrWrite('PUT', `/off-day-plans/${encodeURIComponent(id)}/${date}`, hrMap.toOffDayPlanRequest(i)),
-    listPayslips: (q) => {
+      this.hrRead(`/off-day-plans?${new URLSearchParams({ employee_id: q.erpEmployeeId, from: q.from, to: q.to }).toString()}`, hrMap.mapOffDayPlans, 'off-day-plans'),
+    putOffDayPlan: (i) => this.hrWrite('PUT', '/off-day-plans', hrMap.toOffDayPlanRequest(i)),
+    // A month without payroll is 404 NOT_FOUND in the ERP: no payslip yet.
+    listPayslips: async (q) => {
       const [y, m] = q.month.split('-');
-      return this.hrRead(`/payroll/${y}/${Number(m)}/lines?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, hrMap.mapPayslips, 'payroll-lines');
+      return (await this.hrRead(`/payroll/${y}/${Number(m)}/lines?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, hrMap.mapPayslips, 'payroll-lines')) ?? [];
     },
-    listAdvances: (q) => this.hrRead(`/advances?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, hrMap.mapAdvances, 'advances'),
+    getAdvances: (q) => this.hrRead(`/advances?employee_id=${encodeURIComponent(q.erpEmployeeId)}`, (b) => hrMap.mapAdvances(b, q.erpEmployeeId), 'advances'),
     getEmployeeTarget: (q) =>
-      this.hrRead(`/employee-targets?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapEmployeeTarget, 'employee-targets'),
-    putEmployeeTarget: (i) =>
-      this.hrWrite('PUT', `/employee-targets/${encodeURIComponent(i.erpEmployeeId)}/${i.month}`, hrMap.toEmployeeTargetRequest(i)),
+      this.hrRead(
+        `/employee-targets?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`,
+        (b) => hrMap.mapEmployeeTarget(b, q.erpEmployeeId, q.month),
+        'employee-targets',
+      ),
+    putEmployeeTarget: (i) => this.hrWrite('PUT', '/employee-targets', hrMap.toEmployeeTargetRequest(i)),
     getEmployeePerformance: (q) =>
-      this.hrRead(`/employee-performance?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`, hrMap.mapEmployeePerformance, 'employee-performance'),
+      this.hrRead(
+        `/employee-performance?${new URLSearchParams({ employee_id: q.erpEmployeeId, month: q.month }).toString()}`,
+        (b) => hrMap.mapEmployeePerformance(b, q.erpEmployeeId, q.month),
+        'employee-performance',
+      ),
   };
 
   async postPayment(input: PostPaymentInput): Promise<PostPaymentResult> {

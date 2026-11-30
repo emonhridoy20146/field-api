@@ -1,0 +1,4 @@
+{ "data": [
+  { "id": 1, "scope": "branch", "branch_id": 3, "employee_id": null, "weekdays": ["fri"] },
+  { "id": 2, "scope": "employee", "branch_id": null, "employee_id": 7, "weekdays": ["fri", "Saturday", "xyz"] }
+] }

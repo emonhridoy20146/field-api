@@ -100,24 +100,27 @@ describe('LaravelErpClient HR ↔ mock ERP over HTTP', () => {
   it('reads map to the internal model', async () => {
     const hr = client.hr;
     expect((await hr.listAttendanceDays({ erpEmployeeId: '7', from: '2026-11-01', to: '2026-11-30' }))?.length).toBe(3);
-    expect(await hr.getAttendanceSummary({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ deductionDays: 1.5 });
-    expect((await hr.listShifts())?.map((x) => x.erpShiftId)).toEqual(['2', '3']);
+    expect(await hr.getAttendanceSummary({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ lateDeductionDays: 0.5, payableDays: 27.5 });
+    expect((await hr.listShifts())?.defaults).toEqual({ start: '09:00', end: '21:00', graceMin: 15 });
+    expect((await hr.listWeeklyOffs())?.length).toBe(2);
     expect((await hr.listHolidays({ year: 2026 }))?.length).toBe(3);
-    expect(await hr.getEmployeeRules('7')).toMatchObject({ weeklyOffs: [5, 6] });
-    expect(await hr.listOffDayPlans({ erpEmployeeId: '7', month: '2026-11' })).toEqual([]);
-    expect((await hr.listPayslips({ erpEmployeeId: '7', month: '2026-10' }))?.[0]).toMatchObject({ netPoisha: 1_724_950 });
-    expect((await hr.listAdvances({ erpEmployeeId: '7' }))?.length).toBe(2);
-    expect(await hr.getEmployeeTarget({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ targetPoisha: 30_000_000 });
-    expect(await hr.getEmployeePerformance({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ payments: 42 });
+    expect(await hr.getEmployeeRules('7')).toMatchObject({ offDayDutyRate: '1.50' });
+    expect(await hr.listOffDayPlans({ erpEmployeeId: '7', from: '2026-11-01', to: '2026-11-30' })).toHaveLength(1);
+    expect((await hr.listPayslips({ erpEmployeeId: '7', month: '2026-10' }))[0]).toMatchObject({ netPoisha: 1_750_000 });
+    expect((await hr.getAdvances({ erpEmployeeId: '7' }))?.balance?.outstandingPoisha).toBe(350_000);
+    expect(await hr.getEmployeeTarget({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ salesTargetPoisha: 50_000_000 });
+    expect(await hr.getEmployeePerformance({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ collectionsPoisha: 12_345_678 });
   });
 
-  it('writes: an attendance event is idempotent by its client id; PUTs answer ok', async () => {
-    const input = { clientId: randomUUID(), erpEmployeeId: '7', type: 'work_in' as const, at: new Date('2026-11-15T03:00:00Z'), source: 'app' as const, deviceTime: null, geo: null, selfieRef: null, flags: [] };
-    expect(await client.hr.postAttendanceEvent(input)).toMatchObject({ kind: 'ok', replay: false });
-    expect(await client.hr.postAttendanceEvent(input)).toMatchObject({ kind: 'ok', replay: true });
-    expect(await client.hr.correctAttendanceDay({ erpEmployeeId: '7', date: '2026-11-14', reason: 'forgot', correctedBy: 'BM001', events: [] })).toMatchObject({ kind: 'ok' });
-    expect(await client.hr.putEmployeeRules('7', { erpShiftId: '3', weeklyOffs: [5] })).toMatchObject({ kind: 'ok' });
-    expect(await client.hr.putOffDayPlan('7', '2026-11-16', { plan: 'work', note: null })).toMatchObject({ kind: 'ok' });
-    expect(await client.hr.putEmployeeTarget({ erpEmployeeId: '7', month: '2026-12', targetPoisha: 100, branches: [] })).toMatchObject({ kind: 'ok' });
+  it('writes: an event batch is idempotent by client_id; PUTs answer ok', async () => {
+    const e = { clientId: randomUUID(), erpEmployeeId: '7', type: 'work_in' as const, at: new Date('2026-11-15T03:00:00Z'), source: 'app' as const, geo: null, selfieRef: null, device: null };
+    expect(await client.hr.postAttendanceEvents([e])).toMatchObject({ kind: 'ok', items: [{ clientId: e.clientId, status: 'created', attendanceDate: '2026-11-15' }] });
+    expect(await client.hr.postAttendanceEvents([e])).toMatchObject({ kind: 'ok', items: [{ status: 'duplicate' }] });
+    expect(await client.hr.correctAttendanceDay({ erpEmployeeId: '7', date: '2026-11-14', firstIn: null, lastOut: new Date('2026-11-14T12:00:00Z'), reason: 'forgot', actorName: 'Manager A' })).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putEmployeeShift('7', { start: '09:30', end: '18:30', graceMin: 5 })).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putEmployeeWeeklyOffs('7', null)).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putEmployeeRules('7', { offDayDutyRate: '2.00' })).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putOffDayPlan({ erpEmployeeId: '7', date: '2026-11-16', plan: 'work' })).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putEmployeeTarget({ erpEmployeeId: '7', month: '2026-12', salesTargetPoisha: 100, collectionTargetPoisha: null, notes: null })).toMatchObject({ kind: 'ok' });
   });
 });

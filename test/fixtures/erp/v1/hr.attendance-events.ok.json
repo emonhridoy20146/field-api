@@ -1,0 +1,1 @@
+{ "data": [ { "client_id": "9b2f2d8e-1111-4c4c-8888-000000000001", "status": "created", "id": 9001, "attendance_date": "2026-11-15", "locked": false }, { "client_id": "9b2f2d8e-1111-4c4c-8888-000000000002", "status": "duplicate", "id": 9000, "attendance_date": "2026-11-15", "locked": true } ] }

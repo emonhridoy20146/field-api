@@ -82,7 +82,7 @@ Defaults: SA = super_admin, AM = area_manager (1.48.0), BM = branch_manager, FS 
 | `location.view` | Latest location map | ● | ● | ● | ○ | ○ | location |
 | `location.history.view` | Route history and stops | ● | ● | ● | ○ | ○ | location |
 | `report.view` | Reports and dashboards in scope | ● | ● | ● | ○ | ● | reports |
-| `payroll.view` **[ADDED 1.59.0]** | View staff payslips and salary advances from the ERP (in scope; own payslip is self-service) | ● | ○ | ○ | ○ | ○ | hr |
+| `payroll.view` **[ADDED 1.59.0]** | View staff payslips and salary advances from the ERP (in scope; own payslip is self-service; owner 2026-11-30: may also be granted to area managers) | ● | ○ | ○ | ○ | ○ | hr |
 | `report.export` | Export reports (CSV/XLSX/PDF) | ● | ● | ● | ○ | ○ | reports |
 | `prospect.create` | Record a possible customer (app offline or admin) and see the ones you recorded (1.45.0, FR-PRO-001) | ● | ● | ● | ● | ○ | prospects |
 | `prospect.view` | List and view possible customers in scope (1.45.0) | ● | ● | ● | ○ | ● | prospects |
@@ -382,11 +382,11 @@ Rules:
 | ID | Requirement | Status | Phase | Repos | Test |
 |---|---|---|---|---|---|
 | FR-HR-001 | Every attendance event FOS accepts (work-in/out, breaks; app and system) is sent to the ERP HR API (`attendance-events`) through the outbox, idempotent by the event `clientId`, with place, device time, flags and the selfie reference; an admin correction goes as the corrected day with its reason. A user without an ERP employee is kept `unlinked`, listed on the data-quality page (`GET /hr/data-quality`), and sent once linked. Nothing is sent while `erp.hrSync` is off. Contract 1.59.0. | active | P2 | A W | U I C |
-| FR-HR-002 | With `erp.hrSync` on, the ERP is the source of truth for the day results (late kind, half day, off-day duty, overtime) and month summary (deduction days): `GET /hr/me/attendance`, `GET /hr/users/{id}/attendance`, with FOS's own derivation as the fallback (`source: local`). Shift, weekly offs and holidays read from the ERP (`GET /hr/me/schedule`, `GET /hr/settings`); an admin sets a person's ERP shift and weekly offs (`PUT /hr/users/{id}/rules`, proxied, audited). Cached answers carry `erpFetchedAt`. | active | P2 | A W M | U I C |
+| FR-HR-002 | With `erp.hrSync` on, the ERP is the source of truth for the day results (late kind, half day, off-day duty, overtime) and month summary (deduction days): `GET /hr/me/attendance`, `GET /hr/users/{id}/attendance`, with FOS's own derivation as the fallback (`source: local`). Shift, weekly offs and holidays read from the ERP (`GET /hr/me/schedule`, `GET /hr/settings`); an admin sets a person's own ERP shift, weekly offs and off-day duty rate or removes the override (`PUT /hr/users/{id}/rules`, proxied, audited). Cached answers carry `erpFetchedAt`. | active | P2 | A W M | U I C |
 | FR-HR-003 | Off-day plans: a staff member says whether they work or stay off on an off day, from 00:00 Dhaka two days before until 12:00 Dhaka on the day (`GET/PUT /hr/me/off-day-plans`), proxied to the ERP, which approves. | active | P2 | A M | U I |
 | FR-HR-004 | Payslips: own (`GET /me/payslips`) and of a staff member in scope (`GET /users/{id}/payslips`, `payroll.view`) from the ERP payroll lines, with salary advances and what is still owed. FOS never computes pay (OD-30 closed by the ERP payroll v2). | active | P2 | A W M | U I C |
-| FR-HR-005 | Monthly ERP target and achievement (collections attributed in the ERP), in total and per branch: own (`GET /hr/me/performance`), admin view (`target.view`) and set (`PUT /hr/users/{id}/target`, `target.manage`, proxied, audited). | active | P2 | A W M | U I C |
-| FR-HR-006 | ERP webhooks `attendance.changed`, `hr_settings.changed`, `payroll.changed` (and the change list) refresh the cached ERP answers and reach the phones through the change feed (`hr_month`, `hr_schedule`, `payslip`). | active | P2 | A M | U I |
+| FR-HR-005 | Monthly ERP sales and collection targets (totals only) and achievement (sales and collections the ERP attributes, in total and per branch): own (`GET /hr/me/performance`), admin view (`target.view`) and set (`PUT /hr/users/{id}/target`, `target.manage`, proxied, audited). | active | P2 | A W M | U I C |
+| FR-HR-006 | ERP webhooks `attendance.changed`, `hr_settings.changed`, `payroll.changed` (employee and/or branch; and the change list) refresh the cached ERP answers and reach the phones of the people concerned (employee, else everyone linked in the branch, else everyone linked) through the change feed (`hr_month`, `hr_schedule`, `payslip`). | active | P2 | A M | U I |
 
 ### 4.11 Location tracking (modules `location`, `stops`)
 

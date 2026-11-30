@@ -536,6 +536,7 @@ export async function eventsForErp(userId: string, date: string) {
     deviceTime: (e.deviceTime as Date | null) ?? null,
     geo: e.geo ? { lat: e.geo.lat as number, lng: e.geo.lng as number, accuracyM: (e.geo.accuracyM as number) ?? 0, mock: !!e.geo.mock } : null,
     selfieMediaId: (e.selfieMediaId as string | null) ?? null,
+    appVersion: (e.appVersion as string | null) ?? null,
     flags: (e.flags ?? []) as string[],
   }));
 }

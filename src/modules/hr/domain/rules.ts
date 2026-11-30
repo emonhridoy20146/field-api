@@ -43,12 +43,6 @@ export function cleanWeekdays(days: number[]): number[] {
   return [...new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
 }
 
-/** Achievement in whole percent of the target, null without a target (never divides by zero). */
-export function progressPct(achievedPoisha: number, targetPoisha: number): number | null {
-  if (targetPoisha <= 0) return null;
-  return Math.floor((achievedPoisha * 100) / targetPoisha);
-}
-
 /** What the outbox does after an ERP HR write answer (FR-HR-001). */
 export type PushVerdict = { done: true; status: 'sent' | 'rejected' } | { done: false; delaySec?: number; error: string };
 

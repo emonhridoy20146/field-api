@@ -153,35 +153,52 @@ export async function startMockErp(
     return send(res, 404, { message: 'Not found' });
   };
 
-  /** HR attendance v2 + payroll v2 (1.59.0). Idempotent by the Idempotency-Key header (the event client id). */
+  /** HR attendance v2 + payroll v2 (1.59.0): replays the hr.* fixtures; events idempotent by `client_id`. */
   const hrRoute = async (req: IncomingMessage, path: string): Promise<[number, unknown] | null> => {
     if (req.method === 'POST' && path === '/attendance-events') {
-      const key = req.headers['idempotency-key'];
-      await readBody(req);
-      if (typeof key !== 'string' || !key) return [422, { message: 'Idempotency-Key required.' }];
-      const replay = hrEvents.has(key);
-      hrEvents.add(key);
-      return [replay ? 200 : 201, { data: { id: `ae-${key}` }, meta: { replay } }];
+      const body = await readBody(req);
+      const events = Array.isArray(body.events) ? (body.events as Json[]) : [];
+      if (!events.length || events.length > 500)
+        return [422, { message: 'events: 1..500', error: { code: 'VALIDATION_FAILED' } }];
+      return [
+        200,
+        {
+          data: events.map((e) => {
+            const id = String(e.client_id);
+            const duplicate = hrEvents.has(id);
+            hrEvents.add(id);
+            return {
+              client_id: id,
+              status: duplicate ? 'duplicate' : 'created',
+              id: `ae-${id}`,
+              attendance_date: String(e.at).slice(0, 10),
+              locked: false,
+            };
+          }),
+        },
+      ];
     }
     if (req.method === 'PUT') {
-      const put = /^\/(attendance-days|hr-employee-rules|off-day-plans|employee-targets)\/[^/]+(\/[^/]+)?$/.exec(path);
-      if (!put) return null;
+      const puts =
+        /^\/(attendance-days\/[^/]+\/[^/]+|shifts|weekly-offs|holidays|hr-employee-rules|off-day-plans|employee-targets)$/;
+      if (!puts.test(path)) return null;
       await readBody(req);
-      return [200, { data: { id: path.split('/').slice(2).join(':') } }];
+      return [200, { data: { id: path.split('/').slice(1).join(':') } }];
     }
     if (req.method !== 'GET') return null;
     const reads: [RegExp, string][] = [
       [/^\/attendance-days$/, 'attendance-days'],
       [/^\/attendance-summary$/, 'attendance-summary'],
       [/^\/shifts$/, 'shifts'],
+      [/^\/weekly-offs$/, 'weekly-offs'],
       [/^\/holidays$/, 'holidays'],
-      [/^\/hr-employee-rules\/[^/]+$/, 'employee-rules'],
+      [/^\/hr-employee-rules$/, 'employee-rules'],
+      [/^\/off-day-plans$/, 'off-day-plans'],
       [/^\/payroll\/\d{4}\/\d{1,2}\/lines$/, 'payroll-lines'],
       [/^\/advances$/, 'advances'],
-      [/^\/employee-targets$/, 'employee-target'],
+      [/^\/employee-targets$/, 'employee-targets'],
       [/^\/employee-performance$/, 'employee-performance'],
     ];
-    if (path === '/off-day-plans') return [200, { data: [] }];
     const hit = reads.find(([rx]) => rx.test(path));
     return hit ? [200, hr(hit[1])] : null;
   };

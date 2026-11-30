@@ -1,9 +1,9 @@
 /**
  * 1.59.0 (FR-HR-001..006, ADR-077): FOS ↔ ERP HR attendance v2 and payroll v2.
  *
- * - Every attendance event FOS accepts is sent to the ERP through the outbox (idempotent there by clientId); an admin
- *   correction is sent as the corrected day with its reason. A person with no ERP employee is kept `unlinked` and sent
- *   once linked.
+ * - Every attendance event FOS accepts is sent to the ERP through the outbox (one batch per person and day,
+ *   idempotent there by clientId); an admin correction is sent as the corrected day's first in / last out with its
+ *   reason. A person with no ERP employee is kept `unlinked` and sent once linked.
  * - The ERP's day results, month summary, shifts, weekly offs, holidays, off-day plans, payslips, advances, targets and
  *   performance are read back. The ERP is the truth; FOS keeps the last answer with `erpFetchedAt` (hr_erp_cache) and
  *   falls back to it, or for attendance to its own derivation, when the ERP cannot be reached.
@@ -18,7 +18,7 @@ import { canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getSetting, listHolidays, resolveShift } from '../settings/index.js';
-import { findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
+import { displayName, findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
 import { getBranch, getByErpBranchId } from '../branches/index.js';
 import { attendanceEventsForErp, attendanceMyMonth } from '../attendance/index.js';
 import {
@@ -31,17 +31,23 @@ import {
   type ErpEventOutcome,
   type ErpHrApi,
   type ErpHrWriteResult,
+  type ErpShifts,
+  type ErpWeeklyOffRule,
 } from '../erp-gateway/index.js';
 import { HrCacheModel, HrPushModel } from './models/hr.model.js';
-import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, progressPct, pushVerdict } from './domain/rules.js';
+import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from './domain/rules.js';
 
 export const OUTBOX_PUSH_DAY = 'hr.push_day';
 export const OUTBOX_PUSH_CORRECTION = 'hr.push_correction';
 const PUSH_TTL_MS = 400 * 86_400_000;
 const CACHE_TTL_MS = 40 * 86_400_000;
+/** The ERP takes at most this many events per call. */
+const MAX_BATCH = 500;
+const ALL_ROLES = ['field_staff', 'branch_manager', 'area_manager', 'super_admin', 'viewer'] as const;
 
 const now = () => ctx().clock.now();
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+const thisMonth = () => monthOf(businessDate(now()));
 
 // ---------------- switches ----------------
 
@@ -67,6 +73,7 @@ function validMonth(month: string): string {
 }
 
 const unavailable = (e: unknown) => new AppError('ERP_UNAVAILABLE', { reason: e instanceof Error ? e.message.slice(0, 120) : 'unknown' });
+const notEnabled = () => new AppError('ERP_UNAVAILABLE', { reason: 'ERP_HR_NOT_ENABLED' });
 
 /** ERP call bounded by `erp.freshFetchTimeoutSec`. */
 async function bounded<T>(work: Promise<T>): Promise<T> {
@@ -83,6 +90,10 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
     clearTimeout(timer);
   }
 }
+
+/** An ERP write bounded in time; a timeout or network error is transient. */
+const boundedWrite = (w: Promise<ErpHrWriteResult>): Promise<ErpHrWriteResult> =>
+  bounded(w).catch((e: unknown) => ({ kind: 'transient' as const, error: e instanceof Error ? e.message : String(e) }));
 
 // ---------------- the cache ----------------
 
@@ -116,12 +127,15 @@ async function cached<T>(key: string, userId: string | null, fetch: () => Promis
 }
 
 /** Drops cached answers (the ERP said they changed). */
-async function invalidate(filter: { userId?: string; prefix?: string }): Promise<void> {
-  const q: Record<string, unknown> = {};
-  if (filter.userId) q.userId = filter.userId;
-  if (filter.prefix) q._id = { $regex: `^${filter.prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` };
-  await HrCacheModel.deleteMany(q);
+async function invalidate(prefix: string): Promise<void> {
+  await HrCacheModel.deleteMany({ _id: { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } });
 }
+
+const oldest = (...c: (Cached<unknown> | null | undefined)[]) => {
+  const d = c.filter((x): x is Cached<unknown> => !!x).map((x) => x.erpFetchedAt);
+  return d.length ? iso(d.reduce((a, b) => (a < b ? a : b))) : null;
+};
+const anyStale = (...c: (Cached<unknown> | null | undefined)[]) => c.some((x) => !!x?.stale);
 
 // ---------------- FR-HR-001: attendance to the ERP ----------------
 
@@ -142,18 +156,18 @@ export async function onAttendanceCorrected(p: Record<string, unknown>): Promise
   await enqueue(OUTBOX_PUSH_CORRECTION, { userId, businessDate: date, eventId: String(p.eventId ?? ''), reason: String(p.reason ?? ''), by: String(p.by ?? '') });
 }
 
-async function markPush(id: string, doc: { kind: 'event' | 'correction'; userId: string; branchId: string | null; businessDate: string; status: string; erpId?: string | null; code?: string | null; message?: string | null; reason?: string | null; by?: string | null }) {
+async function markPush(
+  id: string,
+  doc: { kind: 'event' | 'correction'; userId: string; branchId: string | null; businessDate: string; status: string; erpId?: string | null; code?: string | null; message?: string | null; reason?: string | null; by?: string | null },
+) {
   const at = now();
-  await HrPushModel.updateOne(
-    { _id: id },
-    { $set: { erpId: null, code: null, message: null, reason: null, by: null, ...doc, at, expiresAt: new Date(at.getTime() + PUSH_TTL_MS) } },
-    { upsert: true },
-  );
+  await HrPushModel.updateOne({ _id: id }, { $set: { erpId: null, code: null, message: null, reason: null, by: null, ...doc, at, expiresAt: new Date(at.getTime() + PUSH_TTL_MS) } }, { upsert: true });
 }
 
-const rejectedFields = (r: ErpHrWriteResult) => (r.kind === 'rejected' ? { code: r.code, message: r.message } : {});
-
-/** Outbox `hr.push_day`: every event of the day the ERP has not accepted yet (app and system; corrections go as a day). */
+/**
+ * Outbox `hr.push_day`: the events of the day the ERP has not accepted yet (app and system; corrections go as a day),
+ * in one batch. An event on a day the ERP has locked is still recorded there (`locked`, kept as code LOCKED).
+ */
 export async function handlePushDay(payload: Record<string, unknown>): Promise<OutboxResult> {
   const userId = String(payload.userId ?? '');
   const date = String(payload.businessDate ?? '');
@@ -163,34 +177,36 @@ export async function handlePushDay(payload: Record<string, unknown>): Promise<O
   const u = await getUser(userId);
   if (!u) return { status: 'done' };
   const branchId = u.branchIds[0] ?? null;
+  const base = { kind: 'event' as const, userId, branchId, businessDate: date };
   const events = (await attendanceEventsForErp(userId, date)).filter((e) => e.source !== 'correction');
-  const sent = new Set((await HrPushModel.find({ _id: { $in: events.map((e) => e.clientId) }, status: { $in: ['sent', 'rejected'] } }, { _id: 1 }).lean()).map((d) => String(d._id)));
-  for (const e of events) {
-    if (sent.has(e.clientId)) continue;
-    if (!u.erpEmployeeId) {
-      await markPush(e.clientId, { kind: 'event', userId, branchId, businessDate: date, status: 'unlinked' });
-      continue;
-    }
-    const r = await api.postAttendanceEvent({
-      clientId: e.clientId,
-      erpEmployeeId: u.erpEmployeeId,
-      type: e.type,
-      at: e.at,
-      source: e.source,
-      deviceTime: e.deviceTime,
-      geo: e.geo,
-      selfieRef: e.selfieMediaId,
-      flags: e.flags,
-    });
+  const done = new Set((await HrPushModel.find({ _id: { $in: events.map((e) => e.clientId) }, status: { $in: ['sent', 'rejected'] } }, { _id: 1 }).lean()).map((d) => String(d._id)));
+  const todo = events.filter((e) => !done.has(e.clientId)).slice(0, MAX_BATCH);
+  if (!todo.length) return { status: 'done' };
+  if (!u.erpEmployeeId) {
+    for (const e of todo) await markPush(e.clientId, { ...base, status: 'unlinked' });
+    return { status: 'done' };
+  }
+  const emp = u.erpEmployeeId;
+  const r = await api.postAttendanceEvents(
+    todo.map((e) => ({ clientId: e.clientId, erpEmployeeId: emp, type: e.type, at: e.at, source: e.source, geo: e.geo, selfieRef: e.selfieMediaId, device: e.appVersion })),
+  );
+  if (r.kind !== 'ok') {
     const v = pushVerdict(r);
     if (!v.done) return { status: 'retry', error: v.error, ...(v.delaySec ? { delaySec: v.delaySec } : {}) };
-    await markPush(e.clientId, { kind: 'event', userId, branchId, businessDate: date, status: v.status, erpId: r.kind === 'ok' ? r.erpId : null, ...rejectedFields(r) });
+    for (const e of todo) await markPush(e.clientId, { ...base, status: 'rejected', code: r.kind === 'rejected' ? r.code : null, message: r.kind === 'rejected' ? r.message : null });
+    return { status: 'done' };
   }
-  await invalidate({ prefix: `att:${userId}:${monthOf(date)}` });
-  return { status: 'done' };
+  const acks = new Map(r.items.map((a) => [a.clientId, a]));
+  for (const e of todo) {
+    const a = acks.get(e.clientId);
+    if (a) await markPush(e.clientId, { ...base, status: 'sent', erpId: a.erpId, code: a.locked ? 'LOCKED' : null });
+  }
+  await invalidate(`att:${userId}:${monthOf(date)}`);
+  // An event the ERP did not answer for: try again later (idempotent by client_id).
+  return todo.every((e) => acks.has(e.clientId)) ? { status: 'done' } : { status: 'retry', error: 'ERP did not acknowledge every event' };
 }
 
-/** Outbox `hr.push_correction`: the whole corrected day (events in force) and the reason → ERP PUT attendance-days. */
+/** Outbox `hr.push_correction`: the corrected day (first in, last out of the events in force) and the reason. */
 export async function handlePushCorrection(payload: Record<string, unknown>): Promise<OutboxResult> {
   const userId = String(payload.userId ?? '');
   const date = String(payload.businessDate ?? '');
@@ -209,17 +225,20 @@ export async function handlePushCorrection(payload: Record<string, unknown>): Pr
   }
   const actor = by ? await getUser(by) : null;
   const events = await attendanceEventsForErp(userId, date);
+  const ins = events.filter((e) => e.type === 'work_in').map((e) => e.at.getTime());
+  const outs = events.filter((e) => e.type === 'work_out').map((e) => e.at.getTime());
   const r = await api.correctAttendanceDay({
     erpEmployeeId: u.erpEmployeeId,
     date,
+    firstIn: ins.length ? new Date(Math.min(...ins)) : null,
+    lastOut: outs.length ? new Date(Math.max(...outs)) : null,
     reason,
-    correctedBy: actor ? actor.employeeCode : 'field-api',
-    events: events.map((e) => ({ clientId: e.clientId, type: e.type, at: e.at, source: e.source })),
+    actorName: actor ? displayName(actor) : 'Field app',
   });
   const v = pushVerdict(r);
   if (!v.done) return { status: 'retry', error: v.error, ...(v.delaySec ? { delaySec: v.delaySec } : {}) };
-  await markPush(id, { ...base, status: v.status, erpId: r.kind === 'ok' ? r.erpId : null, ...rejectedFields(r) });
-  await invalidate({ prefix: `att:${userId}:${monthOf(date)}` });
+  await markPush(id, { ...base, status: v.status, erpId: r.kind === 'ok' ? r.erpId : null, ...(r.kind === 'rejected' ? { code: r.code, message: r.message } : {}) });
+  await invalidate(`att:${userId}:${monthOf(date)}`);
   return { status: 'done' };
 }
 
@@ -246,7 +265,14 @@ export async function onPushGaveUp(payload: Record<string, unknown>, error: stri
 export async function resendUnlinked(): Promise<number> {
   if (!(await hrSyncOn())) return 0;
   const since = businessDate(new Date(now().getTime() - 35 * 86_400_000));
-  const rows = (await HrPushModel.find({ status: 'unlinked', businessDate: { $gte: since } }).lean()) as { _id: string; kind: string; userId: string; businessDate: string; reason?: string | null; by?: string | null }[];
+  const rows = (await HrPushModel.find({ status: 'unlinked', businessDate: { $gte: since } }).lean()) as {
+    _id: string;
+    kind: string;
+    userId: string;
+    businessDate: string;
+    reason?: string | null;
+    by?: string | null;
+  }[];
   const linked = new Map<string, boolean>();
   let queued = 0;
   const days = new Set<string>();
@@ -323,6 +349,10 @@ export async function dataQuality(actor: AuthUser, q: { branchId?: string | unde
 export interface HrDay {
   businessDate: string;
   status: string;
+  dayKind: string | null;
+  holidayName: string | null;
+  shiftStart: string | null;
+  shiftEnd: string | null;
   firstIn: string | null;
   lastOut: string | null;
   lateMin: number;
@@ -330,8 +360,11 @@ export interface HrDay {
   halfDay: boolean;
   offDayDuty: boolean;
   overtimeMin: number;
-  dutyMin: number;
+  planChoice: 'work' | 'off' | null;
+  source: string | null;
   corrected: boolean;
+  correction: { reason: string | null; byName: string | null; at: string | null } | null;
+  locked: boolean;
 }
 
 export type HrSummary = Omit<ErpAttendanceSummary, 'erpEmployeeId' | 'month'>;
@@ -339,6 +372,10 @@ export type HrSummary = Omit<ErpAttendanceSummary, 'erpEmployeeId' | 'month'>;
 const erpDay = (d: ErpAttendanceDay): HrDay => ({
   businessDate: d.date,
   status: d.status,
+  dayKind: d.dayKind,
+  holidayName: d.holidayName,
+  shiftStart: d.shiftStart,
+  shiftEnd: d.shiftEnd,
   firstIn: d.firstIn,
   lastOut: d.lastOut,
   lateMin: d.lateMin,
@@ -346,8 +383,11 @@ const erpDay = (d: ErpAttendanceDay): HrDay => ({
   halfDay: d.halfDay,
   offDayDuty: d.offDayDuty,
   overtimeMin: d.overtimeMin,
-  dutyMin: d.dutyMin,
-  corrected: d.corrected,
+  planChoice: d.planChoice,
+  source: d.source,
+  corrected: !!d.correction || d.source === 'correction',
+  correction: d.correction ? { reason: d.correction.reason, byName: d.correction.byName, at: d.correction.at } : null,
+  locked: d.locked,
 });
 
 const erpSummary = (s: ErpAttendanceSummary): HrSummary => {
@@ -355,12 +395,18 @@ const erpSummary = (s: ErpAttendanceSummary): HrSummary => {
   return rest;
 };
 
-/** FOS's own derivation, in the same shape (fallback; ADR-077). */
+const LOCAL_KINDS = new Set(['holiday', 'weekly_off', 'leave']);
+
+/** FOS's own derivation, in the same shape (fallback; ADR-077). Pay figures are the ERP's only: null here. */
 async function localMonth(userId: string, month: string): Promise<{ days: HrDay[]; summary: HrSummary | null }> {
   const m = await attendanceMyMonth({ id: userId }, month);
-  const days = m.days.map((d) => ({
+  const days: HrDay[] = m.days.map((d) => ({
     businessDate: d.businessDate,
     status: String(d.status),
+    dayKind: LOCAL_KINDS.has(String(d.status)) ? String(d.status) : 'working',
+    holidayName: null,
+    shiftStart: null,
+    shiftEnd: null,
     firstIn: d.firstIn,
     lastOut: d.lastOut,
     lateMin: d.lateMin,
@@ -368,27 +414,36 @@ async function localMonth(userId: string, month: string): Promise<{ days: HrDay[
     halfDay: d.halfDay,
     offDayDuty: (d.flags as string[]).includes('worked_on_off_day'),
     overtimeMin: d.overtimeMin,
-    dutyMin: d.dutyMin,
+    planChoice: null,
+    source: d.corrected ? 'correction' : 'app',
     corrected: d.corrected,
+    correction: null,
+    locked: false,
   }));
   const s = m.summary;
+  const offDayOvertime = days.filter((d) => d.offDayDuty).reduce((a, d) => a + d.overtimeMin, 0);
   return {
     days,
     summary: s
       ? {
           presentDays: s.present,
           absentDays: s.absent,
-          leaveDays: s.leave,
+          halfDays: s.bigLateHalfDays,
+          manualHalfDays: 0,
           holidays: s.holiday,
           weeklyOffs: s.weeklyOff,
-          lateDays: s.late,
+          offDayDuties: s.offDaysWorked,
+          pendingDays: 0,
           smallLates: s.smallLateCount,
           bigLates: s.bigLateCount,
-          halfDays: s.bigLateHalfDays,
-          lateAbsences: s.lateAbsences,
-          offDayDuties: s.offDaysWorked,
-          overtimeMin: s.overtimeMin,
-          deductionDays: s.absent + s.lateDeductionDays,
+          lateDeductionDays: s.lateDeductionDays,
+          overtimeNormalMin: s.overtimeMin - offDayOvertime,
+          overtimeOffDayMin: offDayOvertime,
+          overtimeDays: s.overtimeDays,
+          payableDays: null,
+          offDayDutyRate: null,
+          offDayDutyPayPoisha: null,
+          locked: false,
         }
       : null,
   };
@@ -396,7 +451,7 @@ async function localMonth(userId: string, month: string): Promise<{ days: HrDay[
 
 /** One person's month: the ERP's result when `erp.hrSync` is on and they are linked, else FOS's own (`source`). */
 async function attendanceMonthOf(u: UserView, month: string) {
-  const local = async (reason: string | null) => ({ month, source: 'local' as const, reason, erpFetchedAt: null, stale: false, ...(await localMonth(u.id, month)) });
+  const local = async (reason: string) => ({ month, source: 'local' as const, reason, erpFetchedAt: null, stale: false, ...(await localMonth(u.id, month)) });
   const api = hrApi();
   if (!(await hrSyncOn()) || !api) return local('hr_sync_off');
   if (!u.erpEmployeeId) return local('not_linked');
@@ -427,6 +482,27 @@ export async function userAttendance(actor: AuthUser, userId: string, month: str
 
 // ---------------- FR-HR-002: shift, weekly offs, holidays ----------------
 
+type ShiftView = { scope: 'employee' | 'branch' | 'default' | 'local'; start: string; end: string; graceMin: number | null };
+
+/** The ERP rule that applies to one employee: their own, else their branch's, else the ERP defaults (shift only). */
+export function effectiveShift(shifts: ErpShifts, emp: string, erpBranch: string | null): ShiftView | null {
+  const own = shifts.items.find((r) => r.scope === 'employee' && r.erpEmployeeId === emp);
+  const br = erpBranch ? shifts.items.find((r) => r.scope === 'branch' && r.erpBranchId === erpBranch) : undefined;
+  const r = own ?? br;
+  if (r) return { scope: r.scope, start: r.start, end: r.end, graceMin: r.graceMin };
+  return shifts.defaults ? { scope: 'default', ...shifts.defaults } : null;
+}
+
+export function effectiveWeeklyOffs(rules: ErpWeeklyOffRule[], emp: string, erpBranch: string | null): { scope: 'employee' | 'branch' | 'none'; weekdays: number[] } {
+  const r = rules.find((x) => x.scope === 'employee' && x.erpEmployeeId === emp) ?? (erpBranch ? rules.find((x) => x.scope === 'branch' && x.erpBranchId === erpBranch) : undefined);
+  return r ? { scope: r.scope, weekdays: r.weekdays } : { scope: 'none', weekdays: [] };
+}
+
+async function erpBranchOf(u: UserView): Promise<string | null> {
+  const b = u.branchIds[0] ? await getBranch(u.branchIds[0]) : null;
+  return b?.erpBranchId ?? null;
+}
+
 async function scheduleOf(u: UserView, month: string) {
   const branchId = u.branchIds[0] ?? null;
   const year = Number(month.slice(0, 4));
@@ -439,8 +515,9 @@ async function scheduleOf(u: UserView, month: string) {
       reason,
       erpFetchedAt: null,
       stale: false,
-      shift: { id: shift.id, name: shift.name, start: shift.start, end: shift.end, lateGraceMin: shift.lateGraceMin, maxBreakMin: shift.maxBreakMin },
+      shift: { scope: 'local' as const, start: shift.start, end: shift.end, graceMin: shift.lateGraceMin },
       weeklyOffs: cleanWeekdays(shift.weeklyOff),
+      weeklyOffsScope: 'local' as const,
       holidays: hol.filter((h) => h.date.startsWith(month)).map((h) => ({ date: h.date, name: h.name.en || h.name.bn })),
     };
   };
@@ -448,21 +525,23 @@ async function scheduleOf(u: UserView, month: string) {
   if (!(await hrSyncOn()) || !api) return local('hr_sync_off');
   if (!u.erpEmployeeId) return local('not_linked');
   const emp = u.erpEmployeeId;
-  const erpBranch = branchId ? ((await getBranch(branchId))?.erpBranchId ?? null) : null;
+  const erpBranch = await erpBranchOf(u);
   try {
-    const rules = await cached(`rules:${u.id}`, u.id, () => api.getEmployeeRules(emp));
+    const shifts = await cached('shifts', null, () => api.listShifts());
+    const offs = await cached('weeklyoffs', null, () => api.listWeeklyOffs());
     const hol = await cached(`holidays:${year}`, null, () => api.listHolidays({ year }));
-    if (!rules || !hol) return local('erp_hr_off');
-    const s = rules.value.shift;
+    if (!shifts || !offs || !hol) return local('erp_hr_off');
+    const w = effectiveWeeklyOffs(offs.value, emp, erpBranch);
     return {
       month,
       source: 'erp' as const,
       reason: null,
-      erpFetchedAt: iso(rules.erpFetchedAt < hol.erpFetchedAt ? rules.erpFetchedAt : hol.erpFetchedAt),
-      stale: rules.stale || hol.stale,
-      shift: s ? { id: `erp:${s.erpShiftId}`, name: s.name, start: s.start, end: s.end, lateGraceMin: s.lateGraceMin, maxBreakMin: s.maxBreakMin } : null,
-      weeklyOffs: rules.value.weeklyOffs,
-      holidays: hol.value.filter((h) => h.date.startsWith(month) && (!h.erpBranchIds.length || (erpBranch && h.erpBranchIds.includes(erpBranch)))).map((h) => ({ date: h.date, name: h.name })),
+      erpFetchedAt: oldest(shifts, offs, hol),
+      stale: anyStale(shifts, offs, hol),
+      shift: effectiveShift(shifts.value, emp, erpBranch),
+      weeklyOffs: w.weekdays,
+      weeklyOffsScope: w.scope,
+      holidays: hol.value.filter((h) => h.date.startsWith(month) && (!h.erpBranchIds.length || (erpBranch !== null && h.erpBranchIds.includes(erpBranch)))).map((h) => ({ date: h.date, name: h.name })),
     };
   } catch (e) {
     if (e instanceof AppError && e.code === 'ERP_UNAVAILABLE') return local('erp_unavailable');
@@ -476,16 +555,29 @@ export async function mySchedule(user: AuthUser, month: string) {
   return scheduleOf(u, validMonth(month));
 }
 
-/** Admin: the ERP's shifts and this year's holidays (to pick a shift for a person). */
+/** Admin: the ERP's shift and weekly-off rules (with the FOS branch where known), its defaults and the year's holidays. */
 export async function hrSettings(year: number) {
   const api = await requireHr();
   const shifts = await cached('shifts', null, () => api.listShifts());
+  const offs = await cached('weeklyoffs', null, () => api.listWeeklyOffs());
   const hol = await cached(`holidays:${year}`, null, () => api.listHolidays({ year }));
-  if (!shifts || !hol) throw new AppError('ERP_UNAVAILABLE', { reason: 'ERP_HR_NOT_ENABLED' });
+  if (!shifts || !offs || !hol) throw notEnabled();
+  const fosBranch = new Map<string, string | null>();
+  const branchOf = async (erpId: string | null) => {
+    if (!erpId) return null;
+    if (!fosBranch.has(erpId)) fosBranch.set(erpId, (await getByErpBranchId(erpId))?.id ?? null);
+    return fosBranch.get(erpId) ?? null;
+  };
+  const shiftRows = [];
+  for (const r of shifts.value.items) shiftRows.push({ id: r.erpId, scope: r.scope, erpBranchId: r.erpBranchId, branchId: await branchOf(r.erpBranchId), erpEmployeeId: r.erpEmployeeId, start: r.start, end: r.end, graceMin: r.graceMin });
+  const offRows = [];
+  for (const r of offs.value) offRows.push({ id: r.erpId, scope: r.scope, erpBranchId: r.erpBranchId, branchId: await branchOf(r.erpBranchId), erpEmployeeId: r.erpEmployeeId, weekdays: r.weekdays });
   return {
-    erpFetchedAt: iso(shifts.erpFetchedAt < hol.erpFetchedAt ? shifts.erpFetchedAt : hol.erpFetchedAt),
-    stale: shifts.stale || hol.stale,
-    shifts: shifts.value.map((s) => ({ id: s.erpShiftId, name: s.name, start: s.start, end: s.end, lateGraceMin: s.lateGraceMin, maxBreakMin: s.maxBreakMin })),
+    erpFetchedAt: oldest(shifts, offs, hol),
+    stale: anyStale(shifts, offs, hol),
+    defaults: shifts.value.defaults,
+    shifts: shiftRows,
+    weeklyOffs: offRows,
     holidays: hol.value.map((h) => ({ date: h.date, name: h.name, erpBranchIds: h.erpBranchIds })),
   };
 }
@@ -495,44 +587,84 @@ function linkedOrConflict(u: UserView): string {
   return u.erpEmployeeId;
 }
 
-/** Turns an ERP write answer into the HTTP answer: ok passes, a refusal is 422 ERP_REJECTED, the rest 503. */
-function writeOrThrow(r: ErpHrWriteResult): Extract<ErpHrWriteResult, { kind: 'ok' }> {
-  if (r.kind === 'ok') return r;
-  if (r.kind === 'rejected') throw businessRule('ERP_REJECTED', { erpCode: r.code, message: r.message });
+/** ERP codes FOS shows with its own rule name. */
+const RULE_OF: Record<string, string> = { PLAN_WINDOW_CLOSED: 'OFF_DAY_PLAN_WINDOW' };
+
+/** Turns an ERP write answer into the HTTP answer: ok passes, a refusal is 422 (ERP_REJECTED), the rest 503. */
+function writeOrThrow(r: ErpHrWriteResult): void {
+  if (r.kind === 'ok') return;
+  if (r.kind === 'rejected') throw businessRule(RULE_OF[r.code] ?? 'ERP_REJECTED', { erpCode: r.code, message: r.message });
   throw new AppError('ERP_UNAVAILABLE', { reason: r.kind === 'fatal' ? r.code : r.error.slice(0, 120) });
 }
 
-export async function userRules(actor: AuthUser, userId: string) {
+export async function userRules(actor: AuthUser, userId: string, opts: { force?: boolean } = { force: true }) {
   const api = await requireHr();
   const u = await getUserInScope(actor, userId);
   const emp = linkedOrConflict(u);
-  const c = await cached(`rules:${u.id}`, u.id, () => api.getEmployeeRules(emp), { force: true });
+  const erpBranch = await erpBranchOf(u);
+  const shifts = await cached('shifts', null, () => api.listShifts(), opts);
+  const offs = await cached('weeklyoffs', null, () => api.listWeeklyOffs(), opts);
+  const rules = await cached(`rules:${u.id}`, u.id, () => api.getEmployeeRules(emp), opts);
+  if (!shifts || !offs) throw notEnabled();
+  const w = effectiveWeeklyOffs(offs.value, emp, erpBranch);
   return {
     userId: u.id,
-    erpFetchedAt: iso(c?.erpFetchedAt),
-    stale: !!c?.stale,
-    shiftId: c?.value.shift?.erpShiftId ?? null,
-    shiftName: c?.value.shift?.name ?? null,
-    weeklyOffs: c?.value.weeklyOffs ?? [],
+    erpFetchedAt: oldest(shifts, offs, rules),
+    stale: anyStale(shifts, offs, rules),
+    shift: effectiveShift(shifts.value, emp, erpBranch),
+    weeklyOffs: w.weekdays,
+    weeklyOffsScope: w.scope,
+    offDayDutyRate: rules?.value.offDayDutyRate ?? null,
+    offDayDutyRateIsDefault: rules?.value.isDefault ?? true,
   };
 }
 
-/** FR-HR-002: admin sets a person's ERP shift and weekly offs (proxied; the ERP stores them). Audited. */
-export async function setUserRules(actor: AuthUser, userId: string, input: { shiftId: string | null; weeklyOffs: number[] }, meta: RequestMeta) {
+/**
+ * FR-HR-002: admin sets a person's own ERP shift and weekly offs (null removes the override: the branch rule applies
+ * again) and the off-day duty rate (proxied; the ERP stores them). Audited.
+ */
+export async function setUserRules(
+  actor: AuthUser,
+  userId: string,
+  input: { shift?: { start: string; end: string; graceMin?: number | undefined } | null | undefined; weeklyOffs?: number[] | null | undefined; offDayDutyRate?: string | null | undefined },
+  meta: RequestMeta,
+) {
   const api = await requireHr();
   const u = await getUserInScope(actor, userId);
   const emp = linkedOrConflict(u);
-  const before = (await HrCacheModel.findById(`rules:${u.id}`).lean())?.value ?? null;
-  const weeklyOffs = cleanWeekdays(input.weeklyOffs);
-  writeOrThrow(await bounded(api.putEmployeeRules(emp, { erpShiftId: input.shiftId, weeklyOffs })).catch((e: unknown) => ({ kind: 'transient' as const, error: e instanceof Error ? e.message : String(e) })));
-  await audit.record({ actor, action: 'hr.rules_set', entity: 'user', entityId: u.id, branchId: u.branchIds[0] ?? null, before, after: { shiftId: input.shiftId, weeklyOffs }, meta });
-  await invalidate({ prefix: `rules:${u.id}` });
-  await invalidate({ prefix: `att:${u.id}:` });
+  if (input.shift === undefined && input.weeklyOffs === undefined && input.offDayDutyRate === undefined)
+    throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'body', message: 'send shift, weeklyOffs or offDayDutyRate' }] });
+  const before = await userRules(actor, u.id, { force: false }).catch(() => null);
+  const after: Record<string, unknown> = {};
+  if (input.shift !== undefined) {
+    const shift = input.shift ? { start: input.shift.start, end: input.shift.end, graceMin: input.shift.graceMin ?? null } : null;
+    writeOrThrow(await boundedWrite(api.putEmployeeShift(emp, shift)));
+    after.shift = shift;
+  }
+  if (input.weeklyOffs !== undefined) {
+    const days = input.weeklyOffs ? cleanWeekdays(input.weeklyOffs) : null;
+    writeOrThrow(await boundedWrite(api.putEmployeeWeeklyOffs(emp, days)));
+    after.weeklyOffs = days;
+  }
+  if (input.offDayDutyRate !== undefined) {
+    writeOrThrow(await boundedWrite(api.putEmployeeRules(emp, { offDayDutyRate: input.offDayDutyRate })));
+    after.offDayDutyRate = input.offDayDutyRate;
+  }
+  await audit.record({ actor, action: 'hr.rules_set', entity: 'user', entityId: u.id, branchId: u.branchIds[0] ?? null, before, after, meta });
+  await invalidate('shifts');
+  await invalidate('weeklyoffs');
+  await invalidate(`rules:${u.id}`);
+  await invalidate(`att:${u.id}:`);
   await recordChange({ entity: 'hr_schedule', entityId: u.id, userIds: [u.id], branchId: u.branchIds[0] ?? null });
   return userRules(actor, u.id);
 }
 
 // ---------------- FR-HR-003: off-day plans ----------------
+
+const planView = (p: { date: string; plan: 'work' | 'off'; chosenAt: string | null; source: string | null }, t: Date) => {
+  const w = offDayPlanWindow(p.date, t);
+  return { date: p.date, plan: p.plan, chosenAt: p.chosenAt, source: p.source, editable: w.open, opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() };
+};
 
 export async function myOffDayPlans(user: AuthUser, month: string) {
   const api = await requireHr();
@@ -540,20 +672,14 @@ export async function myOffDayPlans(user: AuthUser, month: string) {
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
   const emp = linkedOrConflict(u);
-  const c = await cached(`plans:${u.id}:${month}`, u.id, () => api.listOffDayPlans({ erpEmployeeId: emp, month }));
+  const { from, to } = monthRange(month);
+  const c = await cached(`plans:${u.id}:${month}`, u.id, () => api.listOffDayPlans({ erpEmployeeId: emp, from, to }));
+  if (!c) throw notEnabled();
   const t = now();
-  return {
-    month,
-    erpFetchedAt: iso(c?.erpFetchedAt),
-    stale: !!c?.stale,
-    items: (c?.value ?? []).map((p) => {
-      const w = offDayPlanWindow(p.date, t);
-      return { ...p, editable: w.open, opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() };
-    }),
-  };
+  return { month, erpFetchedAt: iso(c.erpFetchedAt), stale: c.stale, items: c.value.map((p) => planView(p, t)) };
 }
 
-export async function setMyOffDayPlan(user: AuthUser, date: string, input: { plan: 'work' | 'off'; note?: string | undefined }, meta: RequestMeta) {
+export async function setMyOffDayPlan(user: AuthUser, date: string, input: { plan: 'work' | 'off' }, meta: RequestMeta) {
   const api = await requireHr();
   if (!isIsoDate(date)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'date', message: 'YYYY-MM-DD' }] });
   const u = await getUser(user.id);
@@ -561,12 +687,12 @@ export async function setMyOffDayPlan(user: AuthUser, date: string, input: { pla
   const emp = linkedOrConflict(u);
   const w = offDayPlanWindow(date, now());
   if (!w.open) throw businessRule('OFF_DAY_PLAN_WINDOW', { opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() });
-  writeOrThrow(await bounded(api.putOffDayPlan(emp, date, { plan: input.plan, note: input.note ?? null })).catch((e: unknown) => ({ kind: 'transient' as const, error: e instanceof Error ? e.message : String(e) })));
+  writeOrThrow(await boundedWrite(api.putOffDayPlan({ erpEmployeeId: emp, date, plan: input.plan })));
   await audit.record({ actor: user, action: 'hr.off_day_plan_set', entity: 'user', entityId: u.id, branchId: u.branchIds[0] ?? null, after: { date, plan: input.plan }, meta });
-  await invalidate({ prefix: `plans:${u.id}:${monthOf(date)}` });
+  await invalidate(`plans:${u.id}:${monthOf(date)}`);
+  await invalidate(`att:${u.id}:${monthOf(date)}`);
   const list = await myOffDayPlans(user, monthOf(date));
-  const item = list.items.find((p) => p.date === date);
-  return item ?? { date, plan: input.plan, status: 'pending' as const, note: input.note ?? null, updatedAt: null, editable: w.open, opensAt: w.opensAt.toISOString(), closesAt: w.closesAt.toISOString() };
+  return list.items.find((p) => p.date === date) ?? planView({ date, plan: input.plan, chosenAt: null, source: null }, now());
 }
 
 // ---------------- FR-HR-004: payslips and advances ----------------
@@ -574,22 +700,24 @@ export async function setMyOffDayPlan(user: AuthUser, date: string, input: { pla
 async function payslipsOf(u: UserView, month: string) {
   const api = await requireHr();
   validMonth(month);
-  if (!u.erpEmployeeId) return { month, linked: false, erpFetchedAt: null, stale: false, items: [], advances: { outstandingPoisha: 0, items: [] } };
+  const noAdvances = { outstandingPoisha: 0, advancedPoisha: 0, recoveredPoisha: 0, plannedNextDeductionPoisha: 0, items: [] };
+  if (!u.erpEmployeeId) return { month, linked: false, erpFetchedAt: null, stale: false, items: [], advances: noAdvances };
   const emp = u.erpEmployeeId;
   const slips = await cached(`pay:${u.id}:${month}`, u.id, () => api.listPayslips({ erpEmployeeId: emp, month }));
-  const adv = await cached(`adv:${u.id}`, u.id, () => api.listAdvances({ erpEmployeeId: emp }));
-  if (!slips) throw new AppError('ERP_UNAVAILABLE', { reason: 'ERP_PAYROLL_NOT_ENABLED' });
-  const advances = adv?.value ?? [];
-  const oldest = adv && adv.erpFetchedAt < slips.erpFetchedAt ? adv.erpFetchedAt : slips.erpFetchedAt;
+  const adv = await cached(`adv:${u.id}`, u.id, () => api.getAdvances({ erpEmployeeId: emp }));
+  const b = adv?.value.balance;
   return {
     month,
     linked: true,
-    erpFetchedAt: iso(oldest),
-    stale: slips.stale || !!adv?.stale,
-    items: slips.value.map(({ erpEmployeeId: _e, ...p }) => p),
+    erpFetchedAt: oldest(slips, adv),
+    stale: anyStale(slips, adv),
+    items: (slips?.value ?? []).map(({ erpEmployeeId: _e, ...p }) => p),
     advances: {
-      outstandingPoisha: advances.reduce((a, x) => a + x.outstandingPoisha, 0),
-      items: advances.map((a) => ({ id: a.erpAdvanceId, date: a.date, amountPoisha: a.amountPoisha, recoveredPoisha: a.recoveredPoisha, outstandingPoisha: a.outstandingPoisha, status: a.status })),
+      outstandingPoisha: b?.outstandingPoisha ?? 0,
+      advancedPoisha: b?.advancedPoisha ?? 0,
+      recoveredPoisha: b?.recoveredPoisha ?? 0,
+      plannedNextDeductionPoisha: b?.plannedNextDeductionPoisha ?? 0,
+      items: (adv?.value.items ?? []).map((a) => ({ id: a.erpAdvanceId, date: a.date, amountPoisha: a.amountPoisha, plannedMonthlyDeductionPoisha: a.plannedMonthlyDeductionPoisha, notes: a.notes })),
     },
   };
 }
@@ -610,40 +738,32 @@ export async function userPayslips(actor: AuthUser, userId: string, month: strin
 async function performanceOf(u: UserView, month: string) {
   const api = await requireHr();
   validMonth(month);
-  if (!u.erpEmployeeId) return { userId: u.id, month, linked: false, erpFetchedAt: null, stale: false, targetPoisha: 0, achievedPoisha: 0, payments: 0, progressPct: null, branches: [] };
+  const empty = { salesTargetPoisha: null, collectionTargetPoisha: null, notes: null, salesPoisha: 0, collectionsPoisha: 0, salesAchievementPct: null, collectionAchievementPct: null, branches: [] };
+  if (!u.erpEmployeeId) return { userId: u.id, month, linked: false, erpFetchedAt: null, stale: false, ...empty };
   const emp = u.erpEmployeeId;
   const perf = await cached(`perf:${u.id}:${month}`, u.id, () => api.getEmployeePerformance({ erpEmployeeId: emp, month }));
   const target = await cached(`target:${u.id}:${month}`, u.id, () => api.getEmployeeTarget({ erpEmployeeId: emp, month }));
+  if (!perf && !target) throw notEnabled();
   const p = perf?.value ?? null;
-  const targetPoisha = target?.value.targetPoisha ?? p?.targetPoisha ?? 0;
-  const achievedPoisha = p?.achievedPoisha ?? 0;
-  // One row per ERP branch named by the target or the performance; FOS branch id where FOS knows the branch.
-  const ids = [...new Set([...(target?.value.branches ?? []).map((b) => b.erpBranchId), ...(p?.branches ?? []).map((b) => b.erpBranchId)])];
+  const t = target?.value ?? null;
   const branches = [];
-  for (const erpBranchId of ids) {
-    const b = await getByErpBranchId(erpBranchId);
-    const pb = p?.branches.find((x) => x.erpBranchId === erpBranchId);
-    const tb = target?.value.branches.find((x) => x.erpBranchId === erpBranchId);
-    branches.push({
-      branchId: b?.id ?? null,
-      erpBranchId,
-      name: b?.name ?? null,
-      targetPoisha: tb?.targetPoisha ?? pb?.targetPoisha ?? 0,
-      achievedPoisha: pb?.achievedPoisha ?? 0,
-      payments: pb?.payments ?? 0,
-    });
+  for (const b of p?.branches ?? []) {
+    const fos = await getByErpBranchId(b.erpBranchId);
+    branches.push({ branchId: fos?.id ?? null, erpBranchId: b.erpBranchId, name: fos?.name ?? null, erpBranchName: b.erpBranchName, salesPoisha: b.salesPoisha, salesCount: b.salesCount, collectionsPoisha: b.collectionsPoisha });
   }
-  const dates = [perf?.erpFetchedAt, target?.erpFetchedAt].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime());
   return {
     userId: u.id,
     month,
     linked: true,
-    erpFetchedAt: iso(dates[0]),
-    stale: !!perf?.stale || !!target?.stale,
-    targetPoisha,
-    achievedPoisha,
-    payments: p?.payments ?? 0,
-    progressPct: progressPct(achievedPoisha, targetPoisha),
+    erpFetchedAt: oldest(perf, target),
+    stale: anyStale(perf, target),
+    salesTargetPoisha: t ? t.salesTargetPoisha : (p?.salesTargetPoisha ?? null),
+    collectionTargetPoisha: t ? t.collectionTargetPoisha : (p?.collectionTargetPoisha ?? null),
+    notes: t?.notes ?? null,
+    salesPoisha: p?.salesPoisha ?? 0,
+    collectionsPoisha: p?.collectionsPoisha ?? 0,
+    salesAchievementPct: p?.salesAchievementPct ?? null,
+    collectionAchievementPct: p?.collectionAchievementPct ?? null,
     branches,
   };
 }
@@ -659,74 +779,85 @@ export async function userPerformance(actor: AuthUser, userId: string, month: st
   return performanceOf(await getUserInScope(actor, userId), month);
 }
 
-/** FR-HR-005: admin sets a person's ERP monthly target, optionally per branch (proxied, audited). */
-export async function setUserTarget(actor: AuthUser, userId: string, input: { month: string; targetPoisha: number; branches?: { branchId: string; targetPoisha: number }[] | undefined }, meta: RequestMeta) {
+/** FR-HR-005: admin sets a person's ERP monthly sales and collection targets (totals; both null removes). Audited. */
+export async function setUserTarget(
+  actor: AuthUser,
+  userId: string,
+  input: { month: string; salesTargetPoisha: number | null; collectionTargetPoisha: number | null; notes?: string | undefined },
+  meta: RequestMeta,
+) {
   const api = await requireHr();
   validMonth(input.month);
   const u = await getUserInScope(actor, userId);
   const emp = linkedOrConflict(u);
-  const branches: { erpBranchId: string; targetPoisha: number }[] = [];
-  for (const b of input.branches ?? []) {
-    const br = canSeeBranch(actor, b.branchId) ? await getBranch(b.branchId) : null;
-    if (!br) throw notFound('branch');
-    branches.push({ erpBranchId: br.erpBranchId, targetPoisha: b.targetPoisha });
-  }
-  const sum = branches.reduce((a, b) => a + b.targetPoisha, 0);
-  if (branches.length && sum !== input.targetPoisha) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'branches', message: 'branch targets must add up to targetPoisha' }] });
   const before = (await HrCacheModel.findById(`target:${u.id}:${input.month}`).lean())?.value ?? null;
   writeOrThrow(
-    await bounded(api.putEmployeeTarget({ erpEmployeeId: emp, month: input.month, targetPoisha: input.targetPoisha, branches })).catch((e: unknown) => ({
-      kind: 'transient' as const,
-      error: e instanceof Error ? e.message : String(e),
-    })),
+    await boundedWrite(api.putEmployeeTarget({ erpEmployeeId: emp, month: input.month, salesTargetPoisha: input.salesTargetPoisha, collectionTargetPoisha: input.collectionTargetPoisha, notes: input.notes ?? null })),
   );
-  await audit.record({ actor, action: 'hr.target_set', entity: 'user', entityId: u.id, branchId: u.branchIds[0] ?? null, before, after: { month: input.month, targetPoisha: input.targetPoisha, branches }, meta });
-  await invalidate({ prefix: `target:${u.id}:${input.month}` });
-  await invalidate({ prefix: `perf:${u.id}:${input.month}` });
+  await audit.record({
+    actor,
+    action: 'hr.target_set',
+    entity: 'user',
+    entityId: u.id,
+    branchId: u.branchIds[0] ?? null,
+    before,
+    after: { month: input.month, salesTargetPoisha: input.salesTargetPoisha, collectionTargetPoisha: input.collectionTargetPoisha },
+    meta,
+  });
+  await invalidate(`target:${u.id}:${input.month}`);
+  await invalidate(`perf:${u.id}:${input.month}`);
   await recordChange({ entity: 'hr_performance', entityId: `${u.id}:${input.month}`, userIds: [u.id], branchId: u.branchIds[0] ?? null });
   return performanceOf(u, input.month);
 }
 
 // ---------------- FR-HR-006: ERP webhooks ----------------
 
+/** Who an HR event is about: the employee, else everyone linked in the branch, else everyone linked. */
+async function peopleOf(ev: ErpChangeEvent): Promise<UserView[]> {
+  if (ev.erpEmployeeId) return findByErpEmployeeId(ev.erpEmployeeId);
+  if (ev.erpBranchId) {
+    const b = await getByErpBranchId(ev.erpBranchId);
+    return b ? (await listByRole([...ALL_ROLES], [b.id])).filter((u) => !!u.erpEmployeeId) : [];
+  }
+  return (await listByRole([...ALL_ROLES])).filter((u) => !!u.erpEmployeeId);
+}
+
 /**
- * `attendance.changed` (employee + day), `hr_settings.changed` (an employee, or everyone), `payroll.changed`
- * (employee or everyone, month): the cached answers are dropped and the phones of the people concerned get a change
- * (entities `hr_month`, `hr_schedule`, `payslip`), so they reload from the ERP.
+ * `attendance.changed` (employee, branch), `hr_settings.changed` (branch, or employee + branch), `payroll.changed`
+ * (employee, branch; no month): the cached answers are dropped and the phones of the people concerned get a change
+ * (`hr_month`, `hr_schedule`, `payslip` of the current month, or of the month the event names), so they reload.
  */
 export async function onErpEvent(ev: ErpChangeEvent): Promise<ErpEventOutcome> {
   if (!(await hrSyncOn())) return 'ignored';
-  const people = ev.erpEmployeeId ? await findByErpEmployeeId(ev.erpEmployeeId) : null;
-  // An employee FOS has no user for: nothing cached, nobody to tell.
-  if (people && !people.length) return 'ignored';
-  const everyone = async () => (await listByRole(['field_staff', 'branch_manager', 'area_manager', 'super_admin', 'viewer'])).filter((u) => !!u.erpEmployeeId);
+  const people = await peopleOf(ev);
+  // An employee or branch FOS has no user for: nothing cached for them, nobody to tell.
+  if ((ev.erpEmployeeId || ev.erpBranchId) && !people.length) return 'ignored';
+  const month = ev.month ?? (ev.date ? monthOf(ev.date) : thisMonth());
   const change = async (entity: string, u: UserView, entityId: string) => recordChange({ entity, entityId, userIds: [u.id], branchId: u.branchIds[0] ?? null });
   if (ev.type === 'attendance.changed') {
-    if (!people) return 'ignored';
-    const month = ev.date ? monthOf(ev.date) : (ev.month ?? monthOf(businessDate(now())));
     for (const u of people) {
-      await invalidate({ prefix: `att:${u.id}:${month}` });
-      await invalidate({ prefix: `plans:${u.id}:${month}` });
+      await invalidate(`att:${u.id}:`);
+      await invalidate(`plans:${u.id}:`);
       await change('hr_month', u, `${u.id}:${month}`);
     }
     return 'applied';
   }
   if (ev.type === 'hr_settings.changed') {
-    await invalidate({ prefix: 'shifts' });
-    await invalidate({ prefix: 'holidays:' });
-    for (const u of people ?? (await everyone())) {
-      await invalidate({ prefix: `rules:${u.id}` });
-      await invalidate({ prefix: `att:${u.id}:` });
+    await invalidate('shifts');
+    await invalidate('weeklyoffs');
+    await invalidate('holidays:');
+    for (const u of people) {
+      await invalidate(`rules:${u.id}`);
+      await invalidate(`att:${u.id}:`);
       await change('hr_schedule', u, u.id);
     }
     return 'applied';
   }
   if (ev.type === 'payroll.changed') {
-    for (const u of people ?? (await everyone())) {
-      await invalidate({ prefix: ev.month ? `pay:${u.id}:${ev.month}` : `pay:${u.id}:` });
-      await invalidate({ prefix: `adv:${u.id}` });
-      await invalidate({ prefix: `perf:${u.id}:` });
-      await change('payslip', u, `${u.id}:${ev.month ?? monthOf(businessDate(now()))}`);
+    for (const u of people) {
+      await invalidate(`pay:${u.id}:`);
+      await invalidate(`adv:${u.id}`);
+      await change('payslip', u, `${u.id}:${month}`);
     }
     return 'applied';
   }

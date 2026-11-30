@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, progressPct, pushVerdict } from '../domain/rules.js';
+import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from '../domain/rules.js';
 
 const dhaka = (local: string) => new Date(`${local}+06:00`);
 
@@ -44,10 +44,6 @@ describe('small rules', () => {
   });
   it('weekly offs cleaned and sorted', () => {
     expect(cleanWeekdays([6, 5, 5, 7, -1, 1.5, 0])).toEqual([0, 5, 6]);
-  });
-  it('progress never divides by zero', () => {
-    expect(progressPct(12_345_678, 30_000_000)).toBe(41);
-    expect(progressPct(5, 0)).toBeNull();
   });
   it('push verdicts: ok and refused end, transient retries, auth and not-enabled wait an hour', () => {
     expect(pushVerdict({ kind: 'ok' })).toEqual({ done: true, status: 'sent' });

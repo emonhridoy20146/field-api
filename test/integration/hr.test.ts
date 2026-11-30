@@ -50,11 +50,13 @@ beforeAll(async () => {
     days: fixture('hr.attendance-days.ok.json'),
     summary: fixture('hr.attendance-summary.ok.json'),
     shifts: fixture('hr.shifts.ok.json'),
+    weeklyOffs: fixture('hr.weekly-offs.ok.json'),
     holidays: fixture('hr.holidays.ok.json'),
-    rules: [fixture('hr.employee-rules.ok.json')],
+    rules: fixture('hr.employee-rules.ok.json'),
+    plans: fixture('hr.off-day-plans.ok.json'),
     payroll: fixture('hr.payroll-lines.ok.json'),
     advances: fixture('hr.advances.ok.json'),
-    target: fixture('hr.employee-target.ok.json'),
+    targets: fixture('hr.employee-targets.ok.json'),
     performance: fixture('hr.employee-performance.ok.json'),
   });
 });
@@ -77,10 +79,10 @@ describe('erp.hrSync off (default): nothing changes', () => {
     expect(att.body.days.find((d: { businessDate: string }) => d.businessDate === '2026-11-15')).toMatchObject({ status: 'on_duty' });
     const sch = await fs.get('/hr/me/schedule?month=2026-11');
     expectConforms('GET', '/hr/me/schedule', 200, sch.body);
-    expect(sch.body).toMatchObject({ source: 'local', shift: { id: 'default' } });
+    expect(sch.body).toMatchObject({ source: 'local', shift: { scope: 'local' }, weeklyOffsScope: 'local' });
     // an ERP HR webhook is ignored while off
-    expect((await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 7, date: '2026-11-14' })).body.status).toBe('ignored');
-    expect(t.erp.hr.calls.postEvent).toBe(0);
+    expect((await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 7, branchId: 3 })).body.status).toBe('ignored');
+    expect(t.erp.hr.calls.postEvents).toBe(0);
   });
 
   it('400 bad month, 401 without a token', async () => {
@@ -95,7 +97,7 @@ describe('erp.hrSync off (default): nothing changes', () => {
 describe('FR-HR-001: attendance sent to the ERP through the outbox', () => {
   beforeAll(async () => setting('erp.hrSync', true));
 
-  it('every event of the day once, idempotent by clientId, with place and source', async () => {
+  it('every event of the day once, in one batch, idempotent by clientId, with place and source', async () => {
     const fs = await as(t, FS1);
     const wi = ev('break_start', '2026-11-15T04:00:00Z');
     expect((await fs.post('/attendance/events', wi)).status).toBe(201);
@@ -105,13 +107,15 @@ describe('FR-HR-001: attendance sent to the ERP through the outbox', () => {
     // the work-in sent while the setting was off goes with the day too
     const sent = [...t.erp.hr.events.values()].filter((e) => e.erpEmployeeId === '7');
     expect(sent.map((e) => e.type).sort()).toEqual(['break_start', 'work_in']);
-    expect(t.erp.hr.events.get(wi.clientId)).toMatchObject({ source: 'app', geo: { lat: 22.7, lng: 90.37, accuracyM: 8, mock: false }, selfieRef: null });
+    expect(t.erp.hr.calls.postEvents).toBe(1); // both in one call
+    expect(t.erp.hr.events.get(wi.clientId)).toMatchObject({ source: 'app', geo: { lat: 22.7, lng: 90.37, accuracyM: 8 }, selfieRef: null });
     expect(await HrPushModel.countDocuments({ userId: s.fs1.id, status: 'sent' })).toBe(2);
     // another event: only the new one is posted
-    const calls = t.erp.hr.calls.postEvent;
+    const before = t.erp.hr.events.size;
     await fs.post('/attendance/events', ev('break_end', '2026-11-15T04:10:00Z'));
     await dispatchOutbox();
-    expect(t.erp.hr.calls.postEvent).toBe(calls + 1);
+    expect(t.erp.hr.calls.postEvents).toBe(2);
+    expect(t.erp.hr.events.size).toBe(before + 1);
   });
 
   it('ERP down: the outbox retries; the event reaches the ERP later', async () => {
@@ -138,7 +142,7 @@ describe('FR-HR-001: attendance sent to the ERP through the outbox', () => {
     const dq = await sa.get('/hr/data-quality');
     expect(dq.status).toBe(200);
     expectConforms('GET', '/hr/data-quality', 200, dq.body);
-    expect(dq.body.problems[0]).toMatchObject({ kind: 'event', userId: s.fsB.id, status: 'rejected', code: 'ERP_VALIDATION' });
+    expect(dq.body.problems[0]).toMatchObject({ kind: 'event', userId: s.fsB.id, status: 'rejected', code: 'VALIDATION_FAILED' });
   });
 
   it('no ERP employee: kept unlinked, listed in data quality, sent once linked', async () => {
@@ -160,16 +164,22 @@ describe('FR-HR-001: attendance sent to the ERP through the outbox', () => {
     expect([...t.erp.hr.events.values()].some((e) => e.erpEmployeeId === '31')).toBe(true);
   });
 
-  it('an admin correction goes to the ERP as the corrected day with the reason', async () => {
+  it('an admin correction goes to the ERP as first in / last out with the reason and the corrector\'s name', async () => {
     const bm = await web(BM);
     const r = await bm.post('/attendance/corrections', { userId: s.fs1.id, businessDate: '2026-11-14', type: 'work_out', at: '2026-11-14T12:00:00Z', reason: 'forgot to work out' });
     expect(r.status).toBe(201);
     expect(await pending('hr.push_correction')).toBe(1);
     await dispatchOutbox();
     const c = t.erp.hr.corrections.at(-1)!;
-    expect(c).toMatchObject({ erpEmployeeId: '7', date: '2026-11-14', reason: 'forgot to work out', correctedBy: 'BM001' });
-    expect(c.events).toEqual([expect.objectContaining({ type: 'work_out', source: 'correction' })]);
+    expect(c).toMatchObject({ erpEmployeeId: '7', date: '2026-11-14', reason: 'forgot to work out', actorName: 'Manager A', firstIn: null });
+    expect(c.lastOut?.toISOString()).toBe('2026-11-14T12:00:00.000Z');
     expect(await HrPushModel.findById(`correction:${r.body.eventId}`).lean()).toMatchObject({ status: 'sent' });
+    // a payroll-locked day: the ERP refuses (409 LOCKED), FOS keeps it for the data-quality page
+    t.erp.hr.lockedDays.add('7:2026-11-13');
+    const l = await bm.post('/attendance/corrections', { userId: s.fs1.id, businessDate: '2026-11-13', type: 'work_in', at: '2026-11-13T04:00:00Z', reason: 'came on time' });
+    await dispatchOutbox();
+    expect(await HrPushModel.findById(`correction:${l.body.eventId}`).lean()).toMatchObject({ status: 'rejected', code: 'LOCKED' });
+    expect((await (await web(SA)).get('/hr/data-quality')).body.problems[0]).toMatchObject({ kind: 'correction', code: 'LOCKED' });
   });
 });
 
@@ -179,9 +189,11 @@ describe('FR-HR-002: attendance, schedule and rules from the ERP', () => {
     const r = await fs.get('/hr/me/attendance?month=2026-11');
     expect(r.status).toBe(200);
     expectConforms('GET', '/hr/me/attendance', 200, r.body);
-    expect(r.body).toMatchObject({ source: 'erp', reason: null, stale: false, erpFetchedAt: t.clock.now().toISOString(), summary: { deductionDays: 1.5, halfDays: 1, offDayDuties: 1 } });
+    expect(r.body).toMatchObject({ source: 'erp', reason: null, stale: false, erpFetchedAt: t.clock.now().toISOString(), summary: { lateDeductionDays: 0.5, halfDays: 1, offDayDuties: 1, payableDays: 27.5, offDayDutyPayPoisha: 75_000 } });
     expect(r.body.days).toHaveLength(3);
-    expect(r.body.days[1]).toMatchObject({ businessDate: '2026-11-13', lateKind: 'big', halfDay: true });
+    expect(r.body.days[1]).toMatchObject({ businessDate: '2026-11-13', status: 'half_day', lateKind: 'big', halfDay: true });
+    // the correction sent in the test above is what the ERP now shows
+    expect(r.body.days[2]).toMatchObject({ offDayDuty: true, corrected: true, locked: true, correction: { byName: 'Manager A', reason: 'forgot to work out' } });
     const reads = t.erp.hr.calls.reads;
     await fs.get('/hr/me/attendance?month=2026-11');
     expect(t.erp.hr.calls.reads).toBe(reads); // from the cache
@@ -191,6 +203,7 @@ describe('FR-HR-002: attendance, schedule and rules from the ERP', () => {
     expect(stale.body).toMatchObject({ source: 'erp', stale: true });
     const none = await fs.get('/hr/me/attendance?month=2026-10');
     expect(none.body).toMatchObject({ source: 'local', reason: 'erp_unavailable' });
+    expectConforms('GET', '/hr/me/attendance', 200, none.body);
     t.erp.hr.unavailable = false;
     t.clock.advance(-11 * 60_000);
     expect((await (await as(t, '01700000006')).get('/hr/me/attendance?month=2026-11')).status).toBe(403); // viewer: no attendance.record
@@ -206,13 +219,13 @@ describe('FR-HR-002: attendance, schedule and rules from the ERP', () => {
     expect((await (await as(t, FS1)).get(`/hr/users/${s.fs1.id}/attendance?month=2026-11`)).status).toBe(403);
   });
 
-  it('schedule: ERP shift and weekly offs, holidays of the person\'s branch only', async () => {
+  it('schedule: own ERP rule, else the branch rule; holidays of the person\'s branch only', async () => {
     const fs = await as(t, FS1);
     const r = await fs.get('/hr/me/schedule?month=2026-11');
     expectConforms('GET', '/hr/me/schedule', 200, r.body);
-    expect(r.body).toMatchObject({ source: 'erp', shift: { id: 'erp:2', start: '09:00', end: '18:00' }, weeklyOffs: [5, 6], holidays: [{ date: '2026-11-20' }] });
-    const me = await as(t, '01700000004'); // fs2: employee 8 has no ERP rules → not found in the ERP = local
-    expect((await me.get('/hr/me/schedule?month=2026-11')).body.source).toBe('local');
+    expect(r.body).toMatchObject({ source: 'erp', shift: { scope: 'employee', start: '09:30', end: '18:30', graceMin: 5 }, weeklyOffs: [5, 6], weeklyOffsScope: 'employee', holidays: [{ date: '2026-11-20' }] });
+    const fs2 = await as(t, '01700000004'); // employee 8, branch 3: the branch rules
+    expect((await fs2.get('/hr/me/schedule?month=2026-11')).body).toMatchObject({ source: 'erp', shift: { scope: 'branch', start: '10:00' }, weeklyOffs: [5], weeklyOffsScope: 'branch' });
   });
 
   it('admin reads and sets a person\'s ERP rules (audited proxy)', async () => {
@@ -220,20 +233,27 @@ describe('FR-HR-002: attendance, schedule and rules from the ERP', () => {
     const settings = await bm.get('/hr/settings?year=2026');
     expect(settings.status).toBe(200);
     expectConforms('GET', '/hr/settings', 200, settings.body);
-    expect(settings.body.shifts.map((x: { id: string }) => x.id)).toEqual(['2', '3']);
+    expect(settings.body.defaults).toEqual({ start: '09:00', end: '21:00', graceMin: 15 });
+    expect(settings.body.shifts.map((x: { id: string }) => x.id)).toEqual(['2', '3', '4']);
+    expect(settings.body.shifts[0]).toMatchObject({ scope: 'branch', erpBranchId: '3', branchId: s.branchA });
     const get = await bm.get(`/hr/users/${s.fs1.id}/rules`);
     expectConforms('GET', `/hr/users/${s.fs1.id}/rules`, 200, get.body);
-    expect(get.body).toMatchObject({ shiftId: '2', weeklyOffs: [5, 6] });
-    const put = await bm.put(`/hr/users/${s.fs1.id}/rules`, { shiftId: '3', weeklyOffs: [5, 5] });
-    expect(put.status).toBe(200);
-    expectConforms('PUT', `/hr/users/${s.fs1.id}/rules`, 200, put.body);
-    expect(put.body).toMatchObject({ shiftId: '3', shiftName: 'Early', weeklyOffs: [5] });
-    const bad = await bm.put(`/hr/users/${s.fs1.id}/rules`, { shiftId: '77', weeklyOffs: [] });
+    expect(get.body).toMatchObject({ shift: { scope: 'employee', start: '09:30' }, weeklyOffs: [5, 6], offDayDutyRate: '1.50', offDayDutyRateIsDefault: false });
+    const clear = await bm.put(`/hr/users/${s.fs1.id}/rules`, { shift: null, weeklyOffs: [5, 5] });
+    expect(clear.status).toBe(200);
+    expectConforms('PUT', `/hr/users/${s.fs1.id}/rules`, 200, clear.body);
+    expect(clear.body).toMatchObject({ shift: { scope: 'branch', start: '10:00' }, weeklyOffs: [5], weeklyOffsScope: 'employee' });
+    const own = await bm.put(`/hr/users/${s.fs1.id}/rules`, { shift: { start: '08:00', end: '17:00', graceMin: 10 }, offDayDutyRate: '2.00' });
+    expect(own.body).toMatchObject({ shift: { scope: 'employee', start: '08:00', graceMin: 10 }, offDayDutyRate: '2.00' });
+    t.erp.hr.failNext('reject');
+    const bad = await bm.put(`/hr/users/${s.fs1.id}/rules`, { weeklyOffs: [] });
     expect(bad.status).toBe(422);
-    expect(bad.body.details).toMatchObject({ rule: 'ERP_REJECTED', erpCode: 'SHIFT_NOT_FOUND' });
-    expect((await bm.put(`/hr/users/${s.fs1.id}/rules`, { shiftId: '3', weeklyOffs: [9] })).status).toBe(400);
-    expect((await bm.put(`/hr/users/${s.fsB.id}/rules`, { shiftId: '3', weeklyOffs: [] })).status).toBe(404);
-    expect((await (await as(t, FS1)).put(`/hr/users/${s.fs1.id}/rules`, { shiftId: '3', weeklyOffs: [] })).status).toBe(403);
+    expect(bad.body.details).toMatchObject({ rule: 'ERP_REJECTED', erpCode: 'VALIDATION_FAILED' });
+    expect((await bm.put(`/hr/users/${s.fs1.id}/rules`, {})).status).toBe(400);
+    expect((await bm.put(`/hr/users/${s.fs1.id}/rules`, { shift: { start: '25:00', end: '18:00' } })).status).toBe(400);
+    expect((await bm.put(`/hr/users/${s.fs1.id}/rules`, { weeklyOffs: [9] })).status).toBe(400);
+    expect((await bm.put(`/hr/users/${s.fsB.id}/rules`, { weeklyOffs: [] })).status).toBe(404);
+    expect((await (await as(t, FS1)).put(`/hr/users/${s.fs1.id}/rules`, { weeklyOffs: [] })).status).toBe(403);
     const unl = await (await web(SA)).get(`/hr/users/${s.sa.id}/rules`);
     expect(unl.status).toBe(409);
     expect(unl.body.details).toMatchObject({ reason: 'NOT_LINKED_TO_ERP' });
@@ -245,10 +265,15 @@ describe('FR-HR-002: attendance, schedule and rules from the ERP', () => {
 describe('FR-HR-003: off-day plans', () => {
   it('set from two days before until 12:00 Dhaka on the day; listed with the window', async () => {
     const fs = await as(t, FS1);
-    const ok = await fs.put('/hr/me/off-day-plans/2026-11-16', { plan: 'work', note: 'market day' });
+    const ok = await fs.put('/hr/me/off-day-plans/2026-11-16', { plan: 'work' });
     expect(ok.status).toBe(200);
     expectConforms('PUT', '/hr/me/off-day-plans/2026-11-16', 200, ok.body);
-    expect(ok.body).toMatchObject({ date: '2026-11-16', plan: 'work', status: 'pending', editable: true, closesAt: '2026-11-16T06:00:00.000Z' });
+    expect(ok.body).toMatchObject({ date: '2026-11-16', plan: 'work', source: 'field', editable: true, closesAt: '2026-11-16T06:00:00.000Z' });
+    expect((await fs.put('/hr/me/off-day-plans/2026-11-16', { plan: 'work', note: 'x' })).status).toBe(400);
+    t.erp.hr.notOffDays.add('7:2026-11-17');
+    const notOff = await fs.put('/hr/me/off-day-plans/2026-11-17', { plan: 'work' });
+    expect(notOff.status).toBe(422);
+    expect(notOff.body.details).toMatchObject({ rule: 'ERP_REJECTED', erpCode: 'NOT_OFF_DAY' });
     const today = await fs.put('/hr/me/off-day-plans/2026-11-15', { plan: 'off' }); // 10:00 Dhaka, before 12:00
     expect(today.status).toBe(200);
     const early = await fs.put('/hr/me/off-day-plans/2026-11-20', { plan: 'work' });
@@ -258,7 +283,8 @@ describe('FR-HR-003: off-day plans', () => {
     expect((await fs.put('/hr/me/off-day-plans/2026-11-16', { plan: 'maybe' })).status).toBe(400);
     const list = await fs.get('/hr/me/off-day-plans?month=2026-11');
     expectConforms('GET', '/hr/me/off-day-plans', 200, list.body);
-    expect(list.body.items.map((p: { date: string }) => p.date)).toEqual(['2026-11-15', '2026-11-16']);
+    expect(list.body.items.map((p: { date: string }) => p.date)).toEqual(['2026-11-14', '2026-11-15', '2026-11-16']);
+    expect(list.body.items[0]).toMatchObject({ plan: 'work', editable: false });
     const me = await as(t, '01700000006');
     expect((await me.put('/hr/me/off-day-plans/2026-11-16', { plan: 'work' })).status).toBe(403);
   });
@@ -270,7 +296,11 @@ describe('FR-HR-004: payslips and advances', () => {
     const r = await fs.get('/me/payslips?month=2026-10');
     expect(r.status).toBe(200);
     expectConforms('GET', '/me/payslips', 200, r.body);
-    expect(r.body).toMatchObject({ linked: true, items: [{ month: '2026-10', status: 'paid', netPoisha: 1_724_950 }], advances: { outstandingPoisha: 350_000 } });
+    expect(r.body).toMatchObject({ linked: true, items: [{ month: '2026-10', status: 'finalized', netPoisha: 1_750_000, unpaidPoisha: 750_000 }], advances: { outstandingPoisha: 350_000, plannedNextDeductionPoisha: 100_000 } });
+    expect(r.body.advances.items).toHaveLength(2);
+    const nov = await fs.get('/me/payslips?month=2026-11'); // no payroll yet: the ERP answers 404, FOS shows none
+    expect(nov.status).toBe(200);
+    expect(nov.body.items).toEqual([]);
     const sa = await web(SA);
     const adm = await sa.get(`/users/${s.fs1.id}/payslips?month=2026-10`);
     expect(adm.status).toBe(200);
@@ -286,28 +316,30 @@ describe('FR-HR-004: payslips and advances', () => {
 });
 
 describe('FR-HR-005: targets and performance', () => {
-  it('own target and achievement per branch; admin sets a target (audited proxy)', async () => {
+  it('own targets and achievement per branch; admin sets the totals (audited proxy)', async () => {
     const fs = await as(t, FS1);
     const r = await fs.get('/hr/me/performance?month=2026-11');
     expect(r.status).toBe(200);
     expectConforms('GET', '/hr/me/performance', 200, r.body);
-    expect(r.body).toMatchObject({ targetPoisha: 30_000_000, achievedPoisha: 12_345_678, payments: 42, progressPct: 41 });
+    expect(r.body).toMatchObject({ salesTargetPoisha: 50_000_000, collectionTargetPoisha: 30_000_000, notes: 'festival month', salesPoisha: 12_500_000, collectionsPoisha: 12_345_678, salesAchievementPct: 25, collectionAchievementPct: 41.15 });
     expect(r.body.branches).toEqual([
-      expect.objectContaining({ erpBranchId: '3', branchId: s.branchA, targetPoisha: 25_000_000, achievedPoisha: 12_000_000 }),
+      expect.objectContaining({ erpBranchId: '3', branchId: s.branchA, erpBranchName: 'Barishal', collectionsPoisha: 12_000_000 }),
       expect.objectContaining({ erpBranchId: '99', branchId: null, name: null }),
     ]);
     const bm = await web(BM);
-    const put = await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', targetPoisha: 100_000, branches: [{ branchId: s.branchA, targetPoisha: 100_000 }] });
+    const put = await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', salesTargetPoisha: 100_000, collectionTargetPoisha: 50_000 });
     expect(put.status).toBe(200);
     expectConforms('PUT', `/hr/users/${s.fs1.id}/target`, 200, put.body);
-    expect(put.body).toMatchObject({ month: '2026-12', targetPoisha: 100_000, progressPct: 0, branches: [{ branchId: s.branchA, targetPoisha: 100_000 }] });
-    expect((await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', targetPoisha: 100_000, branches: [{ branchId: s.branchA, targetPoisha: 1 }] })).status).toBe(400);
-    expect((await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', targetPoisha: 1, branches: [{ branchId: s.branchB, targetPoisha: 1 }] })).status).toBe(404);
-    expect((await bm.put(`/hr/users/${s.fsB.id}/target`, { month: '2026-12', targetPoisha: 1 })).status).toBe(404);
-    expect((await fs.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', targetPoisha: 1 })).status).toBe(403);
-    const view = await bm.get(`/hr/users/${s.fs1.id}/performance?month=2026-12`);
+    expect(put.body).toMatchObject({ month: '2026-12', salesTargetPoisha: 100_000, collectionTargetPoisha: 50_000, salesPoisha: 0 });
+    expect((await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', salesTargetPoisha: 1 })).status).toBe(400);
+    expect((await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', salesTargetPoisha: 1, collectionTargetPoisha: 1, branches: [] })).status).toBe(400);
+    expect((await bm.put(`/hr/users/${s.fsB.id}/target`, { month: '2026-12', salesTargetPoisha: 1, collectionTargetPoisha: null })).status).toBe(404);
+    expect((await fs.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', salesTargetPoisha: 1, collectionTargetPoisha: null })).status).toBe(403);
+    const removed = await bm.put(`/hr/users/${s.fs1.id}/target`, { month: '2026-12', salesTargetPoisha: null, collectionTargetPoisha: null });
+    expect(removed.body).toMatchObject({ salesTargetPoisha: null, collectionTargetPoisha: null });
+    const view = await bm.get(`/hr/users/${s.fs1.id}/performance?month=2026-11`);
     expectConforms('GET', `/hr/users/${s.fs1.id}/performance`, 200, view.body);
-    expect(view.body.targetPoisha).toBe(100_000);
+    expect(view.body.collectionsPoisha).toBe(12_345_678);
   });
 });
 
@@ -319,7 +351,7 @@ describe('FR-HR-006: ERP webhooks refresh the caches and reach the phones', () =
     expect(await HrCacheModel.exists({ _id: `att:${s.fs1.id}:2026-11` })).toBeTruthy();
     const day = t.erp.hr.days.get('7:2026-11-14')!;
     t.erp.hr.days.set('7:2026-11-14', { ...day, status: 'absent' });
-    const w = await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 7, date: '2026-11-14' });
+    const w = await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 7, branchId: 3 });
     expect(w).toMatchObject({ status: 200, body: { status: 'applied' } });
     expect(await HrCacheModel.exists({ _id: `att:${s.fs1.id}:2026-11` })).toBeFalsy();
     const pull = await fs.get(`/sync/pull?cursor=${cursor}`);
@@ -331,15 +363,21 @@ describe('FR-HR-006: ERP webhooks refresh the caches and reach the phones', () =
   it('payroll.changed and hr_settings.changed', async () => {
     const fs = await as(t, FS1);
     const cursor = (await fs.get('/sync/pull?cursor=s_0')).body.nextCursor as string;
-    expect((await webhook({ id: String(++seq), type: 'payroll.changed', employee_id: 7, year: 2026, month: 10 })).body.status).toBe('applied');
+    expect(await HrCacheModel.exists({ _id: `pay:${s.fs1.id}:2026-10` })).toBeTruthy();
+    expect((await webhook({ id: String(++seq), type: 'payroll.changed', employeeId: 7, branchId: 3 })).body.status).toBe('applied');
     expect(await HrCacheModel.exists({ _id: `pay:${s.fs1.id}:2026-10` })).toBeFalsy();
-    expect((await webhook({ id: String(++seq), type: 'hr_settings.changed' })).body.status).toBe('applied');
+    // a branch's settings changed: everyone linked in that branch reloads their schedule
+    expect((await webhook({ id: String(++seq), type: 'hr_settings.changed', branchId: 3 })).body.status).toBe('applied');
     const pull = await fs.get(`/sync/pull?cursor=${cursor}`);
     const entities = pull.body.changes.map((x: { entity: string }) => x.entity);
     expect(entities).toEqual(expect.arrayContaining(['payslip', 'hr_schedule']));
     const slip = pull.body.changes.find((x: { entity: string }) => x.entity === 'payslip');
-    expect(slip.data.items[0].netPoisha).toBe(1_724_950);
-    // unknown employee: nothing to do
-    expect((await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 999, date: '2026-11-14' })).body.status).toBe('ignored');
+    expect(slip.id).toBe(`${s.fs1.id}:2026-11`); // no month in the event: the current one
+    expect(slip.data).toMatchObject({ month: '2026-11', linked: true });
+    const fs2pull = await (await as(t, '01700000004')).get(`/sync/pull?cursor=${cursor}`);
+    expect(fs2pull.body.changes.some((x: { entity: string }) => x.entity === 'hr_schedule')).toBe(true);
+    // unknown employee or branch: nothing to do
+    expect((await webhook({ id: String(++seq), type: 'attendance.changed', employeeId: 999, branchId: 3 })).body.status).toBe('ignored');
+    expect((await webhook({ id: String(++seq), type: 'hr_settings.changed', branchId: 77 })).body.status).toBe('ignored');
   });
 });

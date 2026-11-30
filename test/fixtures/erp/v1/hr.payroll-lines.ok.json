@@ -1,5 +1,13 @@
 { "data": [
-  { "employee_id": 7, "year": 2026, "month": 10, "status": "paid", "gross": "18500.00", "total_deductions": "1250.50", "net": "17249.50", "advance_recovered": "1000.00", "paid_at": "2026-11-05T06:00:00Z",
-    "lines": [ { "label": "Basic", "kind": "earning", "amount": "15000.00" }, { "label": "Overtime", "kind": "earning", "amount": 3500 }, { "label": "Late deduction", "kind": "deduction", "amount": "250.50" }, { "label": "Advance", "kind": "deduction", "amount": "1000" }, { "label": "bad", "kind": "other", "amount": "1" } ] },
-  { "employee_id": 7, "year": 2026, "month": 13, "status": "paid", "gross": "1", "net": "1" }
-] }
+  { "id": 501, "month": "2026-10", "status": "finalized", "finalized_at": "2026-11-03T12:00:00+06:00", "employee_id": 7, "employee_code": "EMP-00007", "name": "Test Staff Seven", "branch_id": 3,
+    "components": { "basic_salary": "12000.00", "house_rent_allowance": "3000.00", "medical_allowance": "1000.00", "transport_allowance": "1500.00", "mobile_allowance": "500.00", "other_allowance": "0.00" },
+    "gross": "18000.00", "per_day_rate": "580.65",
+    "attendance": { "days_in_month": 31, "not_employed_days": 0, "absent_days": 1, "half_days": 1, "small_lates": 2, "small_late_deduction_days": 0, "holidays": 1, "weekly_offs": 4, "off_day_duties": 1, "pending_days": 0 },
+    "deductions": { "absent": "580.65", "half_day": "290.32", "late": "0.00", "not_employed": "0.00", "total": "870.97", "applied": "870.97", "capped": false },
+    "additions": { "off_day_rate": "1.50", "off_day_pay": "870.97", "performance_bonus": "500.00", "overtime_bonus": "0.00", "total": "1370.97" },
+    "advance": { "outstanding": "3500.00", "planned": "1000.00", "deduction": "1000.00", "carried_forward": "2500.00" },
+    "net": "17500.00", "paid": "10000.00", "unpaid": "7500.00",
+    "stats": { "present_days": 24, "overtime_days": 2, "overtime_hours": 3.5, "sales": "0.00", "collections": "120000.00", "branches": [] },
+    "manual": [], "updated_at": "2026-11-03T12:00:00+06:00" },
+  { "id": 502, "employee_id": 7, "status": "finalized" }
+], "meta": { "month": "2026-10", "status": "finalized", "finalized_at": "2026-11-03T12:00:00+06:00", "totals": { "gross": "18000.00", "deductions": "870.97", "additions": "1370.97", "advance_deduction": "1000.00", "net": "17500.00" } } }
