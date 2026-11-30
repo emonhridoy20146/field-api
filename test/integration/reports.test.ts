@@ -216,7 +216,7 @@ describe('exports (FR-REP-003/004)', () => {
     expect(Buffer.from(x.body).subarray(0, 2).toString()).toBe('PK');
     expect(x.contentType).toContain('spreadsheetml');
     const a = text(docs.get(att)!.storageKey!).slice(1).trim().split('\r\n');
-    expect(a[0]).toBe('Staff,Code,Date,Status,First in,Last out,Late (min),Break (min),Duty (min),Flags');
+    expect(a[0]).toBe('Staff,Code,Date,Status,First in,Last out,Late (min),Break (min),Duty (min),Flags,Late kind,Half day');
     expect(a).toHaveLength(1 + 2 * 2); // two staff × two days, own branch only
     expect(a.some((l) => l.startsWith('Rakib Hasan,FS014,2026-11-15,on_duty,09:00,'))).toBe(true);
     const o = text(docs.get(over)!.storageKey!);

@@ -51,12 +51,13 @@ export async function staffPerformance(user: AuthUser, q: z.infer<typeof perform
   const split = on['module.visits'] ? await visitSplitByUser(user, branchId, from, to) : new Map<string, { solo: number; coWork: number }>();
   const promises = on['module.promises'] ? await promiseStatsByOwner(user, branchId, from, to) : new Map();
   const field = on['module.location'] ? await fieldStatsByUser(staff.map((s) => s.id), from, to) : new Map();
-  const att = new Map<string, { presentDays: number; lateDays: number; lateMin: number; breakMin: number }>();
+  const att = new Map<string, { presentDays: number; lateDays: number; halfDays: number; lateMin: number; breakMin: number }>();
   if (on['module.attendance'])
     for (const d of await attendanceDays(user, { branchId, userId: q.userId, from, to })) {
-      const a = att.get(d.userId) ?? { presentDays: 0, lateDays: 0, lateMin: 0, breakMin: 0 };
+      const a = att.get(d.userId) ?? { presentDays: 0, lateDays: 0, halfDays: 0, lateMin: 0, breakMin: 0 };
       if (d.firstIn !== null) a.presentDays++;
       if (d.firstIn !== null && d.lateMin > 0) a.lateDays++;
+      if (d.halfDay) a.halfDays++; // FR-ATT-015 big late
       a.lateMin += d.lateMin;
       a.breakMin += d.breakMin;
       att.set(d.userId, a);
@@ -96,7 +97,7 @@ export async function staffPerformance(user: AuthUser, q: z.infer<typeof perform
       promisesKept: p.kept,
       // Share of promises already decided (kept, partly kept, broken) that were fully kept.
       promiseFulfilmentRate: p.decided ? Math.round((p.kept / p.decided) * 100) / 100 : 0,
-      ...(att.get(s.id) ?? { presentDays: 0, lateDays: 0, lateMin: 0, breakMin: 0 }),
+      ...(att.get(s.id) ?? { presentDays: 0, lateDays: 0, halfDays: 0, lateMin: 0, breakMin: 0 }),
       fieldMin: field.get(s.id)?.fieldMin ?? 0,
       distanceKm: field.get(s.id)?.distanceKm ?? 0,
     };

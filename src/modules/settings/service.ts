@@ -54,9 +54,9 @@ export async function getMany(keys: string[], branchId?: string | null): Promise
 export function validateValue(d: SettingDef, v: unknown): unknown {
   const schema =
     d.type === 'int'
-      ? z.number().int()
+      ? (d.schema ?? z.number().int())
       : d.type === 'number'
-        ? z.number()
+        ? (d.schema ?? z.number())
         : d.type === 'bool'
           ? z.boolean()
           : d.type === 'string'

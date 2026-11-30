@@ -120,8 +120,8 @@ const DATASETS: Record<ExportType, { permission?: string; check(user: AuthUser, 
       const days = await attendanceDays(user, { branchId: branchInScope(user, p.branchId), from: p.from, to: p.to });
       const users = await getUsers(days.map((d) => d.userId));
       return {
-        header: h(l, [['কর্মী', 'Staff'], ['কোড', 'Code'], ['তারিখ', 'Date'], ['অবস্থা', 'Status'], ['প্রথম প্রবেশ', 'First in'], ['শেষ প্রস্থান', 'Last out'], ['দেরি (মিনিট)', 'Late (min)'], ['বিরতি (মিনিট)', 'Break (min)'], ['ডিউটি (মিনিট)', 'Duty (min)'], ['চিহ্ন', 'Flags']]),
-        rows: days.map((d) => [nm(users.get(d.userId)?.name, l), users.get(d.userId)?.employeeCode ?? '', d.businessDate, d.status, dhaka(d.firstIn, 'HH:mm'), dhaka(d.lastOut, 'HH:mm'), d.lateMin, d.breakMin, d.dutyMin, (d.flags as string[]).join(' ')]),
+        header: h(l, [['কর্মী', 'Staff'], ['কোড', 'Code'], ['তারিখ', 'Date'], ['অবস্থা', 'Status'], ['প্রথম প্রবেশ', 'First in'], ['শেষ প্রস্থান', 'Last out'], ['দেরি (মিনিট)', 'Late (min)'], ['বিরতি (মিনিট)', 'Break (min)'], ['ডিউটি (মিনিট)', 'Duty (min)'], ['চিহ্ন', 'Flags'], ['দেরির ধরন', 'Late kind'], ['অর্ধ দিবস', 'Half day']]),
+        rows: days.map((d) => [nm(users.get(d.userId)?.name, l), users.get(d.userId)?.employeeCode ?? '', d.businessDate, d.status, dhaka(d.firstIn, 'HH:mm'), dhaka(d.lastOut, 'HH:mm'), d.lateMin, d.breakMin, d.dutyMin, (d.flags as string[]).join(' '), d.lateKind, d.halfDay ? 1 : 0]),
       };
     },
   },

@@ -35,6 +35,9 @@ const daySchema = new Schema(
     firstIn: { type: Date, default: null },
     lastOut: { type: Date, default: null },
     lateMin: { type: Number, default: 0 },
+    // FR-ATT-015 (1.55.0); absent on days derived before 1.55.0: such a closed day is derived again on its next read
+    lateKind: { type: String, enum: ['none', 'small', 'big'] },
+    halfDay: { type: Boolean, default: false },
     breakMin: { type: Number, default: 0 },
     dutyMin: { type: Number, default: 0 },
     overBreakMin: { type: Number, default: 0 },

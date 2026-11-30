@@ -12,7 +12,8 @@ import { getUser, getUsers, listByRole, type UserView } from '../users/index.js'
 import { effectivePermissions } from '../rbac/index.js';
 import { attendanceRequired } from './domain/required.js';
 import { isUploadedBy, markMediaDeleted, removeDeletedMediaFiles, type RemovalBatch } from '../media/index.js';
-import { autoCloseAt, deriveDay, dutyIntervals, dutyStateAt, lateAbsences, type DayEvent, type DayKind, type DutyIntervals, type EventType } from './domain/day.js';
+import { autoCloseAt, deriveDay, dutyIntervals, dutyStateAt, type DayEvent, type DayKind, type DutyIntervals, type EventType } from './domain/day.js';
+import { DEFAULT_LATE_RULES, monthLate, type LateKind, type LateRules } from './domain/late.js';
 import { AttendanceDayModel, AttendanceEventModel, LeaveModel } from './models/attendance.model.js';
 import { weekday } from '../../core/time/index.js';
 
@@ -69,6 +70,15 @@ export async function dayKindsOf(people: { id: string; shiftId: string | null; b
   return out;
 }
 
+/** FR-ATT-015 late rules in force (org-wide settings). */
+export async function lateRules(): Promise<LateRules> {
+  return {
+    bigLateAfterMin: (await getSetting<number>('attendance.bigLateAfterMin', null)) ?? DEFAULT_LATE_RULES.bigLateAfterMin,
+    smallLatesPerAbsent: (await getSetting<number>('attendance.smallLatesPerAbsent', null)) ?? DEFAULT_LATE_RULES.smallLatesPerAbsent,
+    bigLateIsHalfDay: (await getSetting<boolean>('attendance.bigLateIsHalfDay', null)) ?? DEFAULT_LATE_RULES.bigLateIsHalfDay,
+  };
+}
+
 function dayView(userId: string, date: string, d: LooseObject) {
   const iso = (x: Date | null | undefined) => (x ? new Date(x).toISOString() : null);
   return {
@@ -78,6 +88,8 @@ function dayView(userId: string, date: string, d: LooseObject) {
     firstIn: iso(d.firstIn),
     lastOut: iso(d.lastOut),
     lateMin: d.lateMin ?? 0,
+    lateKind: (d.lateKind ?? 'none') as LateKind,
+    halfDay: !!d.halfDay,
     breakMin: d.breakMin ?? 0,
     dutyMin: d.dutyMin ?? 0,
     overBreakMin: d.overBreakMin ?? 0,
@@ -102,7 +114,7 @@ export async function recompute(user: Pick<UserView, 'id' | 'branchIds' | 'shift
   const day = weekday(date);
   const breakWindows = shift.breakWindows.filter((w) => w.weekday === day).map((w) => ({ start: dhakaInstant(date, w.start), end: dhakaInstant(date, w.end) }));
   const overtimeAfterMin = await getSetting<number>('attendance.overtimeAfterMin', branchId);
-  const r = deriveDay({ events, shiftStart: dhakaInstant(date, shift.start), shiftEnd, lateGraceMin: shift.lateGraceMin, maxBreakMin: shift.maxBreakMin, breakWindows, overtimeAfterMin, autoClosed, kind: await kindOf(user.id, date, shift, branchId), now, closed });
+  const r = deriveDay({ events, shiftStart: dhakaInstant(date, shift.start), shiftEnd, lateGraceMin: shift.lateGraceMin, maxBreakMin: shift.maxBreakMin, breakWindows, overtimeAfterMin, autoClosed, lateRules: await lateRules(), kind: await kindOf(user.id, date, shift, branchId), now, closed });
   const flags = [...r.flags, ...new Set(rows.flatMap((e) => e.flags as string[]))].filter((f, i, a) => a.indexOf(f) === i);
   const doc = {
     userId: user.id,
@@ -113,6 +125,8 @@ export async function recompute(user: Pick<UserView, 'id' | 'branchIds' | 'shift
     firstIn: r.firstIn,
     lastOut: r.lastOut,
     lateMin: r.lateMin,
+    lateKind: r.lateKind,
+    halfDay: r.halfDay,
     breakMin: r.breakMin,
     dutyMin: r.dutyMin,
     overBreakMin: r.overBreakMin,
@@ -372,52 +386,82 @@ export async function withoutExempt(users: UserView[]): Promise<UserView[]> {
 /** Day grid for a date range (max 62 days); days without events are derived (absent / holiday / weekly off / leave). */
 export async function days(user: AuthUser, q: { branchId?: string | undefined; userId?: string | undefined; from: string; to: string }) {
   if (!isIsoDate(q.from) || !isIsoDate(q.to) || q.to < q.from || q.to > addDays(q.from, 62)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'to', message: 'from..to must be at most 62 days' }] });
-  const staff = await staffInScope(user, q.branchId, q.userId);
-  const end = q.to > today() ? today() : q.to;
-  const stored = await AttendanceDayModel.find({ userId: { $in: staff.map((s) => s.id) }, businessDate: { $gte: q.from, $lte: end } }).lean();
+  return daysOf(await staffInScope(user, q.branchId, q.userId), q.from, q.to);
+}
+
+async function daysOf(staff: UserView[], from: string, to: string) {
+  const end = to > today() ? today() : to;
+  const stored = await AttendanceDayModel.find({ userId: { $in: staff.map((s) => s.id) }, businessDate: { $gte: from, $lte: end } }).lean();
   const byKey = new Map(stored.map((d) => [`${d.userId}:${d.businessDate}`, d]));
   const out = [];
   for (const s of staff)
-    for (let d = q.from; d <= end; d = addDays(d, 1)) {
+    for (let d = from; d <= end; d = addDays(d, 1)) {
       const hit = byKey.get(`${s.id}:${d}`);
       // Stored closed days are final; everything else is recomputed so "today" is always live.
-      // A closed day stored before 1.25.0 has no overtime yet: it is derived once more, then it is final again.
-      out.push(hit && hit.closed && typeof hit.overtimeMin === 'number' ? dayView(s.id, d, hit) : await recompute(s, d));
+      // A closed day stored before 1.25.0 has no overtime yet, one stored before 1.55.0 no late kind: it is derived
+      // once more, then it is final again.
+      out.push(hit && hit.closed && typeof hit.overtimeMin === 'number' && typeof hit.lateKind === 'string' ? dayView(s.id, d, hit) : await recompute(s, d));
     }
   return out;
 }
 
+type DayRow = ReturnType<typeof dayView>;
+
+/** First and last date of a YYYY-MM month (validated). */
+function monthRange(month: string): { from: string; to: string } {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'month', message: 'YYYY-MM' }] });
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return { from: `${month}-01`, to: `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` };
+}
+
+/** One person's month row (FR-ATT-004, -011, -015) from their days of that month. */
+function summaryRow(userId: string, userName: string, mine: DayRow[], rules: LateRules) {
+  const r = { userId, userName, present: 0, late: 0, absent: 0, leave: 0, holiday: 0, weeklyOff: 0, lateMin: 0, breakMin: 0, dutyMin: 0, overBreakDays: 0, overBreakMin: 0, overtimeMin: 0, overtimeDays: 0, offDaysWorked: 0 };
+  for (const d of mine) {
+    const worked = d.firstIn !== null;
+    if (worked) r.present++;
+    if (worked && d.lateMin > 0) r.late++;
+    if (d.status === 'absent') r.absent++;
+    if (d.status === 'leave') r.leave++;
+    if (d.status === 'holiday') r.holiday++;
+    if (d.status === 'weekly_off') r.weeklyOff++;
+    r.lateMin += d.lateMin;
+    r.breakMin += d.breakMin;
+    r.dutyMin += d.dutyMin;
+    if (d.flags.includes('over_break')) r.overBreakDays++;
+    r.overBreakMin += d.overBreakMin;
+    r.overtimeMin += d.overtimeMin;
+    if (d.overtimeMin > 0) r.overtimeDays++;
+    // weekly off day or holiday worked (work during approved leave carries the flag too, but no overtime)
+    if (d.flags.includes('worked_on_off_day') && d.overtimeMin > 0) r.offDaysWorked++;
+  }
+  // FR-ATT-015: counted inside this month only, so nothing carries over to the next one.
+  return { ...r, ...monthLate(mine, rules) };
+}
+
 export async function summary(user: AuthUser, q: { branchId?: string | undefined; month: string }) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(q.month)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'month', message: 'YYYY-MM' }] });
-  const from = `${q.month}-01`;
-  const [y, m] = q.month.split('-').map(Number) as [number, number];
-  const to = `${q.month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+  const { from, to } = monthRange(q.month);
   const all = await days(user, { branchId: q.branchId, from, to });
   const names = await getUsers([...new Set(all.map((d) => d.userId))]);
-  const rows = new Map<string, Record<string, number | string>>();
-  const perAbsent = await getSetting<number>('attendance.lateDaysPerAbsent', null);
-  for (const d of all) {
-    const r = rows.get(d.userId) ?? { userId: d.userId, userName: names.get(d.userId)?.name.en ?? '', present: 0, late: 0, absent: 0, leave: 0, holiday: 0, weeklyOff: 0, lateMin: 0, breakMin: 0, dutyMin: 0, overBreakDays: 0, overBreakMin: 0, overtimeMin: 0, overtimeDays: 0, offDaysWorked: 0, lateAbsences: 0 };
-    const worked = d.firstIn !== null;
-    if (worked) (r.present as number)++;
-    if (worked && d.lateMin > 0) (r.late as number)++;
-    if (d.status === 'absent') (r.absent as number)++;
-    if (d.status === 'leave') (r.leave as number)++;
-    if (d.status === 'holiday') (r.holiday as number)++;
-    if (d.status === 'weekly_off') (r.weeklyOff as number)++;
-    r.lateMin = (r.lateMin as number) + d.lateMin;
-    r.breakMin = (r.breakMin as number) + d.breakMin;
-    r.dutyMin = (r.dutyMin as number) + d.dutyMin;
-    if (d.flags.includes('over_break')) (r.overBreakDays as number)++;
-    r.overBreakMin = (r.overBreakMin as number) + d.overBreakMin;
-    r.overtimeMin = (r.overtimeMin as number) + d.overtimeMin;
-    if (d.overtimeMin > 0) (r.overtimeDays as number)++;
-    // weekly off day or holiday worked (work during approved leave carries the flag too, but no overtime)
-    if (d.flags.includes('worked_on_off_day') && d.overtimeMin > 0) (r.offDaysWorked as number)++;
-    r.lateAbsences = lateAbsences(r.late as number, perAbsent);
-    rows.set(d.userId, r);
-  }
-  return { month: q.month, items: [...rows.values()] };
+  const rules = await lateRules();
+  const byUser = new Map<string, DayRow[]>();
+  for (const d of all) byUser.set(d.userId, [...(byUser.get(d.userId) ?? []), d]);
+  return { month: q.month, items: [...byUser].map(([id, mine]) => summaryRow(id, names.get(id)?.name.en ?? '', mine, rules)) };
+}
+
+/**
+ * 1.55.0 (FR-ATT-015): the caller's own days and summary of a month for the staff app. Someone exempt from attendance
+ * (FR-ATT-014) has no days and no summary.
+ */
+export async function myMonth(user: AuthUser, month: string) {
+  const { from, to } = monthRange(month);
+  const u = await getUser(user.id);
+  if (!u) throw notFound('user');
+  const rules = await lateRules();
+  const [me] = await withoutExempt([u]);
+  if (!me || from > today()) return { month, days: [], summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
+  const mine = await daysOf([me], from, to);
+  return { month, days: mine, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
 }
 
 // ---------------- corrections (FR-ATT-006) ----------------
@@ -610,5 +654,7 @@ export async function todayDashboardCounts(user: AuthUser, branchId?: string) {
     absent: all.filter((d) => d.status === 'absent').length,
     onLeave: all.filter((d) => d.status === 'leave').length,
     onDutyNow: all.filter((d) => d.status === 'on_duty').length,
+    // FR-ATT-015: big late today = a half duty day
+    halfDay: all.filter((d) => d.halfDay).length,
   };
 }
