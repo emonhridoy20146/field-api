@@ -38,6 +38,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /meta/app-config` | public | FR-AUTH-009 |
 | `GET /users` · `POST /users` · `GET/PATCH /users/{id}` | `user.view` / `user.manage` | FR-USER-001 |
 | `POST /users/{id}/reset-password` · `POST /users/{id}/deactivate` · `POST /users/{id}/activate` | `user.manage` | FR-AUTH-004, FR-USER-002 |
+| `GET /users/{id}/device-health` (1.57.0: the phone as it last reported) | `attendance.view` or `user.manage` | FR-ATT-016 |
 | `GET /devices` · `POST /devices/{id}/unbind` · `POST /devices/{id}/approve` | `device.manage` | FR-AUTH-007 |
 | `POST /devices/push-token` | auth | FR-NOT-001 |
 | `GET /rbac/permissions` | `rbac.view` | FR-RBAC-002 |
@@ -56,7 +57,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `POST /customers/{id}/refresh` | `customer.view` | FR-ERP-003 |
 | `POST /customers/{id}/location-proposals` | `customer.location.propose` (applies at once if the caller also holds `customer.location.approve` for the branch, 1.39.0) | FR-CUS-008, FR-CUS-020 |
 | `GET /location-proposals` · `POST /location-proposals/{id}/decision` | `customer.location.approve` | FR-CUS-008 |
-| `GET /attendance/events` (raw events of a staff member's day, with photo ids) | `attendance.view` | FR-ATT-001/004 |
+| `GET /attendance/events` (raw events of a staff member's day, with photo ids; 1.57.0: why location / photo is missing) | `attendance.view` | FR-ATT-001/004/016 |
 | `GET /location-proposals/mine` (own proposals and their status; also sync entity `location_proposal`) | `customer.location.propose` | FR-CUS-008 |
 | `POST /customers/{id}/location` (manager sets the pin on the map, 1.11.0) | `customer.location.approve` | FR-CUS-011 |
 | `DELETE /customers/{id}/location` (manager deletes the pin, 1.17.0; answer `{removed, location}`) | `customer.location.approve` | FR-CUS-014 |
@@ -668,6 +669,49 @@ A staff member taps "পড়েছি" on a notice while offline; on the next 
 The sender sees it: `GET /broadcasts/6770…/recipients` → `{ "recipientCount": 12, "ackCount": 9, "items": [ { "userId": "…", "name": { "bn": "সুমন মিয়া", "en": "Sumon Mia" }, "employeeCode": "FS015", "acked": false }, …, { …, "acked": true, "ackedAt": "2026-11-17T04:05:00.000Z" } ] }` (not read first).
 
 A call to the guarantor is logged like any contact attempt with `"target": "guarantor"` (REST or sync `contact_attempt`); the customer timeline says "জামিনদারকে কল".
+
+### 3.9r Why an attendance event has no location or photo (1.57.0, FR-ATT-016, ADR-075)
+```http
+GET /api/v1/attendance/events?userId=6750…a1&date=2026-11-30        (attendance.view; out of scope → 404)
+→ 200 [
+  { "id": "…e1", "type": "work_in", "at": "2026-11-30T03:05:00.000Z", "receivedAt": "2026-11-30T09:40:12.000Z",
+    "deviceTime": "2026-11-30T03:05:01.000Z", "appVersion": "1.12.0", "source": "app",
+    "geo": null, "geoUnavailableReason": "location_off",
+    "selfieMediaId": null, "selfieDeleted": null, "selfieState": "pending_on_phone", "selfiePendingSince": "2026-11-30T09:40:12.000Z",
+    "flags": ["no_location", "no_selfie", "selfie_upload_stuck"], "correction": null, "replaced": false },
+  { "id": "…e2", "type": "work_out", "at": "2026-11-30T18:00:00.000Z", "receivedAt": "2026-11-30T18:00:03.000Z",
+    "deviceTime": null, "appVersion": null, "source": "system", "geo": null, "geoUnavailableReason": null,
+    "selfieMediaId": null, "selfieDeleted": null, "selfieState": "none_required", "selfiePendingSince": null,
+    "flags": ["auto_closed"], "correction": null, "replaced": false }
+]
+```
+Suggested admin wording per event (day drawer):
+
+| Field | Show |
+|---|---|
+| `source: system` + `auto_closed` | "Closed by the system (no work-out given) — no photo or location by design" |
+| `source: correction` | "Entered by the office: {correction.reason}" — no photo or location by design |
+| `geoUnavailableReason` | permission_denied "Location permission denied" · location_off "Location (GPS) was off" · timeout / no_fix "No GPS fix" · not_reported "Old app (no reason sent) {appVersion}" |
+| `selfieState` | attached → photo · pending_on_phone "Photo taken, still on the phone since {selfiePendingSince}" (+ red "upload stuck" with `selfie_upload_stuck`) · missing "No photo taken" · deleted "Deleted by admin {byName}" · none_required nothing |
+| `receivedAt − at` > 15 min | "Sent {n} min/h later (phone offline)" |
+
+Phone side: send `selfiePending: true` on an `attendance_event` whose photo is still uploading; report device state with the sync:
+```http
+POST /api/v1/sync/push
+X-Client: staff-app/1.12.0 (android 12; Redmi Note 11)
+{ "deviceId": "dev-…", "pendingCount": 4,
+  "deviceState": { "mediaPending": 2, "mediaFailed": 1, "locationPermission": "denied", "gpsOn": false, "batteryOptimized": true },
+  "mutations": [ … ] }
+GET /api/v1/sync/pull?cursor=s_120&mediaPending=0&gpsOn=true          (same fields as query parameters)
+
+GET /api/v1/users/6750…a1/device-health                               (attendance.view or user.manage; out of scope → 404)
+→ 200 { "userId": "6750…a1", "deviceId": "dev-…", "appVersion": "1.12.0",
+        "lastSyncAt": "2026-11-30T09:40:12.000Z", "lastSeenAt": "2026-11-30T09:41:00.000Z",
+        "outboxPending": 4, "mediaPending": 2, "mediaFailed": 1, "locationPermission": "denied", "gpsOn": false,
+        "batteryOptimized": true, "reportedAt": "2026-11-30T09:40:12.000Z", "source": "sync",
+        "devices": [ { "deviceId": "dev-…", "appVersion": "1.12.0", "lastPullAt": "…", "lastPushAt": "…", "lastSeenAt": "…", "pendingReported": 4, "deviceState": { … } } ] }
+```
+Fields never reported are absent. An app that does not send `deviceState` still shows `appVersion` / `lastSyncAt` and, from the location heartbeat, `locationPermission` / `gpsOn` (`source: heartbeat`).
 
 ## 4. Error codes
 

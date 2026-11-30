@@ -1,19 +1,21 @@
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
-import { AppError, toProblem } from '../../core/errors/index.js';
+import { AppError, notFound, toProblem } from '../../core/errors/index.js';
 import { ChangeModel, currentSeq, feedBounds } from '../../core/changefeed/index.js';
 import { withIdempotency, payloadHash } from '../../core/idempotency/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import type { ModuleManifest, SyncEntityDef, SyncMutationDef, SyncMutationResult } from '../../core/module/types.js';
-import { branchQuery, type AuthUser } from '../../core/security/types.js';
+import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security/types.js';
+import { isOid } from '../../core/db/index.js';
 import { can, effectivePermissions, permissionsVersion } from '../rbac/index.js';
 import { flagsFor, isEnabledForUser } from '../flags/index.js';
 import { appSettings } from '../settings/index.js';
 import { attendanceRequired } from '../attendance/index.js';
 import { cashPositionOf } from '../cash/index.js';
 import { myTarget } from '../targets/index.js';
-import { getUsers } from '../users/index.js';
+import { getUser, getUsers } from '../users/index.js';
+import { heartbeatStateOf } from '../location/index.js';
 import { freshPull } from '../erp-gateway/index.js';
 import { DeviceSyncStateModel } from './models/sync.model.js';
 
@@ -34,9 +36,33 @@ function owners<T extends { entity: string }>(pick: (m: ModuleManifest) => T[] |
 }
 const moduleOn = async (m: ModuleManifest, user: AuthUser) => !m.featureFlag || (await isEnabledForUser(m.featureFlag.key, user));
 
-async function touchState(user: AuthUser, set: Record<string, unknown>) {
+/** FR-ATT-016 (1.57.0): what the phone may report about itself on pull (query) or push (`deviceState`). */
+export const deviceStateSchema = z
+  .object({
+    outboxPending: z.number().int().min(0).max(1_000_000).optional(),
+    mediaPending: z.number().int().min(0).max(1_000_000).optional(),
+    mediaFailed: z.number().int().min(0).max(1_000_000).optional(),
+    locationPermission: z.enum(['always', 'while_in_use', 'denied']).optional(),
+    gpsOn: z.boolean().optional(),
+    batteryOptimized: z.boolean().optional(),
+  })
+  .strict();
+export type DeviceStateInput = z.infer<typeof deviceStateSchema>;
+
+/** Every reported field as its own `$set` path, so a later report without a field keeps the earlier value. */
+function deviceStateSet(state: DeviceStateInput | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(state ?? {})) if (v !== undefined) out[`deviceState.${k}`] = v;
+  if (Object.keys(out).length) out['deviceState.reportedAt'] = now();
+  return out;
+}
+
+async function touchState(user: AuthUser, set: Record<string, unknown>, meta?: { appVersion?: string | null }, state?: DeviceStateInput) {
   if (!user.deviceId) return;
-  await DeviceSyncStateModel.updateOne({ deviceId: user.deviceId, userId: user.id }, { $set: { branchId: user.branchIds[0] ?? null, ...set } }, { upsert: true });
+  const $set = { branchId: user.branchIds[0] ?? null, lastSeenAt: now(), ...(meta?.appVersion ? { appVersion: meta.appVersion } : {}), ...set, ...deviceStateSet(state) };
+  // A dotted path cannot be set inside a null `deviceState` (rows from before 1.57.0): start an empty object first.
+  if (Object.keys($set).some((k) => k.startsWith('deviceState.'))) await DeviceSyncStateModel.updateOne({ deviceId: user.deviceId, userId: user.id, deviceState: null }, { $set: { deviceState: {} } });
+  await DeviceSyncStateModel.updateOne({ deviceId: user.deviceId, userId: user.id }, { $set }, { upsert: true });
 }
 
 /** Things every sync response carries so the app converges without extra calls (FR-SYNC-001/004). */
@@ -60,7 +86,7 @@ async function envelope(user: AuthUser) {
 
 // ---------------- pull (FR-SYNC-001) ----------------
 
-export async function pull(user: AuthUser, q: { cursor: string; limit: number; fresh?: boolean | undefined }) {
+export async function pull(user: AuthUser, q: { cursor: string; limit: number; fresh?: boolean | undefined }, meta?: { appVersion?: string | null }, state?: DeviceStateInput) {
   const since = parseCursor(q.cursor);
   // 1.56.0 (FR-ERP-012): pull-to-refresh runs a short ERP sync first (skipped when recent; never fails the pull).
   // Done before reading the feed so the customers it brings are in this page.
@@ -100,7 +126,7 @@ export async function pull(user: AuthUser, q: { cursor: string; limit: number; f
 
   // When the page is the tail, jump to the feed head so other users' changes are not rescanned.
   const next = hasMore ? page[page.length - 1]!.seq : head;
-  await touchState(user, { lastPullSeq: next, lastPullAt: now() });
+  await touchState(user, { lastPullSeq: next, lastPullAt: now() }, meta, state);
   return { changes, nextCursor: cursorOf(next), hasMore, ...(erpSync ? { erpSync } : {}), ...(await envelope(user)) };
 }
 
@@ -115,7 +141,7 @@ interface BootCursor extends Record<string, unknown> {
   seq: number; // feed head captured on the first page → pull cursor after the snapshot
 }
 
-export async function bootstrap(user: AuthUser, q: { cursor?: string | undefined; limit: number }) {
+export async function bootstrap(user: AuthUser, q: { cursor?: string | undefined; limit: number }, meta?: { appVersion?: string | null }) {
   const snaps: { def: SyncEntityDef; manifest: ModuleManifest }[] = [];
   for (const o of owners<SyncEntityDef>((m) => m.syncEntities).values()) if (o.def.snapshot && (await moduleOn(o.manifest, user))) snaps.push(o);
   snaps.sort((a, b) => a.def.entity.localeCompare(b.def.entity));
@@ -139,7 +165,7 @@ export async function bootstrap(user: AuthUser, q: { cursor?: string | undefined
     next = page.nextCursor ? { ...cur, c: page.nextCursor } : cur.i + 1 < snaps.length ? { i: cur.i + 1, c: null, seq: cur.seq } : null;
   }
   const done = next === null;
-  if (done) await touchState(user, { lastPullSeq: cur.seq, lastPullAt: now() });
+  if (done) await touchState(user, { lastPullSeq: cur.seq, lastPullAt: now() }, meta);
   return { items, nextCursor: next ? encodeCursor(next) : null, ...(done ? { pullCursor: cursorOf(cur.seq) } : {}), ...(await envelope(user)) };
 }
 
@@ -149,6 +175,7 @@ export const pushSchema = z.object({
   deviceId: z.string().max(100),
   lastPullCursor: z.string().max(40).optional(),
   pendingCount: z.number().int().min(0).max(100_000).optional(),
+  deviceState: deviceStateSchema.optional(),
   mutations: z
     .array(z.object({ mutationId: z.string().uuid(), entity: z.string().max(40), op: z.enum(['create', 'update']), payload: z.record(z.unknown()), createdAt: z.string().datetime({ offset: true }).optional() }))
     .max(100),
@@ -189,7 +216,9 @@ export async function push(user: AuthUser, input: z.infer<typeof pushSchema>, me
       results.push({ mutationId: m.mutationId, result: 'rejected', error: toProblem(e, user.locale, meta.requestId), retryable: e.status >= 500 || e.code === 'INVALID_STATE' && (e.details as { reason?: string } | undefined)?.reason === 'REQUEST_IN_PROGRESS' });
     }
   }
-  await touchState(user, { lastPushAt: now(), ...(input.pendingCount !== undefined ? { pendingReported: input.pendingCount } : {}), ...(input.mutations.length ? { lastError } : {}) });
+  // Without deviceState.outboxPending, the older pendingCount is the outbox count.
+  const state = input.deviceState?.outboxPending === undefined && input.pendingCount !== undefined ? { ...input.deviceState, outboxPending: input.pendingCount } : input.deviceState;
+  await touchState(user, { lastPushAt: now(), ...(input.pendingCount !== undefined ? { pendingReported: input.pendingCount } : {}), ...(input.mutations.length ? { lastError } : {}) }, meta, state);
   return { serverTime: now().toISOString(), results };
 }
 
@@ -207,5 +236,60 @@ export async function health(user: AuthUser, branchId?: string) {
     pendingReported: r.pendingReported ?? 0,
     ...(r.lastError ? { lastError: r.lastError } : {}),
     ...(r.appVersion ? { appVersion: r.appVersion } : {}),
+    ...(r.lastSeenAt ? { lastSeenAt: r.lastSeenAt.toISOString() } : {}),
+    ...(r.deviceState ? { deviceState: stateView(r.deviceState) } : {}),
   }));
+}
+
+type StoredState = { outboxPending?: number | null; mediaPending?: number | null; mediaFailed?: number | null; locationPermission?: string | null; gpsOn?: boolean | null; batteryOptimized?: boolean | null; reportedAt?: Date | null };
+
+/** Only the fields the phone reported. */
+function stateView(s: StoredState) {
+  const out: Record<string, unknown> = {};
+  for (const k of ['outboxPending', 'mediaPending', 'mediaFailed', 'locationPermission', 'gpsOn', 'batteryOptimized'] as const) if (s[k] !== undefined && s[k] !== null) out[k] = s[k];
+  if (s.reportedAt) out.reportedAt = s.reportedAt.toISOString();
+  return out as DeviceStateInput & { reportedAt?: string };
+}
+
+const later = (...ds: (Date | null | undefined)[]): Date | null => ds.reduce<Date | null>((a, d) => (d && (!a || d > a) ? d : a), null);
+const isoOrNull = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+/**
+ * FR-ATT-016 (1.57.0): one staff member's phone as it last reported, for the admin next to an attendance event without
+ * location or photo. Scope: a user outside the caller's branches is 404.
+ */
+export async function deviceHealth(actor: AuthUser, userId: string) {
+  const u = isOid(userId) ? await getUser(userId) : null;
+  if (!u || !(hasAllBranches(actor) || u.branchIds.some((b) => canSeeBranch(actor, b)))) throw notFound('user');
+  const rows = await DeviceSyncStateModel.find({ userId: u.id }).lean();
+  const devices = rows
+    .map((r) => ({
+      deviceId: r.deviceId,
+      appVersion: r.appVersion ?? null,
+      lastPullAt: isoOrNull(r.lastPullAt),
+      lastPushAt: isoOrNull(r.lastPushAt),
+      seen: later(r.lastSeenAt, r.lastPullAt, r.lastPushAt),
+      pendingReported: r.pendingReported ?? 0,
+      ...(r.lastError ? { lastError: r.lastError } : {}),
+      ...(r.deviceState ? { deviceState: stateView(r.deviceState as StoredState) } : {}),
+    }))
+    .sort((a, b) => (b.seen?.getTime() ?? 0) - (a.seen?.getTime() ?? 0));
+  const top = devices[0];
+  const hb = await heartbeatStateOf(u.id);
+  const st: Record<string, unknown> = { ...(top?.deviceState ?? {}) };
+  const fromSync = st.locationPermission !== undefined || st.gpsOn !== undefined;
+  const fallback = !fromSync && hb && (hb.permission !== null || hb.gpsEnabled !== null);
+  const lastSyncAt = top ? later(top.lastPullAt ? new Date(top.lastPullAt) : null, top.lastPushAt ? new Date(top.lastPushAt) : null) : null;
+  return {
+    userId: u.id,
+    deviceId: top?.deviceId ?? null,
+    appVersion: top?.appVersion ?? hb?.appVersion ?? null,
+    lastSyncAt: isoOrNull(lastSyncAt),
+    lastSeenAt: isoOrNull(later(top?.seen, hb?.heartbeatAt)),
+    ...st,
+    ...(fallback ? { ...(hb.permission !== null ? { locationPermission: hb.permission } : {}), ...(hb.gpsEnabled !== null ? { gpsOn: hb.gpsEnabled } : {}) } : {}),
+    ...(fromSync ? { source: 'sync' as const } : fallback ? { source: 'heartbeat' as const } : {}),
+    ...(top?.lastError ? { lastError: top.lastError } : {}),
+    devices: devices.map(({ seen, ...d }) => ({ ...d, lastSeenAt: isoOrNull(seen) })),
+  };
 }

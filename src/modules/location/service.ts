@@ -386,3 +386,13 @@ export async function fieldStatsByUser(userIds: string[], from: string, to: stri
     }
   return out;
 }
+
+/**
+ * FR-ATT-016 (1.57.0): the phone state from the latest location heartbeat (FR-LOC-010), for the device health of a
+ * staff member. null when no heartbeat was ever received.
+ */
+export async function heartbeatStateOf(userId: string): Promise<{ heartbeatAt: Date; gpsEnabled: boolean | null; permission: 'always' | 'while_in_use' | 'denied' | null; appVersion: string | null } | null> {
+  const l = (await LocationLatestModel.findById(userId).lean()) as LooseObject | null;
+  if (!l?.heartbeatAt) return null;
+  return { heartbeatAt: l.heartbeatAt as Date, gpsEnabled: (l.gpsEnabled ?? null) as boolean | null, permission: (l.permission ?? null) as 'always' | 'while_in_use' | 'denied' | null, appVersion: (l.appVersion ?? null) as string | null };
+}
