@@ -608,6 +608,16 @@ The collection board (1.26.0): `GET /reports/collection-board?period=month` → 
 
 Duty hours per branch (1.25.0). A branch that works every day and has a long Friday break: `PATCH /settings { "branchId": "6701…", "changes": { "attendance.defaultShift": { "start": "09:00", "end": "18:00", "weeklyOff": [], "lateGraceMin": 15, "maxBreakMin": 60, "breakWindows": [{ "weekday": 5, "start": "12:30", "end": "15:30" }] } }, "reason": "Friday break, no weekly off day" }` → `200`. A branch whose off day is Saturday sends `"weeklyOff": [6]` and no window. A wrong value → `400 VALIDATION_FAILED` with the part named (`attendance.defaultShift.breakWindows.0.end`). A Friday in the first branch with a break from 12:30 to 15:30 and work-out at 20:00: `{ "breakMin": 180, "overBreakMin": 0, "overtimeMin": 120, "flags": ["overtime"], … }`. The month: `GET /attendance/summary?month=2026-11` → rows with `"late": 2, "lateAbsences": 1, "overtimeMin": 120, "overtimeDays": 1, "offDaysWorked": 0, "overBreakMin": 0, …`.
 
+Small and big late (1.55.0, FR-ATT-015, ADR-073). Shift 09:00, grace 15, `attendance.bigLateAfterMin` 120: in at 09:15 → `lateKind: "none"`, `lateMin: 0`; 09:16 → `small`, 16; 10:59 → `small`, 119; 11:00 → `big`, 120, `halfDay: true`, flag `half_day`. A day row (`GET /attendance/days`, `GET /attendance/me/today`, sync `attendance_day`):
+```json
+{ "userId": "6702…", "businessDate": "2026-11-18", "status": "late", "firstIn": "2026-11-18T05:05:00.000Z", "lateMin": 125, "lateKind": "big", "halfDay": true, "flags": ["half_day"], … }
+```
+The month (`GET /attendance/summary?month=2026-11`, one item; the staff app reads its own with `GET /attendance/me/month?month=2026-11` → `{ "month", "days": [AttendanceDay], "summary": <row or null>, "rules": { "bigLateAfterMin": 120, "smallLatesPerAbsent": 3, "bigLateIsHalfDay": true } }`): 4 small lates and 3 big lates →
+```json
+{ "late": 7, "smallLateCount": 4, "bigLateCount": 3, "bigLateHalfDays": 3, "smallLateAbsences": 1, "bigLateAbsentDays": 1.5, "lateDeductionDays": 2.5, "lateAbsences": 2, … }
+```
+`lateAbsences` (older clients) = floor(`lateDeductionDays`). The counters start again on the 1st (Dhaka); the 4th small late does not carry over.
+
 A staff member taps "পড়েছি" on a notice while offline; on the next sync:
 ```json
 { "mutationId": "01936f2a-…", "entity": "broadcast_ack", "op": "create", "payload": { "broadcastId": "6770…", "at": "2026-11-17T04:05:00Z" } }
