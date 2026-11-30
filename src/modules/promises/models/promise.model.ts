@@ -24,6 +24,10 @@ const promiseSchema = new Schema(
     attempt: { type: Number, default: 1 },
     chainRootId: { type: String, default: null },
     noFollowUpAlertedAt: { type: Date, default: null }, // the office was alerted once (promises.follow-up-alert)
+    // 1.58.0 (FR-LOC-018): where it was made; flag no_location when made in the app without one.
+    geo: { type: new Schema({ lat: Number, lng: Number, accuracyM: Number, mock: Boolean }, { _id: false }), default: null },
+    geoUnavailableReason: { type: String, default: null },
+    flags: { type: [String], default: [] },
   },
   { collection: 'promises', versionKey: false },
 );

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineRoutes, perm, requestMeta, requireUser } from '../../core/http/router.js';
 import { parse } from '../../core/http/index.js';
 import * as s from './service.js';
+import * as tracking from './tracking.js';
 
 const who = { userId: z.string().max(64), date: z.string().max(10) };
 
@@ -20,6 +21,15 @@ export const locationRoutes = defineRoutes((r) => {
     await s.heartbeat(requireUser(req), parse(s.heartbeatSchema, req.body ?? {}));
     reply.code(204);
   });
+  // 1.58.0 (FR-LOC-014): device location state events, same auth as points (tracking token allowed).
+  r.post('/location/state', { access: perm('attendance.record'), bodyLimit: 128 * 1024, trackingAuth: s.trackingUser }, async (req, reply) => {
+    reply.code(200);
+    return s.state(requireUser(req), parse(s.stateBatchSchema, req.body));
+  });
+  // 1.58.0 (FR-LOC-015/016): tracking health for the office; either permission is enough.
+  const officeView = { anyOf: ['location.view', 'attendance.view'] };
+  r.get('/tracking/status', { access: officeView }, async (req) => tracking.status(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional() }), req.query).branchId));
+  r.get('/tracking/gaps', { access: officeView }, async (req) => tracking.gaps(requireUser(req), parse(z.object(who), req.query)));
   r.get('/location/latest', { access: perm('location.view') }, async (req) => s.latest(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional() }), req.query).branchId));
   r.get('/location/history', { access: perm('location.history.view') }, async (req) => s.history(requireUser(req), parse(z.object({ ...who, simplify: z.coerce.number().min(0).max(500).default(10) }), req.query)));
   r.get('/location/stops', { access: perm('location.history.view') }, async (req) => s.stops(requireUser(req), parse(z.object(who), req.query)));

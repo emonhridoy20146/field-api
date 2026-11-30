@@ -153,13 +153,14 @@ describe('heartbeat and latest map (FR-LOC-006/010)', () => {
   it('watchdog raises "tracking stopped" for staff on duty with no signal', async () => {
     const fs2 = await as(t, '01700000004');
     await fs2.post('/attendance/events', att('work_in', at('03:05')));
+    // 1.58.0 (ADR-076): one incident per person and kind (tracking.silentAlertMin 15), not one item per day.
     expect(await watchdog()).toBe(1); // fs2 silent for 55 min; fs1 sent a point 9 min ago
-    expect(await watchdog()).toBe(1);
+    expect(await watchdog()).toBe(0); // already open: not raised again
     const bm = await as(t, '01700000002');
-    const inbox = await bm.get('/inbox?type=location.tracking_lost');
-    expect(inbox.body.items).toHaveLength(1); // one item per person and day
+    const inbox = await bm.get('/inbox?type=tracking.lost');
+    expect(inbox.body.items).toHaveLength(1);
     await fs2.post('/location/heartbeat', { gpsEnabled: false });
-    expect(await watchdog()).toBe(0);
+    expect(await watchdog()).toBe(0); // GPS off for 0 of the 5 minutes; tracking-lost stays open until points come
   });
 
   it('a staff member on duty shows at the work-in position until the first point, and rough indoor points still move the marker (ADR-041)', async () => {

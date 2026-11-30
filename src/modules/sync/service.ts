@@ -63,6 +63,9 @@ async function touchState(user: AuthUser, set: Record<string, unknown>, meta?: {
   // A dotted path cannot be set inside a null `deviceState` (rows from before 1.57.0): start an empty object first.
   if (Object.keys($set).some((k) => k.startsWith('deviceState.'))) await DeviceSyncStateModel.updateOne({ deviceId: user.deviceId, userId: user.id, deviceState: null }, { $set: { deviceState: {} } });
   await DeviceSyncStateModel.updateOne({ deviceId: user.deviceId, userId: user.id }, { $set }, { upsert: true });
+  // 1.58.0 (FR-LOC-015): the location module keeps the newest gps / permission / battery state for tracking health.
+  if (state && (state.locationPermission !== undefined || state.gpsOn !== undefined || state.batteryOptimized !== undefined))
+    await ctx().bus.emit('sync.device_state_reported', { userId: user.id, branchId: user.branchIds[0] ?? null, deviceId: user.deviceId, at: now(), locationPermission: state.locationPermission ?? null, gpsOn: state.gpsOn ?? null, batteryOptimized: state.batteryOptimized ?? null });
 }
 
 /** Things every sync response carries so the app converges without extra calls (FR-SYNC-001/004). */

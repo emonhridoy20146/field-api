@@ -85,6 +85,29 @@ export async function lateRules(): Promise<LateRules> {
   };
 }
 
+/**
+ * 1.58.0 (FR-LOC-016): GPS-off and silent minutes of days, filled by the location module (attendance must not depend
+ * on it). Keys are `userId:date`; a missing key reads null. Without a source (module off) every day reads null.
+ */
+export type DayTrackingSource = (rows: { userId: string; branchId: string | null; date: string }[]) => Promise<Map<string, { gpsOffMin: number; silentMin: number }>>;
+let dayTracking: DayTrackingSource | null = null;
+export const registerDayTrackingSource = (fn: DayTrackingSource) => void (dayTracking = fn);
+
+async function withTracking<T extends { userId: string; businessDate: string }>(rows: T[], branchOf: (userId: string) => string | null): Promise<(T & { gpsOffMin: number | null; silentMin: number | null })[]> {
+  let found = new Map<string, { gpsOffMin: number; silentMin: number }>();
+  if (dayTracking && rows.length)
+    try {
+      found = await dayTracking(rows.map((r) => ({ userId: r.userId, branchId: branchOf(r.userId), date: r.businessDate })));
+    } catch (err) {
+      // Tracking minutes are extra information: the attendance day must still load.
+      ctx().logger.warn({ err }, 'day tracking minutes failed');
+    }
+  return rows.map((r) => {
+    const g = found.get(`${r.userId}:${r.businessDate}`);
+    return { ...r, gpsOffMin: g?.gpsOffMin ?? null, silentMin: g?.silentMin ?? null };
+  });
+}
+
 function dayView(userId: string, date: string, d: LooseObject) {
   const iso = (x: Date | null | undefined) => (x ? new Date(x).toISOString() : null);
   return {
@@ -313,7 +336,7 @@ export async function deletePhotosOfDay(actor: AuthUser, input: z.infer<typeof d
 export async function myToday(user: AuthUser) {
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
-  const day = await recompute(u, today());
+  const [day] = await withTracking([await recompute(u, today())], () => u.branchIds[0] ?? null);
   const rows = (await AttendanceEventModel.find({ userId: u.id, businessDate: today(), replacedBy: null }).sort({ at: 1, _id: 1 }).lean()) as Lean[];
   return { ...day, events: rows.map((e) => ({ id: e._id.toHexString(), clientId: (e.clientId as string | null) ?? null, type: e.type as string, at: (e.at as Date).toISOString(), source: (e.source as string | undefined) ?? 'app' })) };
 }
@@ -322,7 +345,7 @@ export async function myToday(user: AuthUser) {
 export async function dayOf(user: AuthUser, date: string) {
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
-  return recompute(u, date);
+  return (await withTracking([await recompute(u, date)], () => u.branchIds[0] ?? null))[0]!;
 }
 
 /** Dashboard counters for today in the caller's scope. */
@@ -433,7 +456,11 @@ async function daysOf(staff: UserView[], from: string, to: string) {
       // once more, then it is final again.
       out.push(hit && hit.closed && typeof hit.overtimeMin === 'number' && typeof hit.lateKind === 'string' ? dayView(s.id, d, hit) : await recompute(s, d));
     }
-  return out;
+  const branch = new Map(staff.map((s) => [s.id, s.branchIds[0] ?? null]));
+  // Only days someone worked can have tracking minutes; the others read null without asking.
+  const worked = await withTracking(out.filter((d) => d.firstIn !== null), (id) => branch.get(id) ?? null);
+  const tracked = new Map(worked.map((d) => [`${d.userId}:${d.businessDate}`, d]));
+  return out.map((d) => tracked.get(`${d.userId}:${d.businessDate}`) ?? { ...d, gpsOffMin: null, silentMin: null });
 }
 
 type DayRow = ReturnType<typeof dayView>;

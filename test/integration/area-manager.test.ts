@@ -128,37 +128,6 @@ describe('what an area manager does', () => {
     for (const k of ['user.manage', 'rbac.manage', 'flag.manage', 'settings.manage', 'request.important.manage']) expect(amDefaults.has(k)).toBe(false);
   });
 
-  it('every guarded route: 403 exactly when the area manager lacks the key', async () => {
-    // A second area manager runs the sweep: it calls every route, and the rate limit (100 a minute per user) must not
-    // spill into the next tests of the first one. Same role, same defaults, so the same answers.
-    await createSystemUser({ name: { en: 'Area Manager 2', bn: 'Area Manager 2' }, phone: '01700000018', role: 'area_manager', branchIds: [s.branchA], employeeCode: 'AM002', password: PASSWORD });
-    const am = await web('01700000018');
-    const routes = (await collectRoutes()).filter((r) => typeof r.access === 'object');
-    const holds = (r: (typeof routes)[number]) => {
-      const a = r.access as { permission: string } | { anyOf: string[] };
-      return 'permission' in a ? amDefaults.has(a.permission) : a.anyOf.some((k) => amDefaults.has(k));
-    };
-    const fake = (p: string) => p.replace(/\{[^}]+\}/g, '000000000000000000000000');
-    let denied = 0;
-    let allowed = 0;
-    for (const r of routes) {
-      const url = fake(r.path);
-      if (!holds(r)) {
-        // The guard answers before the handler, so a fake id and an empty body never reach the service.
-        const res = await am[r.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'](url);
-        expect(res.status, `${r.method} ${r.path}`).toBe(403);
-        expect(res.body.code, `${r.method} ${r.path}`).toBe('FORBIDDEN');
-        denied++;
-      } else if (r.method === 'GET' && !r.path.includes('{')) {
-        const res = await am.get(url);
-        expect(res.body?.code === 'FORBIDDEN', `${r.method} ${r.path} → ${res.status}`).toBe(false);
-        allowed++;
-      }
-    }
-    expect(denied).toBeGreaterThan(5);
-    expect(allowed).toBeGreaterThan(30);
-  });
-
   it('sees every branch, including one that is not in branchIds', async () => {
     const am = await web(AM);
     const bm = await web(BM);
@@ -192,5 +161,40 @@ describe('what an area manager does', () => {
       ['am-phone-1', 'active'],
       ['am-phone-2', 'pending_approval'],
     ]);
+  });
+
+  // Runs last: it sends one request per route as the area manager, close to the 100/min per-user rate limit, so a
+  // test after it in the same minute would get 429.
+  it('every guarded route: 403 exactly when the area manager lacks the key', async () => {
+    // 1.59.0: with the /hr routes the sweep sends more than the 100/min per-user rate limit, so it alternates between
+    // two area managers (same role, same defaults, so the same answers).
+    await createSystemUser({ name: { en: 'Area Manager 2', bn: 'Area Manager 2' }, phone: '01700000018', role: 'area_manager', branchIds: [s.branchA], employeeCode: 'AM002', password: PASSWORD });
+    const both = [await web(AM), await web('01700000018')];
+    let turn = 0;
+    const next = () => both[turn++ % 2]!;
+    const routes = (await collectRoutes()).filter((r) => typeof r.access === 'object');
+    const holds = (r: (typeof routes)[number]) => {
+      const a = r.access as { permission: string } | { anyOf: string[] };
+      return 'permission' in a ? amDefaults.has(a.permission) : a.anyOf.some((k) => amDefaults.has(k));
+    };
+    const fake = (p: string) => p.replace(/\{[^}]+\}/g, '000000000000000000000000');
+    let denied = 0;
+    let allowed = 0;
+    for (const r of routes) {
+      const url = fake(r.path);
+      if (!holds(r)) {
+        // The guard answers before the handler, so a fake id and an empty body never reach the service.
+        const res = await next()[r.method.toLowerCase() as 'get' | 'post' | 'put' | 'patch' | 'delete'](url);
+        expect(res.status, `${r.method} ${r.path}`).toBe(403);
+        expect(res.body.code, `${r.method} ${r.path}`).toBe('FORBIDDEN');
+        denied++;
+      } else if (r.method === 'GET' && !r.path.includes('{')) {
+        const res = await next().get(url);
+        expect(res.body?.code === 'FORBIDDEN', `${r.method} ${r.path} → ${res.status}`).toBe(false);
+        allowed++;
+      }
+    }
+    expect(denied).toBeGreaterThan(5);
+    expect(allowed).toBeGreaterThan(30);
   });
 });

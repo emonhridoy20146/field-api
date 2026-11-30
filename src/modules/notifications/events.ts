@@ -2,7 +2,7 @@ import { ctx } from '../../core/context/index.js';
 import { formatBdt } from '../../core/money/index.js';
 import type { I18n } from '../../core/module/types.js';
 import { holdersOf } from '../rbac/index.js';
-import { notify, syncNudge } from './service.js';
+import { notify, syncNudge, trackingWake } from './service.js';
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -28,6 +28,20 @@ const allHolders = (permission: string) => async () => holdersOf(permission, nul
 
 /** FR-NOT-002: which domain event tells whom what. Texts carry no phone numbers and no balances. */
 const RULES: Rule[] = [
+  {
+    // 1.58.0 (FR-LOC-017): the staff member themself, visible, also inside quiet hours (type declared critical).
+    event: 'location.tracking_incident_opened',
+    type: 'tracking.alert',
+    to: (p) => [str(p.userId)],
+    title: (p) => (p.kind === 'gps_off' ? t('GPS চালু করুন', 'Turn on GPS') : t('অ্যাপ খুলুন', 'Open the app')),
+    body: (p) =>
+      p.kind === 'gps_off'
+        ? p.reason === 'permission_denied'
+          ? t('ডিউটিতে লোকেশনের অনুমতি দরকার। অনুমতি "সবসময়" দিন।', 'Location permission is needed on duty. Allow it "all the time".')
+          : t('ডিউটিতে আছেন, কিন্তু GPS বন্ধ। GPS চালু করুন।', 'You are on duty but GPS is off. Turn it on.')
+        : t('ডিউটিতে আছেন, কিন্তু লোকেশন আসছে না। অ্যাপ খুলুন।', 'You are on duty but no location is arriving. Open the app.'),
+    data: (p) => ({ incidentId: str(p.incidentId), kind: str(p.kind) }),
+  },
   {
     event: 'promise.due',
     type: 'promise.due',
@@ -339,7 +353,7 @@ const RULES: Rule[] = [
   },
 ];
 
-export const CONSUMED_EVENTS = [...new Set([...RULES.map((r) => r.event), 'customer.erp_changed'])];
+export const CONSUMED_EVENTS = [...new Set([...RULES.map((r) => r.event), 'customer.erp_changed', 'location.tracking_wake'])];
 
 export function subscribe(): void {
   for (const r of RULES)
@@ -349,6 +363,8 @@ export function subscribe(): void {
       const to = (await r.to(p)).filter((id) => id && (r.keepActor || id !== str(p.requestedBy)));
       await notify({ userIds: to, type: r.type, title: r.title(p), body: r.body(p), ...(r.data ? { data: r.data(p) } : {}) });
     });
+  // 1.58.0 (FR-LOC-017, ADR-076): an open tracking incident → wake the staff member's location service (data-only).
+  ctx().bus.on('location.tracking_wake', async (p) => void (await trackingWake(str(p.userId), { incidentId: str(p.incidentId), kind: str(p.kind) })));
   // 1.56.0 (ADR-074): the ERP pushed a change to a customer → phones holding it pull now (data-only push).
   ctx().bus.on('customer.erp_changed', async (p) =>
     void (await syncNudge({ customerId: str(p.customerId), assigneeId: str(p.assigneeId) || null, fanoutBranchId: str(p.fanoutBranchId) || null })),

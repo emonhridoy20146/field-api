@@ -103,6 +103,26 @@ export async function syncNudge(p: { customerId: string; assigneeId: string | nu
   }
 }
 
+/**
+ * 1.58.0 (FR-LOC-017, ADR-076): a data-only push `{ type: tracking.wake }` to the staff member's phones so the app
+ * restarts its location service. Not stored, nothing shown; quiet hours do not apply (the person is on duty).
+ */
+export async function trackingWake(userId: string, data: { incidentId: string; kind: string }): Promise<number> {
+  try {
+    const tokens = await pushTokensFor([userId]);
+    if (!tokens.length) return 0;
+    const res = await pushSender().send(
+      tokens.map((t) => t.token),
+      { type: 'tracking.wake', title: '', body: '', data: { type: 'tracking.wake', ...data }, dataOnly: true, collapseKey: 'tracking' },
+    );
+    for (const bad of res.invalidTokens) await dropPushToken(bad);
+    return tokens.length;
+  } catch (err) {
+    ctx().logger.warn({ err }, 'tracking wake failed');
+    return 0;
+  }
+}
+
 // ---------------- center (self-service) ----------------
 
 export async function list(user: AuthUser, q: { limit: number; cursor?: string | undefined; unread?: boolean | undefined }) {

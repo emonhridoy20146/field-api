@@ -8,6 +8,7 @@ export const manifest: ModuleManifest = {
   description: 'Offline sync for the staff app: pull change feed, push mutation batch, bootstrap snapshot, device sync health (FR-SYNC-001..006)',
   featureFlag: { key: 'module.sync', default: false, description: 'Mobile offline sync', owner: 'field-api' },
   dependsOn: ['rbac', 'flags', 'settings', 'users', 'cash', 'targets', 'attendance', 'erp-gateway', 'location'],
+  events: { emits: ['sync.device_state_reported'], consumes: [] },
   permissions: [],
   routes: syncRoutes,
   migrations: [

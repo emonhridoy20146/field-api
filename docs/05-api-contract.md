@@ -8,7 +8,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 |---|---|
 | Base URL | `https://api.<domain>/api/v1` |
 | Versioning | URL major version. Additive changes (new optional fields, new endpoints, new enum values announced in CHANGELOG) allowed in v1. Removing/renaming fields or changing meaning → `/api/v2`. Clients must ignore unknown fields. |
-| Auth | `Authorization: Bearer <accessToken>`; the staff app's native location service uses `Authorization: Tracking <token>` on `POST /location/points` only (1.49.0, §3.9n). Admin refresh token in `HttpOnly; Secure; SameSite=Strict` cookie `fos_rt` (path `/api/v1/auth`); app refresh token in body. |
+| Auth | `Authorization: Bearer <accessToken>`; the staff app's native location service uses `Authorization: Tracking <token>` on `POST /location/points` and (1.58.0) `POST /location/state` only (1.49.0, §3.9n). Admin refresh token in `HttpOnly; Secure; SameSite=Strict` cookie `fos_rt` (path `/api/v1/auth`); app refresh token in body. |
 | Client headers | `X-Client: staff-app/1.4.2 (android 10; Redmi 9A)` or `admin-web/1.2.0`; `X-Device-Id` (app); `Accept-Language: bn|en`; `X-Request-Id` optional (echoed). |
 | Version gate | App below `minAppVersion` → `426 UPGRADE_REQUIRED` on every call except `/meta/*`. |
 | Content | JSON UTF-8; request bodies > 1 KB may be gzip (`Content-Encoding: gzip`), required for `/location/points`. |
@@ -99,6 +99,8 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /attendance/days` · `GET /attendance/summary` · `POST /attendance/corrections` | `attendance.view` / `attendance.manage` | FR-ATT-004/006 |
 | `POST /leave-requests` · `GET /leave-requests` · `POST /leave-requests/{id}/decision` · `POST /leave-requests/{id}/cancel` (own pending, 1.12.0) | `leave.request` / `attendance.manage` | FR-ATT-008 |
 | `POST /location/points` · `POST /location/heartbeat` | auth (staff on duty); points also with `Authorization: Tracking <token>` (1.49.0) | FR-LOC-001..004/010, FR-LOC-013 |
+| `POST /location/state` | auth (staff on duty, `attendance.record`); also `Authorization: Tracking <token>` (1.58.0) | FR-LOC-014 |
+| `GET /tracking/status` · `GET /tracking/gaps` | `location.view` or `attendance.view`; branch scope, gaps out of scope 404 (1.58.0) | FR-LOC-015/016 |
 | `POST /location/tracking-token` (staff app session with a device; 1.49.0, ADR-067) | `attendance.record` | FR-LOC-013 |
 | `GET /location/latest` | `location.view` | FR-LOC-006 |
 | `GET /location/history` · `GET /location/stops` | `location.history.view` | FR-LOC-007/008 |
@@ -670,7 +672,7 @@ The sender sees it: `GET /broadcasts/6770…/recipients` → `{ "recipientCount"
 
 A call to the guarantor is logged like any contact attempt with `"target": "guarantor"` (REST or sync `contact_attempt`); the customer timeline says "জামিনদারকে কল".
 
-### 3.9s ERP HR attendance v2 + payroll v2 (1.59.0, FR-HR-001..006, ADR-077)
+### 3.9t ERP HR attendance v2 + payroll v2 (1.59.0, FR-HR-001..006, ADR-077)
 Everything below needs setting `erp.hrSync` on (default off). While off: `/hr/me/attendance` and `/hr/me/schedule` answer with `source: "local"`, `reason: "hr_sync_off"`; every other route here is 403 `FEATURE_DISABLED` `{ details: { feature: "erp.hrSync" } }` (hide the screen).
 ```http
 GET /api/v1/hr/me/attendance?month=2026-11                      (attendance.record)
@@ -750,6 +752,45 @@ GET /api/v1/users/6750…a1/device-health                               (attenda
         "devices": [ { "deviceId": "dev-…", "appVersion": "1.12.0", "lastPullAt": "…", "lastPushAt": "…", "lastSeenAt": "…", "pendingReported": 4, "deviceState": { … } } ] }
 ```
 Fields never reported are absent. An app that does not send `deviceState` still shows `appVersion` / `lastSyncAt` and, from the location heartbeat, `locationPermission` / `gpsOn` (`source: heartbeat`).
+
+### 3.9s Tracking that does not stop silently (1.58.0, FR-LOC-014..018, ADR-076)
+```
+POST /api/v1/location/state                          (access token, or Authorization: Tracking <token> from the native service)
+{ "deviceId": "dev-…", "events": [
+    { "at": "2026-11-30T05:10:00Z", "kind": "gps_off", "gpsOn": false },
+    { "at": "2026-11-30T05:12:00Z", "kind": "permission_changed", "permission": "while_in_use" },
+    { "at": "2026-11-30T05:14:30Z", "kind": "gps_on", "gpsOn": true },
+    { "at": "2026-11-30T02:00:00Z", "kind": "boot" } ] }
+→ 200 { "accepted": 3, "rejected": [ { "index": 3, "reason": "OFF_DUTY" } ] }
+
+POST /api/v1/location/points   { "deviceId": "dev-…", "points": [ … ], "states": [ { "at": "…", "kind": "battery_saver_on" } ] }
+→ 200 { "accepted": 12, "rejected": [], "nextSampling": { … }, "states": { "accepted": 1, "rejected": [] } }
+
+GET /api/v1/tracking/status?branchId=6750…b1                          (location.view or attendance.view)
+→ 200 [ { "userId": "6750…a1", "name": "Rakib Hasan", "branchId": "6750…b1", "state": "gps_off", "onBreak": false,
+          "lastPointAt": "2026-11-30T05:09:40.000Z", "lastSignalAt": "2026-11-30T05:18:00.000Z",
+          "lastLocation": { "lat": 22.7011, "lng": 90.3702, "accuracyM": 9, "recordedAt": "2026-11-30T05:09:40.000Z" },
+          "gpsOn": false, "permission": "always", "batteryOptimized": false, "appVersion": "1.12.0",
+          "deviceStateAt": "2026-11-30T05:10:00.000Z",
+          "incident": { "id": "6751…f0", "kind": "gps_off", "reason": "gps_off", "since": "2026-11-30T05:10:00.000Z",
+                        "openedAt": "2026-11-30T05:15:00.000Z", "resolvedAt": null, "resolvedBy": null } } ]
+
+GET /api/v1/tracking/gaps?userId=6750…a1&date=2026-11-30
+→ 200 { "userId": "6750…a1", "businessDate": "2026-11-30", "gpsOffMin": 19, "silentMin": 25,
+        "intervals": [ { "kind": "gps_off", "from": "…05:10:00.000Z", "to": "…05:29:00.000Z", "minutes": 19, "open": false, "reason": "gps_off" },
+                       { "kind": "silent", "from": "…07:00:00.000Z", "to": "…07:25:00.000Z", "minutes": 25, "open": true, "reason": null } ],
+        "states": [ { "at": "…", "kind": "gps_off", "permission": null, "gpsOn": false, "reason": null } ], "incidents": [ … ] }
+```
+| `state` | admin-web wording (bn / en) |
+|---|---|
+| `ok` | ঠিক আছে / OK |
+| `gps_off` | GPS বন্ধ / GPS off |
+| `permission_denied` | লোকেশনের অনুমতি নেই / Location permission denied |
+| `tracking_lost` | লোকেশন আসছে না (অ্যাপ/ফোন বন্ধ?) / No location (app or phone off?) |
+| `battery_optimized` | ব্যাটারি সেভার অ্যাপ থামাতে পারে / Battery optimisation may stop the app |
+| `old_app` | পুরনো অ্যাপ / Old app version |
+
+Pushes to the staff phone while an incident is open: visible `tracking.alert` once ("GPS চালু করুন" / "অ্যাপ খুলুন", data `{ incidentId, kind }`), and data-only `{ "type": "tracking.wake", "incidentId": "…", "kind": "gps_off" | "tracking_lost" }` (collapse key `tracking`) at most every 10 minutes: the app restarts its location service and reports its state. Promises and prospects made in the app without a location answer `flags: ["no_location"]` and `geoUnavailableReason` (send `geo` on POST /promises from 1.58.0).
 
 ## 4. Error codes
 
