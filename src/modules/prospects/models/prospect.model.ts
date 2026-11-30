@@ -36,6 +36,9 @@ const schema = new Schema(
     convertedDate: { type: String, default: null }, // Asia/Dhaka business date of convertedAt (dashboard ranges)
     convertedBy: { type: new Schema(person, { _id: false }), default: null },
     fromProspectId: { type: String, default: null },
+    // 1.58.0 (FR-LOC-018): `no_location` when created in the staff app without a location (kept after a later edit).
+    flags: { type: [String], default: [] },
+    geoUnavailableReason: { type: String, default: null },
     history: { type: [historySchema], default: [] },
     updatedAt: { type: Date, required: true },
     version: { type: Number, default: 1 },

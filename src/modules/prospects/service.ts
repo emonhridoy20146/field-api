@@ -55,6 +55,8 @@ export const createSchema = z.object({
   location: location.nullable().optional(),
   branchId: z.string().max(64).optional(),
   fromProspectId: z.string().max(64).optional(),
+  /** 1.58.0 (FR-LOC-018): why `location` is null. */
+  geoUnavailableReason: z.enum(['permission_denied', 'location_off', 'timeout', 'no_fix']).optional(),
 });
 export type ProspectCreate = z.infer<typeof createSchema>;
 
@@ -118,6 +120,8 @@ export function view(p: Lean) {
     convertedAt: iso(p.convertedAt),
     convertedBy: p.convertedBy ? who(p.convertedBy) : null,
     fromProspectId: (p.fromProspectId as string | null) ?? null,
+    flags: (p.flags as string[] | undefined) ?? [],
+    geoUnavailableReason: (p.geoUnavailableReason as string | null | undefined) ?? null,
     history: ((p.history ?? []) as Lean[]).map((h) => ({
       status: h.status as ProspectStatus,
       at: iso(h.at)!,
@@ -226,6 +230,8 @@ export async function create(user: AuthUser, input: ProspectCreate, meta: Reques
             address: input.address || null,
             note: input.note || null,
             location: cleanLocation(input.location),
+            // FR-LOC-018 (1.58.0, ADR-076): a field record without location is kept and flagged, never refused.
+            ...(input.location || user.client !== 'app' ? {} : { flags: ['no_location'], geoUnavailableReason: input.geoUnavailableReason ?? 'no_fix' }),
             branchId,
             createdBy: by,
             createdAt: at,

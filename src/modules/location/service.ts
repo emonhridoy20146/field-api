@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
-import { AppError, notFound } from '../../core/errors/index.js';
-import { db, isOid, type LeanDoc, type LooseObject } from '../../core/db/index.js';
+import { AppError } from '../../core/errors/index.js';
+import { db, type LeanDoc, type LooseObject } from '../../core/db/index.js';
 import { encodePolyline, simplify } from '../../core/geo/index.js';
-import { addDays, businessDate, endOfBusinessDay, isIsoDate, startOfBusinessDay } from '../../core/time/index.js';
+import { addDays, businessDate, endOfBusinessDay, startOfBusinessDay } from '../../core/time/index.js';
 import { canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
 import { getUser, listByRole, type UserView } from '../users/index.js';
-import { allOnDutyNow, dutyStateAt, dutyWindows, lastEventGeo, onDutyNow } from '../attendance/index.js';
+import { dutyStateAt, dutyWindows, lastEventGeo, onDutyNow } from '../attendance/index.js';
 import { getCustomerRefs, nearestCustomer } from '../customers/index.js';
 import { can } from '../rbac/index.js';
 import { visitCountsOfDay, visitsOfUserDay } from '../visits/index.js';
@@ -18,6 +18,8 @@ import { issueTrackingToken as issueToken, resolveTrackingToken } from '../auth/
 import { deviceAllowed } from '../devices/index.js';
 import { filterPoints, type RawPoint } from './domain/filter.js';
 import { detectStops, freshness, segments, summarize, type TrackPoint } from './domain/track.js';
+import { checkDate, checkDevice, staffInScope } from './access.js';
+import { onHeartbeat, onPoints, reportStates, stateBatchSchema, stateEventSchema, storeDayGaps } from './tracking.js';
 import { DailySummaryModel, HeartbeatModel, LocationLatestModel, LocationPointModel, StopModel } from './models/location.model.js';
 
 const now = () => ctx().clock.now();
@@ -38,13 +40,12 @@ const pointSchema = z.object({
   chg: z.boolean().optional(),
   mock: z.boolean().optional(),
 });
-export const ingestSchema = z.object({ deviceId: z.string().min(1).max(100), points: z.array(pointSchema).max(500) });
+export const ingestSchema = z.object({ deviceId: z.string().min(1).max(100), points: z.array(pointSchema).max(500), states: z.array(stateEventSchema).max(100).optional() });
+export { stateBatchSchema };
+export { watchdog } from './tracking.js';
 
 type Incoming = RawPoint & { src: z.infer<typeof pointSchema> };
 
-function checkDevice(user: AuthUser, deviceId: string) {
-  if (user.deviceId && deviceId !== user.deviceId) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'deviceId', message: 'does not match the signed-in device' }] });
-}
 
 /**
  * FR-LOC-001/003/004: store only points taken on duty (and outside breaks unless the setting allows
@@ -58,7 +59,9 @@ export async function ingest(user: AuthUser, input: z.infer<typeof ingestSchema>
   checkDevice(user, input.deviceId);
   const branchId = user.branchIds[0] ?? null;
   const sampling = { ...DEFAULT_SAMPLING, ...((await getSetting<Partial<typeof DEFAULT_SAMPLING>>('location.sampling', branchId)) ?? {}) };
-  if (!input.points.length) return { accepted: 0, rejected: [], nextSampling: sampling };
+  // 1.58.0 (FR-LOC-014): state events may ride along; they get their own per-index result.
+  const states = input.states ? { states: await reportStates(user, input.deviceId, input.states) } : {};
+  if (!input.points.length) return { accepted: 0, rejected: [], nextSampling: sampling, ...states };
 
   const points: Incoming[] = input.points.map((p) => ({ t: new Date(p.t), lat: p.lat, lng: p.lng, acc: p.acc, src: p }));
   const times = points.map((p) => p.t.getTime());
@@ -120,8 +123,16 @@ export async function ingest(user: AuthUser, input: z.infer<typeof ingestSchema>
     });
     const mockDays = new Set(r.accepted.filter((p) => p.src.mock).map((p) => businessDate(p.t)));
     for (const d of mockDays) await ctx().bus.emit('location.mock_detected', { userId: user.id, branchId, businessDate: d });
+    // FR-LOC-017: points resumed → GPS-off / tracking-lost incidents that began before them are over.
+    await onPoints(user.id, new Date(Math.max(...r.accepted.map((p) => p.t.getTime()))));
   }
-  return { accepted: r.accepted.length, rejected: r.rejected, nextSampling: sampling };
+  return { accepted: r.accepted.length, rejected: r.rejected, nextSampling: sampling, ...states };
+}
+
+/** POST /location/state (1.58.0, FR-LOC-014). */
+export async function state(user: AuthUser, input: z.infer<typeof stateBatchSchema>) {
+  checkDevice(user, input.deviceId);
+  return reportStates(user, input.deviceId, input.events);
 }
 
 // ---------------- tracking token (FR-LOC-013, ADR-067) ----------------
@@ -163,6 +174,8 @@ export async function heartbeat(user: AuthUser, input: z.infer<typeof heartbeatS
   const set: Record<string, unknown> = { heartbeatAt: at, branchId: user.branchIds[0] ?? null };
   for (const k of ['battery', 'gpsEnabled', 'permission', 'bgRestricted', 'appVersion', 'trackingProvider', 'trackingProviderFallback'] as const) if (input[k] !== undefined) set[k] = input[k];
   await LocationLatestModel.updateOne({ _id: user.id }, { $set: set }, { upsert: true });
+  // 1.58.0: gps / permission / background restriction also move the "off since" markers (FR-LOC-015).
+  await onHeartbeat(user.id, user.branchIds[0] ?? null, at, input);
 }
 
 /**
@@ -216,12 +229,6 @@ export async function latest(user: AuthUser, branchId?: string) {
 
 // ---------------- history, stops, summary (FR-LOC-007/008/012) ----------------
 
-async function staffInScope(user: AuthUser, userId: string): Promise<UserView> {
-  const u = isOid(userId) ? await getUser(userId) : null;
-  if (!u || !u.branchIds.some((b) => canSeeBranch(user, b))) throw notFound('user');
-  return u;
-}
-
 async function trackOf(userId: string, date: string): Promise<TrackPoint[]> {
   // Rough points (ADR-041) are for the live marker only: they would draw zig-zags and false distance on the route.
   const rows = (await LocationPointModel.find({ 'meta.userId': userId, recordedAt: { $gte: startOfBusinessDay(date), $lte: endOfBusinessDay(date) }, lowAccuracy: { $ne: true } }).sort({ recordedAt: 1 }).lean()) as LeanDoc[];
@@ -269,10 +276,6 @@ async function stored(userId: string, date: string) {
     stops: stops.map((s) => stopOut({ start: (s.start as Date).toISOString(), end: (s.end as Date).toISOString(), dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: s.customerId ?? null, customerName: s.customerName ?? null, distanceToPinM: s.distanceToPinM ?? null, visitId: s.visitId ?? null })),
     summary: sum ? { distanceKm: sum.distanceKm, movingMin: sum.movingMin, stoppedMin: sum.stoppedMin, stopsCount: sum.stopsCount, customerStops: sum.customerStops, gapsMin: sum.gapsMin, mockPoints: sum.mockPoints } : null,
   };
-}
-
-function checkDate(date: string) {
-  if (!isIsoDate(date) || date > today()) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'date', message: 'today or earlier (YYYY-MM-DD)' }] });
 }
 
 /** Visits and collections of the day as timeline items for the map (FR-LOC-007), limited to what the caller may view. */
@@ -331,6 +334,7 @@ export async function summarizeDay(date = addDays(today(), -1)): Promise<number>
     await DailySummaryModel.updateOne({ userId: u.id, businessDate: date }, { $set: { ...a.summary, branchId, day: startOfBusinessDay(date), firstPointAt: a.track[0]!.t, lastPointAt: a.track[a.track.length - 1]!.t } }, { upsert: true });
     n++;
   }
+  await storeDayGaps(date); // 1.58.0 (FR-LOC-016)
   await applyRetention();
   return n;
 }
@@ -339,27 +343,6 @@ export async function summarizeDay(date = addDays(today(), -1)): Promise<number>
 export async function applyRetention(): Promise<void> {
   const days = Math.min(730, Math.max(7, (await getSetting<number>('location.retentionDays')) ?? 90));
   await db().command({ collMod: 'location_points', expireAfterSeconds: days * 86_400 });
-}
-
-/**
- * FR-LOC-010: on duty (not on break) for a while but neither a point nor a heartbeat for
- * `location.lostAfterMin` → "tracking stopped". The inbox keeps one item per staff member and day.
- */
-export async function watchdog(): Promise<number> {
-  const at = now();
-  const lostAfterMs = ((await getSetting<number>('location.lostAfterMin')) ?? 30) * 60_000;
-  let n = 0;
-  for (const s of await allOnDutyNow()) {
-    if (s.onBreak) continue;
-    const span = (await dutyWindows(s.userId, at, at)).duty.find((d) => d.start <= at && d.end >= at);
-    if (!span || at.getTime() - span.start.getTime() < lostAfterMs) continue;
-    const l = (await LocationLatestModel.findById(s.userId).lean()) as LeanDoc | null;
-    const lastSignal = Math.max(l?.recordedAt ? (l.recordedAt as Date).getTime() : 0, l?.heartbeatAt ? (l.heartbeatAt as Date).getTime() : 0);
-    if (at.getTime() - lastSignal < lostAfterMs) continue;
-    await ctx().bus.emit('location.tracking_lost', { userId: s.userId, branchId: s.branchId, businessDate: businessDate(at) });
-    n++;
-  }
-  return n;
 }
 
 /**

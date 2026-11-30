@@ -45,6 +45,12 @@ const latestSchema = new Schema(
     appVersion: { type: String, default: null },
     trackingProvider: { type: String, default: null },
     trackingProviderFallback: { type: Boolean, default: null },
+    // 1.58.0 (FR-LOC-014/015, ADR-076): from state events, heartbeats and the sync deviceState.
+    lastStateAt: { type: Date, default: null }, // newest state event received (a sign of life)
+    deviceStateAt: { type: Date, default: null }, // when gps / permission / battery were last reported
+    batteryOptimized: { type: Boolean, default: null },
+    gpsOffSince: { type: Date, default: null },
+    permissionDeniedSince: { type: Date, default: null },
   },
   { collection: 'location_latest', versionKey: false },
 );
@@ -108,3 +114,58 @@ const summarySchema = new Schema(
   { collection: 'location_daily_summaries', versionKey: false },
 );
 export const DailySummaryModel = model('LocationDailySummary', summarySchema);
+
+/** 1.58.0 (FR-LOC-014): device location state events, on duty only. */
+const stateEventSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    branchId: { type: String, default: null },
+    deviceId: { type: String, required: true },
+    businessDate: { type: String, required: true },
+    at: { type: Date, required: true },
+    kind: { type: String, required: true },
+    permission: { type: String, default: null },
+    gpsOn: { type: Boolean, default: null },
+    batteryOptimized: { type: Boolean, default: null },
+    reason: { type: String, default: null },
+    receivedAt: { type: Date, required: true },
+  },
+  { collection: 'location_state_events', versionKey: false },
+);
+export const StateEventModel = model('LocationStateEvent', stateEventSchema);
+
+/** 1.58.0 (FR-LOC-017): one open incident per user and kind; closed incidents stay for the day timeline. */
+const incidentSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    branchId: { type: String, default: null },
+    kind: { type: String, enum: ['tracking_lost', 'gps_off'], required: true },
+    reason: { type: String, default: null },
+    since: { type: Date, required: true },
+    businessDate: { type: String, required: true },
+    openedAt: { type: Date, required: true },
+    resolvedAt: { type: Date, default: null },
+    resolvedBy: { type: String, default: null },
+    open: { type: Boolean }, // true while open, removed on resolve (partial unique index: one open per user and kind)
+    lastWakeAt: { type: Date, default: null },
+    wakes: { type: Number, default: 0 },
+  },
+  { collection: 'tracking_incidents', versionKey: false },
+);
+export const IncidentModel = model('TrackingIncident', incidentSchema);
+
+/** 1.58.0 (FR-LOC-016): a closed day's gap minutes and intervals, stored by the nightly summary. */
+const gapsSchema = new Schema(
+  {
+    userId: { type: String, required: true },
+    branchId: { type: String, default: null },
+    businessDate: { type: String, required: true },
+    day: { type: Date, required: true }, // start of the business day, for the TTL index
+    gpsOffMin: { type: Number, required: true },
+    silentMin: { type: Number, required: true },
+    intervals: { type: [{ kind: String, from: Date, to: Date, minutes: Number, reason: String, _id: false }], default: [] },
+    computedAt: { type: Date, required: true },
+  },
+  { collection: 'tracking_gaps', versionKey: false },
+);
+export const GapsModel = model('TrackingGaps', gapsSchema);
