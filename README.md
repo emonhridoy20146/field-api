@@ -107,8 +107,8 @@ New module: `pnpm new:module <name>`, then follow the checklist in `CLAUDE.md §
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret (secret; never logged) |
 | `CLOUDINARY_FOLDER` | optional folder (public id prefix), default `fos` |
-| `FCM_PROJECT_ID` | Firebase project |
-| `FCM_SERVICE_ACCOUNT_JSON` | service account (base64) |
+| `FCM_PROJECT_ID` | Firebase project id; with `FCM_SERVICE_ACCOUNT_JSON` pushes go to phones through FCM HTTP v1 (ADR-078), else they are only logged. `GET /system/health` shows `push: fcm|log` |
+| `FCM_SERVICE_ACCOUNT_JSON` | Firebase service-account key (secret; the whole JSON, raw or base64; needs `client_email`, `private_key`). Never logged |
 | `SMS_PROVIDER` / `SMS_API_KEY` / `SMS_SENDER_ID` | proposed SMS module |
 | `SENTRY_DSN` | error tracking (optional) |
 | `LOG_LEVEL` | info / debug |

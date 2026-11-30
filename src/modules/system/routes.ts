@@ -20,7 +20,7 @@ export const systemRoutes = defineRoutes((r) => {
     // `contract` tells which build is deployed (1.20.1): the owner deploys by hand, so check it here after a deploy.
     // storage: where photos go (s3, db = MongoDB, memory = this instance only: uploads from phones fail), ADR-039
     // cloudStorage (1.37.0, ADR-050): cloudinary when its three settings are present, so the owner can check them after a deploy
-    return { status: mongoOk ? 'ok' : 'degraded', version: pkg.version, contract: CONTRACT_VERSION, mongo: mongoOk ? 'ok' : 'down', erp, storage: storageDriver(ctx().config), cloudStorage: cloudinary() ? 'cloudinary' : 'none', erpWebhook: await webhookInfo().catch(() => ({ enabled: !!ctx().config.ERP_WEBHOOK_SECRET, lastReceivedAt: null })) };
+    return { status: mongoOk ? 'ok' : 'degraded', version: pkg.version, contract: CONTRACT_VERSION, mongo: mongoOk ? 'ok' : 'down', erp, storage: storageDriver(ctx().config), cloudStorage: cloudinary() ? 'cloudinary' : 'none', push: ctx().ports.pushProvider?.() ?? 'log', erpWebhook: await webhookInfo().catch(() => ({ enabled: !!ctx().config.ERP_WEBHOOK_SECRET, lastReceivedAt: null })) };
   });
   r.get('/meta/app-config', { access: 'public' }, async () => {
     const s = await getMany(['app.minVersion', 'app.latestVersion', 'app.storeUrl', 'app.killSwitch', 'map.tileProvider', 'privacy.noticeVersion']);

@@ -1,10 +1,12 @@
 import type { ModuleManifest } from '../../core/module/types.js';
+import { ctx } from '../../core/context/index.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import type { AuthUser } from '../../core/security/types.js';
 import { CONSUMED_EVENTS, subscribe } from './events.js';
 import { notificationRoutes } from './routes.js';
 import { syncMutations } from './sync.js';
 import * as s from './service.js';
+import { installPushSenderFromConfig, pushProvider } from './push.js';
 
 const loader = (get: (u: AuthUser, id: string) => Promise<Record<string, unknown>>) => async (ids: string[], user: AuthUser) => {
   const out = new Map<string, Record<string, unknown>>();
@@ -37,6 +39,8 @@ export const manifest: ModuleManifest = {
     ]),
   ],
   init() {
+    installPushSenderFromConfig();
+    ctx().ports.pushProvider = pushProvider;
     subscribe();
   },
 };

@@ -3,6 +3,14 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — contract 1.59.1 (owner request 2026-11-30: pushes must reach phones; FR-NOT-001, ADR-078)
+- **Real push through FCM HTTP v1** (`src/modules/notifications/fcm.ts`): chosen at startup when `FCM_PROJECT_ID` and `FCM_SERVICE_ACCOUNT_JSON` (raw or base64 JSON) are set and usable, else the log sender as before. OAuth2 access token minted from the service account (RS256 JWT with node:crypto, scope `firebase.messaging`), cached until 5 minutes before expiry, re-minted once on 401. No new dependency.
+- Message shape: data-only (`sync`, `tracking.wake`) → `android.priority: HIGH` + `collapse_key`, no notification block; visible → `notification {title, body}`, `data.type`, `android.notification.channel_id` = `tracking_alerts` (tracking.*), `promises` (promise / promise.*), else `general` (staff-app #70); visible `tracking.*` also HIGH.
+- Token cleanup: `UNREGISTERED`, `SENDER_ID_MISMATCH` and an `INVALID_ARGUMENT` that names the token → the device token is dropped (existing `dropPushToken`); a bad-payload `INVALID_ARGUMENT` is only logged. 429 / 5xx / network → up to 2 retries in the call (backoff 0.5 s, 1.5 s or `Retry-After` ≤ 5 s), then logged; 10 s timeout per request; ≤ 10 sends in parallel. Logs carry type, counts, status and FCM error code only — never device tokens, access tokens or message text.
+- `GET /system/health` → `push: fcm|log`, `contract: "1.59.1"`.
+- Tests: `src/modules/notifications/__tests__/fcm.test.ts` (mocked fetch: JWT claims + signature, token cache and refresh, payload shape, priority / channel, invalid-token cleanup vs bad payload, retry, 401 re-mint, no secrets in logs, fallback to log).
+### Notes for the clients
+- staff-app: no change needed; pushes now actually arrive once the owner's Firebase settings are deployed (check `push: fcm` on `/system/health`).
 ### Added — contract 1.59.0 (owner request 2026-11-30: use the ERP HR attendance v2 + payroll v2; FR-HR-001..006, ADR-077)
 - **Everything behind the new setting `erp.hrSync` (default off):** while off nothing is sent to the ERP, the ERP-only routes answer 403 `FEATURE_DISABLED` (`details.feature: erp.hrSync`) and attendance stays as derived by FOS. Turn it on after `HR_ATTENDANCE_V2_ENABLED` / `PAYROLL_V2_ENABLED` are on in the ERP and its integration user has `field-api.hr-write`. New setting `erp.hrCacheMin` (default 10, 1..1440).
 - **New module `hr`** (core; depends on erp-gateway, settings, users, branches, audit, attendance). Collections `hr_erp_pushes` and `hr_erp_cache`.

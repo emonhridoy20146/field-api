@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.59.0
+  version: 1.59.1
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -279,7 +279,7 @@ paths:
       security: []
       operationId: health
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [ok, degraded] }, version: { type: string }, contract: { type: string, description: 'API contract version this build implements; use it to check a deploy (added in 1.20.1)' }, mongo: { type: string }, erp: { type: string }, storage: { type: string, enum: [s3, db, memory, cloudinary], description: 'Added in 1.21.0. Where photos and exports are kept (ADR-039); memory = this instance only, phone uploads fail. cloudinary (1.40.0, ADR-053) = the phone''s upload goes through the API straight to Cloudinary, MongoDB when Cloudinary fails; exports and voice notes in MongoDB.' }, cloudStorage: { type: string, enum: [cloudinary, none], description: 'Added in 1.37.0 (ADR-050). cloudinary = CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET are set and photos are copied there.' }, erpWebhook: { $ref: '#/components/schemas/ErpWebhookInfo' } } } } } }
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [ok, degraded] }, version: { type: string }, contract: { type: string, description: 'API contract version this build implements; use it to check a deploy (added in 1.20.1)' }, mongo: { type: string }, erp: { type: string }, storage: { type: string, enum: [s3, db, memory, cloudinary], description: 'Added in 1.21.0. Where photos and exports are kept (ADR-039); memory = this instance only, phone uploads fail. cloudinary (1.40.0, ADR-053) = the phone''s upload goes through the API straight to Cloudinary, MongoDB when Cloudinary fails; exports and voice notes in MongoDB.' }, cloudStorage: { type: string, enum: [cloudinary, none], description: 'Added in 1.37.0 (ADR-050). cloudinary = CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET are set and photos are copied there.' }, push: { type: string, enum: [fcm, log], description: 'Added in 1.59.1 (ADR-078). fcm = FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_JSON are set and usable, pushes go to phones; log = pushes are only logged.' }, erpWebhook: { $ref: '#/components/schemas/ErpWebhookInfo' } } } } } }
   /system/erp-status:
     get:
       tags: [system]

@@ -37,7 +37,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Tags + suggestion + review | FR-TAG-* | ✅ API |
 | Attendance + shifts + holidays + corrections | FR-ATT-001..007, FR-SET-002/003 | ✅ API (FR-ATT-007 geofence not built; leave FR-ATT-008 built early) |
 | Sync push/pull/bootstrap + sync center | FR-SYNC-* | ✅ API (bootstrap snapshots customers plus today's working state: attendance day, visits, co-work sessions, open promises, pending pin proposals; later changes arrive by pull) |
-| Notifications (FCM + center) | FR-NOT-001..004 | ✅ API (push goes through a port; the real FCM sender needs credentials at deploy time; broadcasts FR-NOT-005 built early) |
+| Notifications (FCM + center) | FR-NOT-001..004 | ✅ API (FCM HTTP v1 sender since 1.59.1, ADR-078, chosen when `FCM_PROJECT_ID` + `FCM_SERVICE_ACCOUNT_JSON` are set; health `push: fcm|log`; broadcasts FR-NOT-005 built early) |
 | Inbox, dashboard, global search | FR-INB-001, FR-DSH-001, FR-SRCH-001 | ✅ API (inbox items for mock GPS / tracking stopped come with the location module; daily target is 0 until phase 3) |
 | Pin corrections | FR-CUS-008 | ✅ API |
 | Map pins: manager sets on the map, staff map pins, pinless customers applied at once (ADR-031, contract 1.11.0) | FR-CUS-011 | ✅ API |
