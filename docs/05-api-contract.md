@@ -565,6 +565,49 @@ GET /api/v1/dashboard/overview → 200 { …, "promiseStats": { …, "customersP
 - Phones: the `customer` sync item carries `promiseCycle`; it changes through the change feed when the state changes. Offline, add the Dhaka days passed since the item was stored to `daysSinceBroken`; when `month.month` is not the current month show the month counters as 0. Older servers omit `promiseCycle`: treat as `{ "state": "none" }`.
 - History page: GET /promises?customerId= with `limit` / `cursor`; draw follow-up chains with `attempt` / `followUpOf`.
 
+### 3.9q ERP changes reach FOS at once: webhook, force sync, fresh reload (1.56.0, FR-ERP-010..012, ADR-074)
+```http
+POST /api/v1/erp/webhook                         (called by the ERP only; no token; HMAC)
+X-Field-Timestamp: 1796035200
+X-Field-Event-Id: 98123
+X-Field-Signature: sha256=<hex HMAC-SHA256(ERP_WEBHOOK_SECRET, "1796035200" + "." + raw body)>
+{ "id": "98123", "type": "payment.created", "occurredAt": "2026-11-30T08:01:02Z", "customerId": 412, "paymentId": 7781, "branchId": 3 }
+→ 200 { "received": true, "eventId": "98123", "status": "applied" }     customer fetched from the ERP, cached, in the change feed, phones pushed
+→ 200 { …, "status": "queued" }      the ERP did not answer within 8 s (refresh queued in the outbox), or no customerId (next sync)
+→ 200 { …, "status": "duplicate" }   this event id was handled in the last 7 days
+→ 200 { …, "status": "ignored" }     employee.* or an unknown type
+→ 401 UNAUTHENTICATED                bad/missing signature, or timestamp more than 300 s away
+→ 404 NOT_FOUND                      ERP_WEBHOOK_SECRET not set (webhook off)
+
+POST /api/v1/system/erp-sync  {}                                         (erp.sync; every branch, as before 1.56.0)
+POST /api/v1/system/erp-sync  { "branchId": "6740…" }                    one FOS branch; out of scope → 404
+POST /api/v1/system/erp-sync  { "customerId": "6750…" }                  one FOS customer, fetched live; out of scope → 404
+→ 200 { "customers": 37, "branches": 1, "partial": false, "skipped": 0, "failedBranches": 0, "changes": 0,
+        "scope": "branch", "lastSyncAt": "2026-11-30T08:02:11.000Z", "durationMs": 2311, "finishedAt": "2026-11-30T08:02:11.000Z" }
+POST /api/v1/system/erp-sync  { "wait": false }
+→ 202 { "queued": true, "scope": "all", "lastSyncAt": "2026-11-30T07:58:00.000Z" }
+→ 400 VALIDATION_FAILED   branchId and customerId together
+
+GET /api/v1/system/erp-sync/status                                       (erp.sync)
+→ 200 { "lastSyncAt": "2026-11-30T08:02:11.000Z", "lagSec": 42, "lastRunAt": "2026-11-30T08:02:11.000Z",
+        "lastWebhookAt": "2026-11-30T08:01:03.000Z", "webhookEnabled": true, "changesFeed": "available",
+        "pending": { "refreshes": 0, "syncRequests": 0, "resumingBranches": 0 },
+        "errors": [ { "scope": "branch:7", "message": "customers: ERP 500", "at": "2026-11-30T07:40:00.000Z", "consecutiveFailures": 2 } ] }
+
+GET /api/v1/customers/6750…?fresh=true                                   (customer.view; scope as always)
+→ 200 { …CustomerDetail…, "erpFetchedAt": "2026-11-30T08:03:00.000Z", "freshness": { "source": "erp", "erpFetchedAt": "2026-11-30T08:03:00.000Z" } }
+→ 200 { …cached…, "freshness": { "source": "cache", "reason": "timeout", "erpFetchedAt": "2026-11-30T07:58:00.000Z" } }
+
+GET /api/v1/sync/pull?cursor=s_1200&fresh=true                           (pull-to-refresh)
+→ 200 { "changes": [ … ], …, "erpSync": { "ran": true, "partial": false, "lastSyncAt": "2026-11-30T08:03:05.000Z" } }
+→ 200 { …, "erpSync": { "ran": false, "skipped": "recent", "lastSyncAt": "2026-11-30T08:02:40.000Z" } }
+GET /api/v1/system/health → 200 { …, "erpWebhook": { "enabled": true, "lastReceivedAt": "2026-11-30T08:01:03.000Z" } }
+```
+- **Push to phones**: after a webhook event (and a catch-up from the ERP change list) the phones holding the customer (its assignee and the field staff of its branch where staff see the whole branch) get a **data-only** FCM message `{ "type": "sync", "reason": "erp", "customerId": "6750…" }` (collapse key `sync`; no title/body, not stored in the notification centre, not held back by quiet hours). The app runs `GET /sync/pull` when it gets one; nothing else. Older apps ignore it.
+- **Pull-to-refresh**: send `fresh=true` only on a user's pull gesture, never on the periodic pull. A run is skipped when the last one ended less than `erp.freshPullMaxAgeSec` (default 60) ago; concurrent requests share one run. `erpSync.ran: false` with `skipped: "erp_unavailable"` still returns the normal pull.
+- **Customer page**: `fresh=true` on the pull gesture of the customer page; show "as of {erpFetchedAt}" when `freshness.source` is `cache`.
+- **Admin**: the header can show `lastSyncAt` / `lastWebhookAt` from `GET /system/erp-sync/status`; the "Sync from ERP" button can offer "this branch" / "this customer".
+
 ### 3.10a Pin colours and invoice viewer (1.14.0)
 Yellow and orange pins of credit customers in view:
 ```http
