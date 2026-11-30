@@ -28,7 +28,10 @@ export interface SettingDef {
   /** Included in /sync/pull settings for the mobile app. */
   exposeToApp?: boolean;
   description?: string;
-  /** For `json`: the shape every written value must have. Without it any JSON is accepted. */
+  /**
+   * For `json`: the shape every written value must have. Without it any JSON is accepted. For `int` / `number`: an
+   * optional narrower schema (e.g. a range) used in place of the plain type check.
+   */
   schema?: ZodTypeAny;
 }
 

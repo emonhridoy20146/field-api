@@ -3,6 +3,20 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — contract 1.55.0 (owner request 2026-11-30: small and big late, half days; FR-ATT-015 amends FR-ATT-012, ADR-073)
+- **Per day** (`AttendanceDay`: `GET /attendance/days`, `GET /attendance/me/today`, sync `attendance_day`): `lateKind` `none` | `small` | `big` and `halfDay` (flag `half_day`). Not late ≤ shift start + grace (15/16 min edge); small < `attendance.bigLateAfterMin` (default 120, so 1:59 small, 2:00 big); big = half duty day. The status stays `late` / the live state.
+- **Month** (`AttendanceSummaryRow`, per Dhaka calendar month, nothing carries over): `smallLateCount`, `bigLateCount`, `bigLateHalfDays`, `smallLateAbsences` (floor(small / `attendance.smallLatesPerAbsent`)), `bigLateAbsentDays` (half days × 0.5), `lateDeductionDays` (sum). `lateAbsences` is kept and now = floor(`lateDeductionDays`) (ADR-073).
+- **`GET /attendance/me/month?month=YYYY-MM`** (attendance.record): the caller's own days, summary (null when exempt) and the late rules in force, for the staff app.
+- Dashboard `attendanceToday.halfDay`; staff performance rows `halfDays`; attendance export: columns `Late kind`, `Half day` appended at the end.
+- Settings (org-wide, validated, sent to the app): `attendance.bigLateAfterMin` (120, 1..1440), `attendance.smallLatesPerAbsent` (3, 0 = off, 0..31), `attendance.bigLateIsHalfDay` (true; off = every late is small). An `int` / `number` setting may now declare a range `schema`.
+### Changed
+- `attendance.lateDaysPerAbsent` is **deprecated**: still listed and sent to apps, no longer used. Two small lates in a month no longer make an absent day (three do).
+- `lateMin` is 0 on a holiday, weekly off day or approved leave day (they never count late; before, work started late on such a day showed late minutes and could count as a late day).
+- `attendance_days` stores `lateKind` / `halfDay`; closed days stored before 1.55.0 are derived again on their next read (no migration).
+### Notes for the clients
+- staff-app: show `lateKind` / `halfDay` on today; month screen from `GET /attendance/me/month` (`summary.smallLateCount` vs `rules.smallLatesPerAbsent`, half days, `lateDeductionDays`).
+- admin-web: day rows (late kind, half day), summary columns (show `lateDeductionDays`, it has halves), settings for the three new keys (mark `lateDaysPerAbsent` deprecated), dashboard half days.
+
 ### Added — contract 1.54.0 (owner request 2026-11-30: promise cycles, "promise broken" list, promise history, grace 0; FR-PRM-007, ADR-072)
 - **`CustomerListItem.promiseCycle`** (new schema `CustomerPromiseCycle`; so also `CustomerDetail` and the sync `customer` item): `state` (`none` | `open` | `broken` | `partial` | `resolved`) from the customer's latest promise that is not cancelled or superseded, any month (carried over across months); `resolvedBy`, `brokenDate`, `daysSinceBroken`, `breakCount`, `paidAfterLatestPromise`, `latest` (id, status, createdDate, promisedDate, amount, paidTowards, createdBy / createdByName) and `month` (made, kept in full, partial, broken this Dhaka month).
 - **Broken list:** `GET /customers?filter=promise_broken` (state `broken` or `partial`, ORs with the other status filters; also on `GET /customers/map`), new sort `-promiseBrokenDate` (default when that filter is sent without `sort`, newest break first). `MapPin.promiseState`, `promiseState` on customer items of `GET /search`, dashboard `promiseStats.customersPromiseBroken` (count + link to the list).

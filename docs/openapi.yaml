@@ -1,11 +1,21 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.54.0
+  version: 1.55.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.55.0 (additive; FR-ATT-015 amends FR-ATT-012, ADR-073, owner request 2026-11-30): small and big late.
+    `AttendanceDay.lateKind` (`none` | `small` | `big`) and `AttendanceDay.halfDay` (a big late day is a half duty
+    day; flag `half_day`), so also GET /attendance/days, GET /attendance/me/today and the sync `attendance_day`.
+    `lateMin` keeps its meaning (minutes from the shift start, 0 when within the grace) and is 0 on a holiday,
+    weekly off day or leave day. New GET /attendance/me/month (own days and own summary of a month, for the staff
+    app). `AttendanceSummaryRow` adds `smallLateCount`, `bigLateCount`, `bigLateHalfDays`, `smallLateAbsences`,
+    `bigLateAbsentDays`, `lateDeductionDays`; `lateAbsences` is kept and now = floor(`lateDeductionDays`).
+    Dashboard `attendanceToday.halfDay`, staff performance `halfDays`. New settings `attendance.bigLateAfterMin`
+    (120), `attendance.smallLatesPerAbsent` (3, 0 = off), `attendance.bigLateIsHalfDay` (true);
+    `attendance.lateDaysPerAbsent` is deprecated (still listed and sent to apps, no longer used).
     1.54.0 (additive; FR-PRM-007, ADR-072, owner request 2026-11-30): promise cycles per customer. New
     `CustomerListItem.promiseCycle` (`CustomerPromiseCycle`; so also `CustomerDetail` and the sync `customer` item):
     the state from the customer's latest promise that is not cancelled or superseded (`none` | `open` | `broken` |
@@ -2153,6 +2163,39 @@ paths:
                             type: { type: string, enum: [work_in, break_start, break_end, work_out] }
                             at: { type: string, format: date-time }
                             source: { type: string, enum: [app, correction, system] }
+  /attendance/me/month:
+    get:
+      tags: [attendance]
+      operationId: myAttendanceMonth
+      description: |
+        Added in 1.55.0 (FR-ATT-015). attendance.record. The caller's own days of a Dhaka calendar month (oldest first, up
+        to today; a future month has no days) and their month summary with the late counters, so the staff app shows
+        "2 small lates, 1 more makes an absent day" and the half days. A user exempt from attendance (FR-ATT-014) gets
+        no days and `summary` null. Bad `month` → 400.
+      parameters: [ { name: month, in: query, required: true, schema: { type: string, example: 2026-11 } } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, days, summary, rules]
+                properties:
+                  month: { type: string }
+                  days: { type: array, items: { $ref: '#/components/schemas/AttendanceDay' } }
+                  summary: { oneOf: [ { $ref: '#/components/schemas/AttendanceSummaryRow' }, { type: 'null' } ] }
+                  rules:
+                    type: object
+                    description: The late rules in force (settings), so the app can say how many more small lates make an absent day
+                    required: [bigLateAfterMin, smallLatesPerAbsent, bigLateIsHalfDay]
+                    properties:
+                      bigLateAfterMin: { type: integer }
+                      smallLatesPerAbsent: { type: integer }
+                      bigLateIsHalfDay: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /attendance/me/shift:
     get:
       tags: [attendance]
@@ -3813,7 +3856,31 @@ components:
         location: { $ref: '#/components/schemas/CustomerLocation' }
     AttendanceSummaryRow:
       type: object
-      properties: { userId: { type: string }, userName: { type: string }, present: { type: integer }, late: { type: integer }, absent: { type: integer }, leave: { type: integer }, holiday: { type: integer }, weeklyOff: { type: integer }, lateMin: { type: integer }, breakMin: { type: integer }, dutyMin: { type: integer }, overBreakDays: { type: integer }, overBreakMin: { type: integer, description: '1.25.0: break minutes over the limit in the month' }, overtimeMin: { type: integer, description: '1.25.0 (FR-ATT-011)' }, overtimeDays: { type: integer, description: '1.25.0: days with overtime' }, offDaysWorked: { type: integer, description: '1.25.0: weekly off days and holidays on which the person worked (all of that work is overtime)' }, lateAbsences: { type: integer, description: '1.25.0 (FR-ATT-012): absent days that the late days of the month count as for pay: floor(late / `attendance.lateDaysPerAbsent`); not included in `absent`' } }
+      description: 'One staff member in one Dhaka calendar month. 1.55.0 (FR-ATT-015, ADR-073): late days split into small and big; counters start again every month (nothing carries over). `late` = smallLateCount + bigLateCount.'
+      properties:
+        userId: { type: string }
+        userName: { type: string }
+        present: { type: integer }
+        late: { type: integer }
+        absent: { type: integer }
+        leave: { type: integer }
+        holiday: { type: integer }
+        weeklyOff: { type: integer }
+        lateMin: { type: integer }
+        breakMin: { type: integer }
+        dutyMin: { type: integer }
+        overBreakDays: { type: integer }
+        overBreakMin: { type: integer, description: '1.25.0: break minutes over the limit in the month' }
+        overtimeMin: { type: integer, description: '1.25.0 (FR-ATT-011)' }
+        overtimeDays: { type: integer, description: '1.25.0: days with overtime' }
+        offDaysWorked: { type: integer, description: '1.25.0: weekly off days and holidays on which the person worked (all of that work is overtime)' }
+        smallLateCount: { type: integer, description: 'Added in 1.55.0. Days with lateKind small' }
+        bigLateCount: { type: integer, description: 'Added in 1.55.0. Days with lateKind big' }
+        bigLateHalfDays: { type: integer, description: 'Added in 1.55.0. Half duty days (halfDay true); equals bigLateCount while `attendance.bigLateIsHalfDay` is on' }
+        smallLateAbsences: { type: integer, description: 'Added in 1.55.0. floor(smallLateCount / `attendance.smallLatesPerAbsent`); 0 when that setting is 0. Leftover small lates do not carry over to the next month' }
+        bigLateAbsentDays: { type: number, multipleOf: 0.5, description: 'Added in 1.55.0. bigLateHalfDays × 0.5 (1 → 0.5, 2 → 1, 3 → 1.5)' }
+        lateDeductionDays: { type: number, multipleOf: 0.5, description: 'Added in 1.55.0. smallLateAbsences + bigLateAbsentDays: the days the late rule deducts for pay; not included in `absent`' }
+        lateAbsences: { type: integer, description: '1.25.0 (FR-ATT-012). Since 1.55.0 (ADR-073) = floor(lateDeductionDays), kept for older clients that show whole days; read `lateDeductionDays` for the exact value. Not included in `absent`' }
     LeaveRequest:
       type: object
       description: '1.12.0 adds `branchId`, `days`, `decisionReason`, `cancelledAt` and status `cancelled`.'
@@ -3845,7 +3912,9 @@ components:
         status: { type: string, enum: [not_started, on_duty, on_break, off_duty, present, late, absent, leave, holiday, weekly_off] }
         firstIn: { type: [string, 'null'] }
         lastOut: { type: [string, 'null'] }
-        lateMin: { type: integer }
+        lateMin: { type: integer, description: 'Late minutes counted from the shift start of that day (ADR-043); 0 when the work-in is within `lateGraceMin`. 1.55.0: always 0 on a holiday, weekly off day or approved leave day (they never count late).' }
+        lateKind: { type: string, enum: [none, small, big], description: 'Added in 1.55.0 (FR-ATT-015). none = not late (within the grace, no work-in, or not a working day); small = late and less than `attendance.bigLateAfterMin` (default 120) minutes from the shift start; big = that many minutes or more. With `attendance.bigLateIsHalfDay` false every late is small.' }
+        halfDay: { type: boolean, description: 'Added in 1.55.0 (FR-ATT-015). True on a big late day: the day counts as a half duty day (0.5 day deducted in the month). Goes with the flag `half_day`. The day keeps `status` late (closed) or its live state (open).' }
         breakMin: { type: integer }
         dutyMin: { type: integer }
         overBreakMin: { type: integer, description: '1.25.0: break minutes over the limit; break time inside a break window of the day is not counted (FR-ATT-010). > 0 goes with the flag `over_break`.' }
@@ -3853,7 +3922,7 @@ components:
         breaks: { type: array, items: { type: object, properties: { start: { type: string }, end: { type: [string, 'null'] } } } }
         autoClosed: { type: boolean }
         corrected: { type: boolean }
-        flags: { type: array, items: { type: string }, description: 'e.g. over_break, overtime (1.25.0), worked_on_off_day, invalid_sequence, auto_closed' }
+        flags: { type: array, items: { type: string }, description: 'e.g. over_break, overtime (1.25.0), worked_on_off_day, invalid_sequence, auto_closed, half_day (1.55.0)' }
     AttendanceEvent:
       type: object
       description: A stored attendance event as managers see it (1.8.0)
@@ -4155,6 +4224,7 @@ components:
             absent: { $ref: '#/components/schemas/DashboardCount' }
             onLeave: { $ref: '#/components/schemas/DashboardCount' }
             onDutyNow: { $ref: '#/components/schemas/DashboardCount' }
+            halfDay: { allOf: [ { $ref: '#/components/schemas/DashboardCount' }, { description: 'Added in 1.55.0. Staff whose day today is a half duty day (big late, FR-ATT-015)' } ] }
         pinApprovals: { allOf: [ { $ref: '#/components/schemas/DashboardCount' }, { description: 'Added in 1.45.0. Customer pin proposals waiting for a decision' } ] }
         cashInHand: { allOf: [ { $ref: '#/components/schemas/DashboardAmount' }, { description: 'Added in 1.45.0. Cash staff hold now; count = staff holding cash' } ] }
         coworkStats: { type: object, description: 'Added in 1.45.0. Co-work sessions in range', properties: { sessions: { $ref: '#/components/schemas/DashboardCount' } } }
@@ -4378,6 +4448,7 @@ components:
         promiseFulfilmentRate: { type: number }
         presentDays: { type: integer }
         lateDays: { type: integer }
+        halfDays: { type: integer, description: 'Added in 1.55.0. Big late days counted as half duty days (FR-ATT-015)' }
         lateMin: { type: integer }
         breakMin: { type: integer }
         fieldMin: { type: integer }

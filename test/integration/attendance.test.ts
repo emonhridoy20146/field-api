@@ -297,12 +297,16 @@ describe('duty hours per branch, break windows, overtime, late absences (FR-ATT-
     expectConforms('GET', '/attendance/summary', 200, sum.body);
     const row = sum.body.items.find((x: { userId: string }) => x.userId === s.fsB.id);
     // worked on the 16th (earlier in this file, on time), the 18th, 19th and 20th
-    expect(row).toMatchObject({ present: 4, late: 2, lateAbsences: 1, overtimeMin: 120, overtimeDays: 1, offDaysWorked: 0, overBreakMin: 0, overBreakDays: 0, weeklyOff: 0 });
+    // 1.55.0 (FR-ATT-015 amends FR-ATT-012): two small lates are no absent day any more (three are one)
+    expect(row).toMatchObject({ present: 4, late: 2, smallLateCount: 2, bigLateCount: 0, smallLateAbsences: 0, lateDeductionDays: 0, lateAbsences: 0, overtimeMin: 120, overtimeDays: 1, offDaysWorked: 0, overBreakMin: 0, overBreakDays: 0, weeklyOff: 0 });
 
-    // three late days per absent day: the same month has none
-    await setSystem('attendance.lateDaysPerAbsent', 3);
+    // two small lates per absent day: the same month has one; the deprecated setting changes nothing
+    await setSystem('attendance.smallLatesPerAbsent', 2);
+    await setSystem('attendance.lateDaysPerAbsent', 1);
     const again = await sa.get(`/attendance/summary?month=2026-11&branchId=${s.branchB}`);
-    expect(again.body.items.find((x: { userId: string }) => x.userId === s.fsB.id).lateAbsences).toBe(0);
+    expect(again.body.items.find((x: { userId: string }) => x.userId === s.fsB.id)).toMatchObject({ smallLateAbsences: 1, lateAbsences: 1 });
+    await setSystem('attendance.smallLatesPerAbsent', 3);
+    await setSystem('attendance.lateDaysPerAbsent', 2);
   });
 
   it('work on the weekly off day is overtime', async () => {
@@ -315,5 +319,90 @@ describe('duty hours per branch, break windows, overtime, late absences (FR-ATT-
     const bm = await as(t, '01700000002');
     const sum = await bm.get('/attendance/summary?month=2026-11');
     expect(sum.body.items.find((x: { userId: string }) => x.userId === s.fs2.id)).toMatchObject({ offDaysWorked: 1, overtimeMin: 240 });
+  });
+});
+
+describe('small and big late, half days, own month (FR-ATT-015, contract 1.55.0)', () => {
+  type Day = { businessDate: string; status: string; lateMin: number; lateKind: string; halfDay: boolean; flags: string[] };
+  it('classifies each day, deducts per Dhaka month and starts again next month', async () => {
+    t.clock.set('2026-12-31T17:59:30Z'); // Thursday 31 December 23:59:30 Dhaka, half a minute before Dhaka midnight
+    const fs = await as(t, '01700000003'); // branch A: 09:00–18:00, grace 15, Friday off
+    // Dhaka time of the work-in on each day of December (Friday the 4th is the weekly off day)
+    const ins: [string, string][] = [
+      ['2026-12-01T03:15:00Z', '09:15 on time'],
+      ['2026-12-02T03:16:00Z', '09:16 small'],
+      ['2026-12-03T04:59:00Z', '10:59 small'],
+      ['2026-12-04T05:30:00Z', 'weekly off, never late'],
+      ['2026-12-05T05:00:00Z', '11:00 big'],
+      ['2026-12-06T03:30:00Z', '09:30 small'],
+      ['2026-12-07T06:00:00Z', '12:00 big'],
+      ['2026-12-31T17:59:00Z', '23:59 Dhaka, still the 31st: big'],
+    ];
+    for (const [at] of ins) expect((await fs.post('/attendance/events', ev('work_in', at))).status).toBe(201);
+
+    const sa = await as(t, '01700000001');
+    const d = await sa.get(`/attendance/days?from=2026-12-01&to=2026-12-07&userId=${s.fs1.id}`);
+    expect(d.status).toBe(200);
+    expectConforms('GET', '/attendance/days', 200, d.body);
+    expect((d.body as Day[]).map((x) => [x.businessDate, x.lateMin, x.lateKind, x.halfDay])).toEqual([
+      ['2026-12-01', 0, 'none', false],
+      ['2026-12-02', 16, 'small', false],
+      ['2026-12-03', 119, 'small', false],
+      ['2026-12-04', 0, 'none', false],
+      ['2026-12-05', 120, 'big', true],
+      ['2026-12-06', 30, 'small', false],
+      ['2026-12-07', 180, 'big', true],
+    ]);
+    expect((d.body as Day[])[4]!.flags).toContain('half_day');
+    expect((d.body as Day[])[4]!.status).toBe('late');
+
+    // today (the 31st) is open and already a half day: staff app and dashboard see it
+    const today = await fs.get('/attendance/me/today');
+    expectConforms('GET', '/attendance/me/today', 200, today.body);
+    expect(today.body).toMatchObject({ businessDate: '2026-12-31', status: 'on_duty', lateKind: 'big', halfDay: true });
+    const dash = await sa.get('/dashboard/overview');
+    expect(dash.status).toBe(200);
+    expectConforms('GET', '/dashboard/overview', 200, dash.body);
+    expect(dash.body.attendanceToday.halfDay.count).toBe(1);
+
+    const expected = { late: 6, smallLateCount: 3, bigLateCount: 3, bigLateHalfDays: 3, smallLateAbsences: 1, bigLateAbsentDays: 1.5, lateDeductionDays: 2.5, lateAbsences: 2 };
+    const sum = await sa.get(`/attendance/summary?month=2026-12&branchId=${s.branchA}`);
+    expectConforms('GET', '/attendance/summary', 200, sum.body);
+    expect(sum.body.items.find((x: { userId: string }) => x.userId === s.fs1.id)).toMatchObject(expected);
+
+    const mine = await fs.get('/attendance/me/month?month=2026-12');
+    expect(mine.status).toBe(200);
+    expectConforms('GET', '/attendance/me/month', 200, mine.body);
+    expect(mine.body.summary).toMatchObject({ userId: s.fs1.id, ...expected });
+    expect(mine.body.days).toHaveLength(31);
+    expect(mine.body.rules).toEqual({ bigLateAfterMin: 120, smallLatesPerAbsent: 3, bigLateIsHalfDay: true });
+
+    // January: one small late, nothing carried over from December
+    t.clock.set('2027-01-02T05:00:00Z'); // Saturday 2 January 11:00 Dhaka (the 1st is a Friday, branch A's day off)
+    const fsJan = await as(t, '01700000003');
+    expect((await fsJan.post('/attendance/events', ev('work_in', '2027-01-02T03:20:00Z'))).status).toBe(201);
+    const jan = await fsJan.get('/attendance/me/month?month=2027-01');
+    expectConforms('GET', '/attendance/me/month', 200, jan.body);
+    expect(jan.body.summary).toMatchObject({ late: 1, smallLateCount: 1, bigLateCount: 0, smallLateAbsences: 0, lateDeductionDays: 0, lateAbsences: 0 });
+    expect(jan.body.days.map((x: Day) => x.businessDate)).toEqual(['2027-01-01', '2027-01-02']);
+    // a future month has no days
+    expect((await fsJan.get('/attendance/me/month?month=2027-02')).body).toMatchObject({ month: '2027-02', days: [] });
+  });
+
+  it('own month: 400, 401, 403; settings are validated', async () => {
+    const fs = await as(t, '01700000003');
+    expect((await fs.get('/attendance/me/month?month=2027-13')).status).toBe(400);
+    expect((await fs.get('/attendance/me/month')).status).toBe(400);
+    expect((await t.app.inject({ method: 'GET', url: '/api/v1/attendance/me/month?month=2027-01' })).statusCode).toBe(401);
+    expect((await (await as(t, '01700000002')).get('/attendance/me/month?month=2027-01')).status).toBe(403);
+
+    const sa = await as(t, '01700000001');
+    for (const [key, value] of [['attendance.bigLateAfterMin', 0], ['attendance.bigLateAfterMin', 1441], ['attendance.smallLatesPerAbsent', -1], ['attendance.smallLatesPerAbsent', 1.5], ['attendance.bigLateIsHalfDay', 'yes']] as const) {
+      const r = await sa.patch('/settings', { changes: { [key]: value }, reason: 'bad value' });
+      expect(r.status, `${key}=${value}`).toBe(400);
+    }
+    expect((await sa.patch('/settings', { changes: { 'attendance.bigLateAfterMin': 90 }, reason: 'owner: big from 1:30' })).status).toBe(200);
+    expect((await fs.get('/attendance/me/month?month=2027-01')).body.rules.bigLateAfterMin).toBe(90);
+    await setSystem('attendance.bigLateAfterMin', 120);
   });
 });

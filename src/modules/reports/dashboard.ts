@@ -29,7 +29,7 @@ export interface DashboardInputs {
   branchId: string | undefined;
   on: Record<string, boolean>;
   overdue: { customers: number; amountPoisha: number };
-  attendance: { present: number; late: number; absent: number; onLeave: number; onDutyNow: number } | null;
+  attendance: { present: number; late: number; absent: number; onLeave: number; onDutyNow: number; halfDay: number } | null;
   cash: { onHandPoisha: number; holders: number } | null;
 }
 
@@ -140,7 +140,7 @@ export async function dashboardStats(user: AuthUser, x: DashboardInputs) {
   };
 
   // ---- now-figures ----
-  const att = x.attendance ?? { present: 0, late: 0, absent: 0, onLeave: 0, onDutyNow: 0 };
+  const att = x.attendance ?? { present: 0, late: 0, absent: 0, onLeave: 0, onDutyNow: 0, halfDay: 0 };
   const attLink = linkTo('/attendance/days', { ...b, ...mine('userId'), from: today, to: today });
   const attendanceToday = {
     present: { count: att.present, link: attLink },
@@ -148,6 +148,8 @@ export async function dashboardStats(user: AuthUser, x: DashboardInputs) {
     absent: { count: att.absent, link: attLink },
     onLeave: { count: att.onLeave, link: attLink },
     onDutyNow: { count: att.onDutyNow, link: attLink },
+    // 1.55.0 (FR-ATT-015): big late today = half duty day
+    halfDay: { count: att.halfDay, link: attLink },
   };
   const cashInHand: Amount = { amountPoisha: x.cash?.onHandPoisha ?? 0, count: x.cash?.holders ?? 0, link: linkTo('/cash/positions', { ...b }) };
 

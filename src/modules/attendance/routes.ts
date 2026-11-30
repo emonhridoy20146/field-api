@@ -15,6 +15,7 @@ export const attendanceRoutes = defineRoutes((r) => {
   r.get('/attendance/events', { access: perm('attendance.view') }, async (req) => s.eventsOfDay(requireUser(req), parse(z.object({ userId: z.string().max(64), date }), req.query)));
   r.post('/attendance/photos/delete', { access: perm('media.delete') }, async (req) => s.deletePhotosOfDay(requireUser(req), parse(s.deletePhotosSchema, req.body), requestMeta(req)));
   r.get('/attendance/me/today', { access: perm('attendance.record') }, async (req) => s.myToday(requireUser(req)));
+  r.get('/attendance/me/month', { access: perm('attendance.record') }, async (req) => s.myMonth(requireUser(req), parse(z.object({ month: z.string().max(7) }), req.query).month));
   r.get('/attendance/me/shift', { access: perm('attendance.record') }, async (req) => s.myShift(requireUser(req)));
   r.get('/attendance/days', { access: perm('attendance.view') }, async (req) =>
     s.days(requireUser(req), parse(z.object({ branchId, userId: z.string().max(64).optional(), from: date, to: date }), req.query)),

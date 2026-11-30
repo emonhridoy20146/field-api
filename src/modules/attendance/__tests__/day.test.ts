@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoCloseAt, deriveDay, lateAbsences, type DayEvent, type DayInput } from '../domain/day.js';
+import { autoCloseAt, deriveDay, type DayEvent, type DayInput } from '../domain/day.js';
 
 // 2026-11-15, shift 09:00–18:00 Dhaka = 03:00–12:00 UTC
 const t = (hhmm: string) => new Date(`2026-11-15T${hhmm}:00Z`);
@@ -128,14 +128,5 @@ describe('duty intervals (FR-LOC-001)', () => {
     expect(dutyStateAt(i, at('12:10'))).toBe('on_break');
     expect(dutyStateAt(i, at('14:00'))).toBe('off_duty');
     expect(dutyStateAt(i, at('17:00'))).toBe('on_duty');
-  });
-});
-
-describe('lateAbsences (FR-ATT-012)', () => {
-  it('every two late days of the month are one absent day; 0 turns the rule off', () => {
-    expect([0, 1, 2, 3, 4, 5].map((n) => lateAbsences(n, 2))).toEqual([0, 0, 1, 1, 2, 2]);
-    expect(lateAbsences(7, 3)).toBe(2);
-    expect(lateAbsences(9, 0)).toBe(0);
-    expect(lateAbsences(-1, 2)).toBe(0);
   });
 });

@@ -1,5 +1,7 @@
 /** Pure attendance rules (FR-ATT-002..005). No I/O; times are Date (UTC), shift times are Dhaka HH:mm resolved by the caller. */
 
+import { DEFAULT_LATE_RULES, lateKindOf, type LateKind, type LateRules } from './late.js';
+
 export type EventType = 'work_in' | 'break_start' | 'break_end' | 'work_out';
 export interface DayEvent {
   id: string;
@@ -35,6 +37,8 @@ export interface DayInput {
   /** The system closed the day (FR-ATT-005): the real end is unknown, so no overtime after the shift end. */
   autoClosed?: boolean;
   kind: DayKind;
+  /** FR-ATT-015 small / big late; default DEFAULT_LATE_RULES. */
+  lateRules?: LateRules;
   /** "now" for an open day; duty/break minutes run up to here. */
   now: Date;
   /** true once the business date is over (or the day was auto-closed): live states become final ones. */
@@ -47,6 +51,10 @@ export interface DayResult {
   firstIn: Date | null;
   lastOut: Date | null;
   lateMin: number;
+  /** FR-ATT-015: none | small | big. */
+  lateKind: LateKind;
+  /** FR-ATT-015: a big late day is a half duty day (flag `half_day`). */
+  halfDay: boolean;
   breakMin: number;
   dutyMin: number;
   overBreakMin: number;
@@ -125,9 +133,13 @@ export function deriveDay(i: DayInput): DayResult {
   // Late only when the work-in is past the grace; then the late time is counted from the shift start, not from
   // the end of the grace (owner rule 2026-11-21, ADR-043): shift 09:00, grace 15, in at 09:40 → 40 minutes late.
   const afterStart = firstIn ? min(i.shiftStart, firstIn) : 0;
-  const lateMin = afterStart > i.lateGraceMin ? afterStart : 0;
+  // Only a working day can be late: a holiday, weekly off day or leave day worked is never late (FR-ATT-015).
+  const lateMin = i.kind === 'working' && afterStart > i.lateGraceMin ? afterStart : 0;
+  const lateKind = lateKindOf(lateMin, i.lateRules ?? DEFAULT_LATE_RULES);
+  const halfDay = lateKind === 'big';
   const flags: string[] = [];
   if (invalid.length) flags.push('invalid_sequence');
+  if (halfDay) flags.push('half_day');
   // Break time inside a window of the day (Friday prayer and lunch) is allowed; only the rest is held against the limit.
   const windows = i.breakWindows ?? [];
   const windowBreakMin = Math.min(breakMin, breakRanges.reduce((n, b) => n + windows.reduce((m, w) => m + overlapMin(b, w), 0), 0));
@@ -152,15 +164,7 @@ export function deriveDay(i: DayInput): DayResult {
     else status = i.closed || i.now >= i.shiftEnd ? 'absent' : 'not_started';
   } else if (!i.closed) status = state;
   else status = lateMin > 0 ? 'late' : 'present';
-  return { status, state, firstIn, lastOut, lateMin, breakMin, dutyMin, overBreakMin, windowBreakMin, overtimeMin, breaks, invalidEventIds: invalid, flags };
-}
-
-/**
- * FR-ATT-012 (owner rule): every `perAbsent` late days of a month count as one absent day for pay; 0 turns the
- * rule off. Counted per month, not by neighbouring days.
- */
-export function lateAbsences(lateDays: number, perAbsent: number): number {
-  return perAbsent > 0 ? Math.floor(Math.max(0, lateDays) / perAbsent) : 0;
+  return { status, state, firstIn, lastOut, lateMin, lateKind, halfDay, breakMin, dutyMin, overBreakMin, windowBreakMin, overtimeMin, breaks, invalidEventIds: invalid, flags };
 }
 
 /** FR-ATT-005: an open day is closed by the system 3 h after shift end. */
