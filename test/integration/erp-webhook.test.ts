@@ -100,6 +100,16 @@ describe('POST /erp/webhook (FR-ERP-010)', () => {
     expect((await fs1.get('/notifications')).body.items.some((n: { type: string }) => n.type === 'sync')).toBe(false);
   });
 
+  it('the ERP\'s own type names and uuid event ids (howlader-ERP PR #6)', async () => {
+    const id = '0193a1c2-7d4e-7a10-9b2c-3f4e5d6c7b8a';
+    renameInErp(A_CUSTOMER, 'Via sales_invoice.posted');
+    const r = await webhook({ id, type: 'sales_invoice.posted', occurredAt: '2026-11-15T04:00:00.123Z', customerId: Number(A_CUSTOMER), salesInvoiceId: 991, branchId: 3 });
+    expect(r.body).toEqual({ received: true, eventId: id, status: 'applied' });
+    expect((await cached(A_CUSTOMER)).name.en).toBe('Via sales_invoice.posted');
+    expect((await webhook({ id: nextId(), type: 'installment_schedule.written_off', customerId: A_CUSTOMER })).body.status).toBe('applied');
+    expect((await webhook({ id: nextId(), type: 'payment.updated', customerId: A_CUSTOMER })).body.status).toBe('applied');
+  });
+
   it('a repeat of the same event id (ERP retry or replay) answers duplicate and does nothing', async () => {
     const id = nextId();
     const body = { id, type: 'customer.updated', customerId: A_CUSTOMER };
@@ -237,6 +247,16 @@ describe('ERP change list catch-up (FR-ERP-010)', () => {
     expect((await runDeltaSync()).changes).toBe(1);
     const sa = await as(t, '01700000001');
     expect((await sa.get('/system/erp-sync/status')).body.changesFeed).toBe('available');
+  });
+
+  it('410 CURSOR_EXPIRED: starts again from a time, and the delta sync still runs', async () => {
+    t.erp.changesPrunedBefore = '100';
+    t.erp.changes = [{ eventId: '150', type: 'sales_invoice.updated', occurredAt: null, erpCustomerId: B_CUSTOMER, erpInvoiceId: '5', erpPaymentId: null, erpEmployeeId: null, erpBranchId: '4' }];
+    const out = await runDeltaSync(); // saved cursor '4' < '100' → expired
+    expect(out.changes).toBe(1);
+    expect(out.partial).toBe(false);
+    expect((await ErpSyncStateModel.findById('changes').lean())!.cursor).toBe('150');
+    t.erp.changesPrunedBefore = null;
   });
 });
 

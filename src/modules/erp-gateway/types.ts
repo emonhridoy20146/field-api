@@ -273,6 +273,10 @@ export interface ErpChangeEvent {
 export interface ErpChangePage {
   items: ErpChangeEvent[];
   next: string | null;
+  /** ERP `meta.has_more`; absent = keep asking while `next` is set. */
+  hasMore?: boolean;
+  /** 410 CURSOR_EXPIRED: `since` is older than the ERP keeps (7 days); start again from a time. */
+  expired?: boolean;
 }
 
 export interface ErpClient {

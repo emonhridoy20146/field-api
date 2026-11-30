@@ -34,9 +34,17 @@ export function verifyWebhook(p: {
 /** What a webhook event type asks FOS to do. Employees are read live (nothing cached), so they need nothing. */
 export type WebhookAction = 'refresh_customer' | 'ignore';
 
+// The ERP's names (howlader-ERP PR #6, E-27), plus the short aliases agreed first (invoice.*, schedule.changed).
 const CUSTOMER_TYPES = new Set([
   'customer.created',
   'customer.updated',
+  'sales_invoice.posted',
+  'sales_invoice.updated',
+  'sales_invoice.cancelled',
+  'sales_invoice.returned',
+  'payment.updated',
+  'installment_schedule.changed',
+  'installment_schedule.written_off',
   'invoice.posted',
   'invoice.updated',
   'invoice.cancelled',

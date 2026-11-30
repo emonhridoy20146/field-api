@@ -41,6 +41,10 @@ describe('verifyWebhook', () => {
 
 describe('webhookAction', () => {
   it('refreshes the customer for customer, invoice, payment and schedule events; ignores the rest', () => {
+    // the ERP's names (howlader-ERP PR #6)
+    for (const t of ['sales_invoice.posted', 'sales_invoice.updated', 'sales_invoice.cancelled', 'sales_invoice.returned', 'payment.updated', 'installment_schedule.changed', 'installment_schedule.written_off'])
+      expect(webhookAction(t)).toBe('refresh_customer');
+    // and the aliases agreed first
     for (const t of ['customer.created', 'customer.updated', 'invoice.posted', 'invoice.updated', 'invoice.cancelled', 'invoice.returned', 'payment.created', 'payment.deleted', 'payment.reallocated', 'schedule.changed'])
       expect(webhookAction(t)).toBe('refresh_customer');
     for (const t of ['employee.created', 'employee.updated', 'something.new', '']) expect(webhookAction(t)).toBe('ignore');
@@ -76,6 +80,7 @@ describe('mapChangeEvent / mapChangePage (ASSUMPTION E-27)', () => {
       next: '1',
     });
     expect(mapChangePage({ data: [], meta: { next_since: '7' } }).next).toBe('7');
+    expect(mapChangePage({ data: [], meta: { next: null, has_more: false } })).toEqual({ items: [], next: null, hasMore: false });
     expect(mapChangePage({}).items).toEqual([]);
     expect(mapChangePage(null).next).toBeNull();
   });

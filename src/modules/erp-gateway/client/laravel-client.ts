@@ -203,13 +203,17 @@ export class LaravelErpClient implements ErpClient {
     return b.data.map(mapPayment);
   }
 
-  /** 1.56.0 (ASSUMPTION E-27): `GET /changes?since=<event id>&limit=`; 404 = the ERP has no change list (yet). */
+  /**
+   * 1.56.0 (E-27, howlader-ERP PR #6): `GET /changes?since=<event id | ISO time>&limit=1..500`, oldest first.
+   * 404 = change list disabled; 410 CURSOR_EXPIRED = `since` older than the 7 days the ERP keeps.
+   */
   async listChanges(since: string | null, limit = 100) {
     const p = new URLSearchParams();
     if (since) p.set('since', since);
-    p.set('limit', String(limit));
+    p.set('limit', String(Math.min(500, Math.max(1, limit))));
     const r = await this.get(`/changes?${p.toString()}`);
     if (r.status === 404) return null;
+    if (r.status === 410) return { items: [], next: null, expired: true };
     return mapChangePage(this.ok(r, 'changes'));
   }
 

@@ -90,7 +90,7 @@ export async function handleRefreshCustomer(payload: Record<string, unknown>): P
 export async function catchUpChanges(deadlineMs: number | null): Promise<{ refreshed: number; available: boolean }> {
   const client = erpClient();
   if (!client.listChanges) return { refreshed: 0, available: false };
-  const state = (await ErpSyncStateModel.findById(CHANGES_ID).lean()) as { cursor?: string | null; supported?: boolean | null; checkedAt?: Date | null } | null;
+  const state = (await ErpSyncStateModel.findById(CHANGES_ID).lean()) as { cursor?: string | null; supported?: boolean | null; checkedAt?: Date | null; lastSuccessAt?: Date | null } | null;
   if (state?.supported === false && state.checkedAt && nowMs() - state.checkedAt.getTime() < CHANGES_REPROBE_MS) return { refreshed: 0, available: false };
   let cursor = state?.cursor ?? null;
   const seen = new Set<string>();
@@ -101,6 +101,14 @@ export async function catchUpChanges(deadlineMs: number | null): Promise<{ refre
       if (!page) {
         await ErpSyncStateModel.updateOne({ _id: CHANGES_ID }, { $set: { supported: false, checkedAt: ctx().clock.now() } }, { upsert: true });
         return { refreshed, available: false };
+      }
+      // 410: the saved id is older than the ERP keeps. Start again from a time (the ERP takes ISO8601 too): the last
+      // good read, else one hour back. Anything older is covered by the delta sync that follows.
+      if (page.expired) {
+        const restart = (state?.lastSuccessAt ?? new Date(nowMs() - 3_600_000)).toISOString();
+        if (cursor === restart) break;
+        cursor = restart;
+        continue;
       }
       let cut = false;
       for (const ev of page.items) {
@@ -122,7 +130,7 @@ export async function catchUpChanges(deadlineMs: number | null): Promise<{ refre
         { $set: { cursor, supported: true, checkedAt: ctx().clock.now(), lastSuccessAt: ctx().clock.now(), lastError: null, consecutiveFailures: 0 } },
         { upsert: true },
       );
-      if (cut || !page.next || !page.items.length) break;
+      if (cut || !page.next || !page.items.length || page.hasMore === false) break;
     }
   } catch (e) {
     await ErpSyncStateModel.updateOne(

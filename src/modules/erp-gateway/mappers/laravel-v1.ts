@@ -782,15 +782,18 @@ export function mapChangeEvent(raw: unknown): ErpChangeEvent | null {
   };
 }
 
-/** `GET /changes` → `{ data: [notice…], meta: { next | next_since } }`; a notice that cannot be read is dropped. */
+/**
+ * `GET /changes` → `{ data: [notice…], meta: { next, has_more } }` (`next_since` accepted too; next = last id returned,
+ * null on an empty page); a notice that cannot be read is dropped.
+ */
 export function mapChangePage(raw: unknown): ErpChangePage {
   const b = z
     .object({
       data: z.array(z.unknown()).default([]),
-      meta: z.object({ next: optId, next_since: optId }).passthrough().nullable().optional(),
+      meta: z.object({ next: optId, next_since: optId, has_more: z.boolean().optional() }).passthrough().nullable().optional(),
     })
     .passthrough()
     .parse(raw ?? {});
   const items = b.data.map(mapChangeEvent).filter((e): e is ErpChangeEvent => e !== null);
-  return { items, next: b.meta?.next ?? b.meta?.next_since ?? null };
+  return { items, next: b.meta?.next ?? b.meta?.next_since ?? null, ...(b.meta?.has_more !== undefined ? { hasMore: b.meta.has_more } : {}) };
 }

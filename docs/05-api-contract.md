@@ -569,10 +569,10 @@ GET /api/v1/dashboard/overview → 200 { …, "promiseStats": { …, "customersP
 ```http
 POST /api/v1/erp/webhook                         (called by the ERP only; no token; HMAC)
 X-Field-Timestamp: 1796035200
-X-Field-Event-Id: 98123
+X-Field-Event-Id: 0193a1c2-7d4e-7a10-9b2c-3f4e5d6c7b8a
 X-Field-Signature: sha256=<hex HMAC-SHA256(ERP_WEBHOOK_SECRET, "1796035200" + "." + raw body)>
-{ "id": "98123", "type": "payment.created", "occurredAt": "2026-11-30T08:01:02Z", "customerId": 412, "paymentId": 7781, "branchId": 3 }
-→ 200 { "received": true, "eventId": "98123", "status": "applied" }     customer fetched from the ERP, cached, in the change feed, phones pushed
+{ "id": "0193a1c2-7d4e-7a10-9b2c-3f4e5d6c7b8a", "type": "payment.created", "occurredAt": "2026-11-30T08:01:02.123Z", "customerId": 412, "paymentId": 7781, "branchId": 3 }
+→ 200 { "received": true, "eventId": "0193a1c2-7d4e-7a10-9b2c-3f4e5d6c7b8a", "status": "applied" }   (types: sales_invoice.*, payment.*, installment_schedule.*, customer.* refresh; employee.* ignored)     customer fetched from the ERP, cached, in the change feed, phones pushed
 → 200 { …, "status": "queued" }      the ERP did not answer within 8 s (refresh queued in the outbox), or no customerId (next sync)
 → 200 { …, "status": "duplicate" }   this event id was handled in the last 7 days
 → 200 { …, "status": "ignored" }     employee.* or an unknown type

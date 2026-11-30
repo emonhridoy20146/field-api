@@ -3964,10 +3964,11 @@ components:
     ErpWebhookEvent:
       type: object
       description: |
-        Added in 1.56.0. What the ERP posts (ADR-074; the ERP side is built separately). Only ids, never money. Types:
-        customer.created|customer.updated|invoice.posted|invoice.updated|invoice.cancelled|invoice.returned|
-        payment.created|payment.deleted|payment.reallocated|schedule.changed|employee.created|employee.updated;
-        any other type is accepted and ignored.
+        Added in 1.56.0. What the ERP posts (ADR-074; howlader-ERP PR #6). Only ids, never money. `id` is a uuid.
+        Types that refresh the customer: customer.created|customer.updated|sales_invoice.posted|sales_invoice.updated|
+        sales_invoice.cancelled|sales_invoice.returned|payment.created|payment.updated|payment.deleted|
+        payment.reallocated|installment_schedule.changed|installment_schedule.written_off (aliases invoice.* and
+        schedule.changed also accepted). employee.created|employee.updated and any other type are accepted and ignored.
       required: [id, type]
       properties:
         id: { type: [string, integer], description: 'Event id; equals X-Field-Event-Id' }
