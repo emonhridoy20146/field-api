@@ -526,6 +526,45 @@ GET /api/v1/search?q=100245&types=customer
 
 Untagged → `"tag": { "state": "none" }`; waiting for approval → `{ "state": "pending" }` (no severity/reasonCode). `tagged` on the pin is unchanged. User and receipt hits have no `tag`. Scope is unchanged: a customer out of the caller's scope is not in the result at all, so neither is its tag. Reason text and author stay on `GET /customers/{id}`.
 
+### 3.9p Promise cycles, the broken list and promise history (1.54.0, FR-PRM-007, ADR-072)
+```http
+GET /api/v1/customers?filter=promise_broken&limit=50          (customer.view; newest break first unless `sort` is sent)
+→ 200 { "items": [ { "id": "6750…", "name": { … }, …fields of 1.53.0…,
+          "promiseCycle": { "state": "broken", "resolvedBy": null, "brokenDate": "2026-11-27", "daysSinceBroken": 3,
+                            "breakCount": 2, "paidAfterLatestPromise": false,
+                            "latest": { "id": "6771…", "status": "broken", "createdDate": "2026-11-24", "promisedDate": "2026-11-27",
+                                        "promisedAmountPoisha": 150000, "paidTowardsPoisha": 0, "createdBy": "6740…", "createdByName": "Rakib Hasan" },
+                            "month": { "month": "2026-11", "made": 2, "kept": 0, "partial": 1, "broken": 1 } } }, … ],
+        "nextCursor": "…" }
+
+GET /api/v1/customers/map?bbox=90.30,22.65,90.42,22.75&zoom=15&filter=promise_broken
+→ 200 { "pins": [ { "id": "6750…", …, "promiseState": "broken" } ], "clusters": [] }
+
+GET /api/v1/promises?customerId=6750…&limit=20                 (promise.view; full history, newest first, paged)
+→ 200 { "items": [ { "id": "6772…", "status": "open", "createdDate": "2026-12-02", "promisedDate": "2026-12-05", "promisedAmountPoisha": 100000,
+                     "paidTowardsPoisha": 0, "createdByName": "Rakib Hasan", "attempt": 3, "followUpOf": "6771…", "closedAt": null, "note": "After harvest", … },
+                   { "id": "6771…", "status": "broken", "createdDate": "2026-11-24", "promisedDate": "2026-11-27", "closedAt": "2026-11-27T18:30:00.000Z", "attempt": 2, … } ],
+        "nextCursor": "…" }
+→ 404 NOT_FOUND when the customer is outside the caller's customer scope (unknown id too)
+
+GET /api/v1/dashboard/overview → 200 { …, "promiseStats": { …, "customersPromiseBroken": { "count": 17, "link": { "path": "/customers", "query": { "filter": "promise_broken" } } } } }
+```
+- **State** comes from the customer's latest promise that is not cancelled or superseded, in any month: `open` (not judged yet) → `broken` (nothing paid) / `partial` (part paid) / `resolved` (kept). A payment dated on or after the promised date resolves `broken`; reaching the promised amount (payments since the promise was made) resolves `partial`. Payments = ERP payments (not removed, not to a returned invoice, FR-CUS-024) and field collections not in the ERP yet. A new promise makes the customer `open` again. A customer broken in November stays in the December list until they pay or promise again.
+- **Grace 0** (1.54.0): a promise not kept by the end of its promised date is judged at 00:30 Dhaka the next day (setting `promises.graceDays`, default now 0).
+- **Client rendering of the row marker** (both clients):
+
+| `promiseCycle` | Marker |
+|---|---|
+| `open` and `paidAfterLatestPromise` | "Paid · promise open" (green tick + clock) |
+| `open`, not `paidAfterLatestPromise`, `activity.paidPoisha` > 0 | two marks: "Paid earlier this month" and "Promise open" — never "kept" |
+| `open`, nothing paid | "Promise open {latest.promisedDate}" |
+| `broken` | red "Promise broken · {daysSinceBroken} d" (+ "×{breakCount}" when > 1) |
+| `partial` | amber "Partly kept · {daysSinceBroken} d" |
+| `resolved` / `none` | no promise marker |
+
+- Phones: the `customer` sync item carries `promiseCycle`; it changes through the change feed when the state changes. Offline, add the Dhaka days passed since the item was stored to `daysSinceBroken`; when `month.month` is not the current month show the month counters as 0. Older servers omit `promiseCycle`: treat as `{ "state": "none" }`.
+- History page: GET /promises?customerId= with `limit` / `cursor`; draw follow-up chains with `attempt` / `followUpOf`.
+
 ### 3.10a Pin colours and invoice viewer (1.14.0)
 Yellow and orange pins of credit customers in view:
 ```http
