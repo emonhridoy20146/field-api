@@ -16,6 +16,15 @@ const syncStateSchema = new Schema(
     // 1.44.0: the customer scope (`erp.customerScope`) the watermark `cursor` was made with; absent = receivables.
     scope: { type: String, default: undefined },
     lockedUntil: { type: Date, default: null }, // manual sync lock (_id 'manual-sync')
+    // 1.56.0 (ADR-074) — _id 'delta-run': when a full delta sync last ended (pull-to-refresh age check)
+    lastRunAt: { type: Date, default: undefined },
+    lastPartial: { type: Boolean, default: undefined },
+    // _id 'changes': the ERP change list (`cursor` = last event id handled); supported false = the ERP answered 404
+    supported: { type: Boolean, default: undefined },
+    checkedAt: { type: Date, default: undefined },
+    // _id 'webhook': when the ERP last pushed a verified event
+    lastReceivedAt: { type: Date, default: undefined },
+    lastEventType: { type: String, default: undefined },
   },
   { collection: 'erp_sync_state', versionKey: false },
 );

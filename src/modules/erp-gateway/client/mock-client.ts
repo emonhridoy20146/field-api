@@ -3,6 +3,7 @@ import { businessDate, diffDays } from '../../../core/time/index.js';
 import { mapBranch, mapCustomer, mapEmployee } from '../mappers/laravel-v1.js';
 import type {
   ErpBranch,
+  ErpChangeEvent,
   ErpClient,
   ErpCustomer,
   ErpEmployee,
@@ -48,6 +49,12 @@ export class MockErpClient implements ErpClient {
   maxBackdateDays: number | null = null;
   postCalls = 0;
   unavailable = false;
+  /** 1.56.0: the ERP change list. null = the ERP has none (404), like an ERP before the feature. */
+  changes: ErpChangeEvent[] | null = null;
+  /** Test hook: ids older than this one are pruned (410 CURSOR_EXPIRED). */
+  changesPrunedBefore: string | null = null;
+  /** Test hook: getCustomer waits this long first (a slow ERP). */
+  getCustomerDelayMs = 0;
 
   seedLaravel(data: { branches?: unknown[]; customers?: unknown[]; employees?: unknown[] }): this {
     for (const b of data.branches ?? []) {
@@ -122,9 +129,22 @@ export class MockErpClient implements ErpClient {
   }
 
   async getCustomer(id: string) {
+    if (this.getCustomerDelayMs > 0) await new Promise((r) => setTimeout(r, this.getCustomerDelayMs));
     this.guard();
     const c = this.customers.get(id);
     return c ? structuredClone(c) : null;
+  }
+
+  /** Event ids are numbers in order, as the ERP's (ASSUMPTION E-27). */
+  async listChanges(since: string | null, limit = 100) {
+    this.guard();
+    if (!this.changes) return null;
+    const byTime = since !== null && Number.isNaN(Number(since));
+    if (since !== null && !byTime && this.changesPrunedBefore !== null && Number(since) < Number(this.changesPrunedBefore)) return { items: [], next: null, expired: true };
+    // `since` is an event id, or an ISO time (after a 410): then every kept event counts
+    const after = this.changes.filter((e) => since === null || byTime || Number(e.eventId) > Number(since));
+    const items = after.slice(0, limit).map((e) => structuredClone(e));
+    return { items, next: after.length > limit ? items[items.length - 1]!.eventId : null };
   }
 
   async listPayments(id: string) {

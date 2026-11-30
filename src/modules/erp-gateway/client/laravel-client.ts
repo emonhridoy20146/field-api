@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CircuitBreaker } from './circuit-breaker.js';
 import {
   mapBranch,
+  mapChangePage,
   mapCustomer,
   mapCustomerPage,
   mapEmployee,
@@ -200,6 +201,20 @@ export class LaravelErpClient implements ErpClient {
       data: unknown[];
     };
     return b.data.map(mapPayment);
+  }
+
+  /**
+   * 1.56.0 (E-27, howlader-ERP PR #6): `GET /changes?since=<event id | ISO time>&limit=1..500`, oldest first.
+   * 404 = change list disabled; 410 CURSOR_EXPIRED = `since` older than the 7 days the ERP keeps.
+   */
+  async listChanges(since: string | null, limit = 100) {
+    const p = new URLSearchParams();
+    if (since) p.set('since', since);
+    p.set('limit', String(Math.min(500, Math.max(1, limit))));
+    const r = await this.get(`/changes?${p.toString()}`);
+    if (r.status === 404) return null;
+    if (r.status === 410) return { items: [], next: null, expired: true };
+    return mapChangePage(this.ok(r, 'changes'));
   }
 
   async getPaymentByKey(key: string) {

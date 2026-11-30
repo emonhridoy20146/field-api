@@ -3,9 +3,9 @@ import { syncMutations } from './sync.js';
 import { ctx } from '../../core/context/index.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { raiseResyncFloor } from '../../core/changefeed/index.js';
-import type { ErpCustomer } from '../erp-gateway/index.js';
+import { registerSyncTargetResolver, type ErpCustomer } from '../erp-gateway/index.js';
 import { customerRoutes } from './routes.js';
-import { branchProposalsSnapshot, markMissing, recomputeAllDerived, proposalSyncLoad, refeedBranches, refeedTaggedCustomers, setAsideReturnedPlans, showReturnedPlans, syncLoad, syncSnapshot, upsertFromErp } from './service.js';
+import { branchProposalsSnapshot, markMissing, recomputeAllDerived, proposalSyncLoad, refeedBranches, refeedTaggedCustomers, resolveSyncTarget, setAsideReturnedPlans, showReturnedPlans, syncLoad, syncSnapshot, upsertFromErp } from './service.js';
 import { listBranches } from '../branches/index.js';
 
 export const manifest: ModuleManifest = {
@@ -43,7 +43,7 @@ export const manifest: ModuleManifest = {
     },
   ],
   events: {
-    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided'],
+    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed'],
     consumes: ['erp.customer.synced', 'erp.reconcile.completed', 'user.updated', 'settings.changed'],
   },
   jobs: [{ name: 'customers.recompute-derived', schedule: '5 0 * * *', handler: async () => void (await recomputeAllDerived()) }],
@@ -98,7 +98,9 @@ export const manifest: ModuleManifest = {
     // ADR-038: phones that took their snapshot when staff saw only assigned customers reload once.
     await raiseResyncFloor('customers-branch-wide');
     const bus = ctx().bus;
-    bus.on('erp.customer.synced', async (p) => void (await upsertFromErp(p.customer as ErpCustomer, p.fetchedAt as Date)));
+    bus.on('erp.customer.synced', async (p) => void (await upsertFromErp(p.customer as ErpCustomer, p.fetchedAt as Date, { nudge: !!p.nudge })));
+    // 1.56.0: the admin's force sync of one branch / customer resolves ids and scope here (no import cycle).
+    registerSyncTargetResolver(resolveSyncTarget);
     bus.on('erp.reconcile.completed', async (p) => void (await markMissing(p.erpBranchId as string, p.seenErpCustomerIds as string[])));
     // ADR-038: a staff member's devices get the customers of a branch they joined and drop those of one they left.
     bus.on('user.updated', async (p) => {

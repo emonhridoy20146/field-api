@@ -254,6 +254,31 @@ export type PostPaymentResult =
   | { kind: 'transient'; error: string; retryAfterSec?: number }
   | { kind: 'fatal'; error: string; code: 'IDEMPOTENCY_MISMATCH' | 'AUTH' | 'UNKNOWN' };
 
+/**
+ * 1.56.0 (ADR-074): one ERP change notice, from the webhook or the ERP change list (`/changes`). Only ids: the ERP
+ * stays the truth, FOS fetches the customer itself. Types are the ERP's (customer.updated, payment.created, …).
+ */
+export interface ErpChangeEvent {
+  eventId: string;
+  type: string;
+  occurredAt: string | null;
+  erpCustomerId: string | null;
+  erpInvoiceId: string | null;
+  erpPaymentId: string | null;
+  erpEmployeeId: string | null;
+  erpBranchId: string | null;
+}
+
+/** A page of the ERP change list; `next` = the `since` value for the following call (null = caught up). */
+export interface ErpChangePage {
+  items: ErpChangeEvent[];
+  next: string | null;
+  /** ERP `meta.has_more`; absent = keep asking while `next` is set. */
+  hasMore?: boolean;
+  /** 410 CURSOR_EXPIRED: `since` is older than the ERP keeps (7 days); start again from a time. */
+  expired?: boolean;
+}
+
 export interface ErpClient {
   readonly mode: 'live' | 'mock';
   health(): Promise<{ ok: boolean; time: string | null }>;
@@ -274,6 +299,11 @@ export interface ErpClient {
   postPayment(input: PostPaymentInput): Promise<PostPaymentResult>;
   /** Used after timeouts before retrying (erp-integration-spec v2 §4.9). */
   getPaymentByKey(key: string): Promise<Extract<PostPaymentResult, { kind: 'posted' }> | null>;
+  /**
+   * 1.56.0 (ADR-074, ASSUMPTION E-27): changes after event id `since` (null = the most recent ones). Resolves `null`
+   * when the ERP has no change list (404: not built or not enabled yet); the caller then relies on the delta sync.
+   */
+  listChanges?(since: string | null, limit?: number): Promise<ErpChangePage | null>;
 }
 
 export class ErpUnavailableError extends Error {

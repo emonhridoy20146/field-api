@@ -2,7 +2,7 @@ import { ctx } from '../../core/context/index.js';
 import { formatBdt } from '../../core/money/index.js';
 import type { I18n } from '../../core/module/types.js';
 import { holdersOf } from '../rbac/index.js';
-import { notify } from './service.js';
+import { notify, syncNudge } from './service.js';
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -339,7 +339,7 @@ const RULES: Rule[] = [
   },
 ];
 
-export const CONSUMED_EVENTS = [...new Set(RULES.map((r) => r.event))];
+export const CONSUMED_EVENTS = [...new Set([...RULES.map((r) => r.event), 'customer.erp_changed'])];
 
 export function subscribe(): void {
   for (const r of RULES)
@@ -349,4 +349,8 @@ export function subscribe(): void {
       const to = (await r.to(p)).filter((id) => id && (r.keepActor || id !== str(p.requestedBy)));
       await notify({ userIds: to, type: r.type, title: r.title(p), body: r.body(p), ...(r.data ? { data: r.data(p) } : {}) });
     });
+  // 1.56.0 (ADR-074): the ERP pushed a change to a customer → phones holding it pull now (data-only push).
+  ctx().bus.on('customer.erp_changed', async (p) =>
+    void (await syncNudge({ customerId: str(p.customerId), assigneeId: str(p.assigneeId) || null, fanoutBranchId: str(p.fanoutBranchId) || null })),
+  );
 }

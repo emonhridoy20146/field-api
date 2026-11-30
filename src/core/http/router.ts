@@ -15,6 +15,10 @@ declare module 'fastify' {
     permission?: string;
     trackingAuth?: TrackingAuth;
   }
+  interface FastifyRequest {
+    /** 1.56.0: the JSON body as received (UTF-8 text), for signature checks (ERP webhook). */
+    rawBody: string | null;
+  }
 }
 
 /**
@@ -37,6 +41,8 @@ export interface RouteOpts {
   /** Allowed while user must still change password (auth endpoints). */
   allowPasswordChangeRequired?: boolean;
   bodyLimit?: number;
+  /** 1.56.0: a limit of its own instead of the global 100 per minute (e.g. the ERP webhook, keyed by IP). */
+  rateLimit?: { max: number; timeWindow: string };
 }
 
 export type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
@@ -95,6 +101,7 @@ export function defineRoutes(define: (r: Router) => void): FastifyPluginAsync<Ro
           access: opts.access,
           ...(typeof opts.access === 'object' && 'permission' in opts.access ? { permission: opts.access.permission } : {}),
           ...(opts.trackingAuth ? { trackingAuth: opts.trackingAuth } : {}),
+          ...(opts.rateLimit ? { rateLimit: opts.rateLimit } : {}),
         },
         preHandler: async (req) => guard(req, opts, pluginOpts.featureFlag),
         handler: async (req, reply) => {
