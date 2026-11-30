@@ -56,6 +56,8 @@ const customerSchema = new Schema(
       lastRefreshAt: { type: Date, default: null },
       // 1.23.0 (FR-CUS-016, ADR-042): numbers added in FOS; the ERP sync never writes this.
       extraPhones: { type: [Schema.Types.Mixed], default: [] },
+      // 1.54.0 (FR-PRM-007, ADR-072): promise cycle written by the promises module (setPromiseCycle); null = none.
+      promiseCycle: { type: Schema.Types.Mixed, default: null },
     },
     version: { type: Number, default: 1 },
     schemaVersion: { type: Number, default: 1 },

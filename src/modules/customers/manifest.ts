@@ -78,6 +78,11 @@ export const manifest: ModuleManifest = {
       { collection: 'erp_customers', key: { 'derived.totalOutstandingPoisha': -1, _id: 1 } },
       { collection: 'erp_customers', key: { 'derived.nextDueDate': 1, _id: 1 } },
     ]),
+    // 1.54.0 (FR-PRM-007, ADR-072): filter=promise_broken sorted newest break first, per branch and for the super admin.
+    indexMigration('20261130-0001-customers-promise-broken-indexes', [
+      { collection: 'erp_customers', key: { branchId: 1, 'fos.promiseCycle.state': 1, 'fos.promiseCycle.brokenDate': -1, _id: 1 } },
+      { collection: 'erp_customers', key: { 'fos.promiseCycle.state': 1, 'fos.promiseCycle.brokenDate': -1, _id: 1 } },
+    ]),
     // 1.14.0 (ADR-035): fill derived.missedCount (pin colours) for customers cached before it existed.
     { id: '20261118-0001-derive-missed-installments', up: async () => void (await recomputeAllDerived()) },
     // 1.50.0 (FR-CUS-023, ADR-068): returned invoices cached in `plans` move to `returnedPlans`; phones get the update.

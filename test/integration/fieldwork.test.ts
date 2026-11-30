@@ -155,9 +155,9 @@ describe('promises (FR-PRM-001..003)', () => {
     t.erp.officePayment('100246', '55100', 350_000);
     await deltaSync();
     expect(events).toContain('promise.kept');
-    t.clock.advance(24 * 3_600_000); // 17th: still within grace
-    expect(await evaluateDue()).toBe(0);
-    t.clock.advance(24 * 3_600_000); // 18th
+    // 1.54.0: grace 0 (owner decision 2026-11-30) — the 16th's promise is judged on the 17th, not one day later.
+    expect(await evaluateDue()).toBe(0); // still the 16th: not due yet
+    t.clock.advance(24 * 3_600_000); // 17th
     expect(await evaluateDue()).toBe(1);
     const bm = await as(t, '01700000002');
     expect((await bm.get(`/promises?customerId=${ids['100245']}`)).body.items.find((p: { id: string }) => p.id === broken.body.id).status).toBe('broken');

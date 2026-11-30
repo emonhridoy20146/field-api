@@ -1,11 +1,21 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.53.0
+  version: 1.54.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.54.0 (additive; FR-PRM-007, ADR-072, owner request 2026-11-30): promise cycles per customer. New
+    `CustomerListItem.promiseCycle` (`CustomerPromiseCycle`; so also `CustomerDetail` and the sync `customer` item):
+    the state from the customer's latest promise that is not cancelled or superseded (`none` | `open` | `broken` |
+    `partial` | `resolved`, any month, carried over across months), `brokenDate`, `daysSinceBroken`, `breakCount`,
+    `paidAfterLatestPromise`, the latest promise and this Dhaka month's promise counters (kept / partial apart).
+    New list filter `filter=promise_broken` (state `broken` or `partial`; on GET /customers and the map) with new sort
+    `-promiseBrokenDate` (the default when `promise_broken` is filtered and no `sort` is sent), `MapPin.promiseState`,
+    `promiseState` on customer items of GET /search, `promiseStats.customersPromiseBroken` on the dashboard.
+    `Promise.createdDate` (Dhaka date the promise was made). GET /promises?customerId= of a customer outside the
+    caller's customer scope is now 404 (was an empty page). Setting `promises.graceDays` default 1 → 0.
     1.53.0 (additive; FR-CUS-024, ADR-071 amends ADR-068, owner request 2026-11-26): returned invoices are shown again
     but never counted. New `CustomerDetail.returnedPlans` (also on the sync `customer` item): the returned invoices as
     `Plan` with `returned: true`, `collectable: false` and their `payments`. `plans` still never holds one and every
@@ -605,14 +615,14 @@ paths:
         every customer of their branches (one or more) since 1.19.0, or only the ones assigned to them in a branch whose
         setting `customers.staffVisibility` is `assigned`. `assignedTo=me` gives the caller's own work list.
       parameters:
-        - { name: filter, in: query, style: form, explode: false, schema: { type: array, items: { type: string, enum: [overdue, due_today, promised_today, bad_suggested, tagged_bad, no_location, unassigned, paid_up] } } }
+        - { name: filter, in: query, style: form, explode: false, schema: { type: array, items: { type: string, enum: [overdue, due_today, promised_today, bad_suggested, tagged_bad, no_location, unassigned, paid_up, promise_broken] } }, description: 'Status filters, combined with OR. `promise_broken` (added in 1.54.0, FR-PRM-007) = `promiseCycle.state` is `broken` or `partial` (latest promise broken or partly kept and not paid since, any earlier month included); without `sort` those rows come newest break first (`-promiseBrokenDate`)' }
         - { name: assignedTo, in: query, schema: { type: string, description: "'me' or a userId" } }
         - $ref: '#/components/parameters/BranchId'
         - { name: areaId, in: query, schema: { type: string } }
         - { name: q, in: query, schema: { type: string }, description: 'Name (bn/en), customer code, ERP id, mobile number (last digits, 4 or more) or invoice number (separators ignored, e.g. S24052 finds S-24052). Bangla digits are accepted (2026-11-26). Since 1.53.0 (FR-CUS-024) a returned invoice number finds its customer too; the row carries `returnedInvoiceCount` / `onlyReturned`.' }
         - { name: near, in: query, schema: { type: string, example: '22.7101,90.3705' } }
         - { name: radiusM, in: query, schema: { type: integer, default: 5000 } }
-        - { name: sort, in: query, schema: { type: string, enum: [distance, -daysOverdue, name, -totalOutstanding, nextDueDate] } }
+        - { name: sort, in: query, schema: { type: string, enum: [distance, -daysOverdue, name, -totalOutstanding, nextDueDate, -promiseBrokenDate] }, description: 'Default `-daysOverdue`; since 1.54.0 the default is `-promiseBrokenDate` when `filter` includes `promise_broken`. `-promiseBrokenDate` (added in 1.54.0) = newest `promiseCycle.brokenDate` first, customers without one last' }
         - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 1000 }, description: 'Rows per page. Maximum 1000 since 1.46.0 (was 200)' }
         - { name: cursor, in: query, schema: { type: string }, description: 'Opaque `nextCursor` of the previous page. Ignored when `offset` is sent' }
         - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 1000000 }, description: 'Added in 1.46.0. 0-based row number to start at (page N of size L = `offset=(N-1)*L`); works with every filter and sort, wins over `cursor`. Past the end = empty `items`, `nextCursor` null. With sort=distance only the nearest 2000 in the radius are paged' }
@@ -629,7 +639,7 @@ paths:
       parameters:
         - { name: bbox, in: query, required: true, schema: { type: string, example: '90.30,22.65,90.42,22.75' }, description: 'minLng,minLat,maxLng,maxLat' }
         - { name: zoom, in: query, schema: { type: integer } }
-        - { name: filter, in: query, schema: { type: string } }
+        - { name: filter, in: query, schema: { type: string }, description: 'Same values as GET /customers `filter` (comma separated), `promise_broken` included since 1.54.0' }
         - $ref: '#/components/parameters/BranchId'
         - $ref: '#/components/parameters/PayStateFilter'
         - $ref: '#/components/parameters/InvoiceKind'
@@ -1765,9 +1775,16 @@ paths:
         `brokenWithoutFollowUp=true` = broken or partially kept promises that have no follow-up promise (cancelled follow-ups
         do not count), newest first, so the office can see who was not followed up; with `status` it narrows to that status.
         `followUpOf=<id>` lists the follow-ups of one promise.
+        Promise history of one customer (1.54.0, FR-PRM-007): `customerId=<id>` returns every promise of the customer
+        (all statuses, all months), newest first (by creation), paged with `limit` / `cursor`. Each row carries
+        `createdByName`, `createdDate`, `promisedDate`, `promisedAmountPoisha`, `paidTowardsPoisha`, `status`, `closedAt`,
+        `attempt`, `followUpOf` and `note`. The customer must be in the caller's customer scope (the scope of GET
+        /customers/{id}); otherwise 404 NOT_FOUND (before 1.54.0 an empty page). The promise read scope still applies.
       parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: ownerId, in: query, schema: { type: string } }, { name: createdBy, in: query, schema: { type: string }, description: 'Added in 1.45.0. Who made the promise' }, { name: brokenWithoutFollowUp, in: query, schema: { type: string, enum: ['true', 'false'] }, description: 'Added in 1.45.0' }, { name: followUpOf, in: query, schema: { type: string }, description: 'Added in 1.45.0' }, { name: customerId, in: query, schema: { type: string }, description: 'Documented in 1.4.0' }, { name: date, in: query, schema: { type: string, format: date }, description: 'Promised date; wins over from/to' }, { name: from, in: query, schema: { type: string, format: date }, description: 'Promised date from, inclusive (1.4.0)' }, { name: to, in: query, schema: { type: string, format: date }, description: 'Promised date to, inclusive (1.4.0)' }, { name: status, in: query, schema: { $ref: '#/components/schemas/PromiseStatus' } }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/PromiseListItem' } }, nextCursor: { type: [string, 'null'] } } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
     post:
       tags: [promises]
       operationId: createPromise
@@ -2942,7 +2959,64 @@ components:
         returnedInvoiceCount: { type: integer, minimum: 0, description: 'Added in 1.53.0 (FR-CUS-024). Invoices of the customer returned in the ERP (not in `invoiceCount`, never counted in any number). 0 when none. Older servers omit it: treat as 0' }
         onlyReturned: { type: boolean, description: 'Added in 1.53.0 (FR-CUS-024). true when the customer has invoices and every one was returned (`returnedInvoiceCount` > 0 and `invoiceCount.total` = 0). Clients show the "returned product customer" marker and do not open the row; the customer is still listed and GET /customers/{id} still works. Older servers omit it: treat as false' }
         activity: { $ref: '#/components/schemas/CustomerActivity' }
+        promiseCycle: { $ref: '#/components/schemas/CustomerPromiseCycle' }
         erpFetchedAt: { type: string, format: date-time }
+    CustomerPromiseCycle:
+      type: object
+      description: |
+        Added in 1.54.0 (FR-PRM-007, ADR-072). Where the customer stands with promises, from the LATEST promise that is
+        not cancelled or superseded (any month). Older servers omit it: treat as `{ state: none }`.
+        - `none`: no such promise.
+        - `open`: the latest promise is not judged yet (its date has not passed, or tonight's 00:30 run has not judged it).
+        - `broken`: it was judged broken (nothing paid) and no payment has come since its promised date (ERP payment or
+          field collection not in the ERP yet; payments of a returned invoice and removed / voided ones never count).
+        - `partial`: it was judged partially kept and the promised amount is still not reached by the payments made
+          since the promise was made. Stays in the broken list so staff get a new promise.
+        - `resolved`: the latest promise was kept, or a payment came after it broke, or the rest of a partial was paid
+          (`resolvedBy`).
+        A new promise makes the customer `open` again; if it breaks, the customer is `broken` again. A customer broken
+        in an earlier month stays `broken` / `partial` until they pay or make a new promise. The state is recomputed by
+        the server when a promise is made, cancelled or judged (00:30 Dhaka) and when an ERP payment or a field
+        collection of the customer arrives (or a field collection is voided, withdrawn or edited); phones receive the
+        customer through the change feed then.
+        Client rendering (the row marker): `open` + `paidAfterLatestPromise` → "paid, promise open"; `open` without it →
+        "promise open" (an `activity.paidPoisha` > 0 then means the customer paid earlier this month, before the new
+        promise: show the paid mark and the open promise as two separate marks, never as "kept"); `broken` → red
+        "promise broken N days" (`daysSinceBroken`); `partial` → amber "partly kept" with the same days; `resolved` →
+        no promise marker (`resolvedBy` may be shown on the customer page); `none` → nothing.
+      required: [state, breakCount, paidAfterLatestPromise, month]
+      properties:
+        state: { type: string, enum: [none, open, broken, partial, resolved] }
+        resolvedBy: { type: [string, 'null'], enum: [kept, paid, null], description: '`kept` = the latest promise was kept; `paid` = a payment came after it broke or the rest of a partial was paid. null unless `state` is `resolved`' }
+        brokenDate: { type: [string, 'null'], format: date, description: 'Promised date of the latest promise when `state` is `broken` or `partial`; otherwise null. The broken list sorts by it, newest first' }
+        daysSinceBroken: { type: [integer, 'null'], minimum: 0, description: 'Asia/Dhaka days from `brokenDate` to today; null when `brokenDate` is null. A phone working offline may add the days passed since it stored the customer' }
+        breakCount: { type: integer, minimum: 0, description: 'How many of the customer''s promises were judged broken or partially kept (all time)' }
+        paidAfterLatestPromise: { type: boolean, description: 'A payment (ERP payment, or field collection not in the ERP yet) is dated on or after the day the latest promise was made. With `state: open` it tells "paid this month and a new promise is still open" apart from "paid earlier this month"' }
+        latest:
+          description: The latest promise that is not cancelled or superseded (the one the state comes from); null when `state` is `none`
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [id, status, createdDate, promisedDate, promisedAmountPoisha, paidTowardsPoisha]
+              properties:
+                id: { type: string }
+                status: { $ref: '#/components/schemas/PromiseStatus' }
+                createdDate: { type: string, format: date, description: 'Asia/Dhaka date the promise was made' }
+                promisedDate: { type: string, format: date }
+                promisedAmountPoisha: { type: integer }
+                paidTowardsPoisha: { type: integer, description: 'ERP money counted towards it (as on Promise)' }
+                createdBy: { type: string }
+                createdByName: { type: string }
+        month:
+          type: object
+          description: Promises of the current Asia/Dhaka month. Unlike `activity.promisesKept`, fully kept and partially kept are apart
+          required: [month, made, kept, partial, broken]
+          properties:
+            month: { type: string, example: '2026-11', description: 'A phone that stored the customer in an earlier month shows zeros until the customer is reloaded' }
+            made: { type: integer, description: 'Promises made this month (cancelled ones not counted); same as `activity.promisesMade`' }
+            kept: { type: integer, description: 'Promises due this month that were kept in full' }
+            partial: { type: integer, description: 'Promises due this month that were partially kept' }
+            broken: { type: integer, description: 'Promises due this month that were broken' }
     CustomerActivity:
       type: object
       description: |
@@ -3167,6 +3241,7 @@ components:
         missedCount: { type: integer, description: 'Added in 1.14.0' }
         returnedInvoiceCount: { type: integer, minimum: 0, description: 'Added in 1.53.0 (FR-CUS-024). See CustomerListItem.returnedInvoiceCount' }
         onlyReturned: { type: boolean, description: 'Added in 1.53.0 (FR-CUS-024). See CustomerListItem.onlyReturned (draw the returned marker; do not open the customer from the pin)' }
+        promiseState: { type: string, enum: [none, open, broken, partial, resolved], description: 'Added in 1.54.0 (FR-PRM-007). `CustomerListItem.promiseCycle.state`. Older servers omit it: treat as none' }
     SearchResult:
       type: object
       description: One GET /search hit (schema named in 1.52.0; the fields before `tag` are unchanged).
@@ -3178,6 +3253,7 @@ components:
         tag: { $ref: '#/components/schemas/TagSummary', description: 'Added in 1.52.0. Customer items only (`type: customer`); absent on user and receipt items and from older servers' }
         returnedInvoiceCount: { type: integer, minimum: 0, description: 'Added in 1.53.0 (FR-CUS-024). Customer items only. See CustomerListItem.returnedInvoiceCount' }
         onlyReturned: { type: boolean, description: 'Added in 1.53.0 (FR-CUS-024). Customer items only. See CustomerListItem.onlyReturned (a hit found by a returned invoice number shows the marker and is not opened)' }
+        promiseState: { type: string, enum: [none, open, broken, partial, resolved], description: 'Added in 1.54.0 (FR-PRM-007). Customer items only. `CustomerListItem.promiseCycle.state` (show the broken marker on the hit)' }
     TimelineItem:
       type: object
       properties:
@@ -3586,6 +3662,7 @@ components:
             status: { $ref: '#/components/schemas/PromiseStatus' }
             paidTowardsPoisha: { type: integer }
             createdAt: { type: string }
+            createdDate: { type: string, format: date, description: 'Added in 1.54.0 (FR-PRM-007). Asia/Dhaka date the promise was made (payments from this day count towards it)' }
             followUpOf: { type: [string, 'null'], description: 'Added in 1.45.0. The promise this one follows up; null for a first promise' }
             followUpId: { type: [string, 'null'], description: 'Added in 1.45.0. The newest follow-up of this promise that is not cancelled; null when nobody followed it up' }
             attempt: { type: integer, minimum: 1, description: 'Added in 1.45.0. 1 for a first promise, 2 for its follow-up, 3 for the follow-up of that, …' }
@@ -3919,7 +3996,7 @@ components:
           description: |
             Present for op=upsert. Shape per entity (1.2.0 documents the mapping; values unchanged):
             customer → CustomerDetail (1.50.0: `plans` is the full list without returned invoices; `returnedPlanIds` = ids to delete;
-            1.53.0: `returnedPlans` = the returned invoices to store flagged and never count, `returnedInvoiceCount`, `onlyReturned`) · collection → Collection · visit → Visit · note → Note · promise → Promise ·
+            1.53.0: `returnedPlans` = the returned invoices to store flagged and never count, `returnedInvoiceCount`, `onlyReturned`; 1.54.0: `promiseCycle`) · collection → Collection · visit → Visit · note → Note · promise → Promise ·
             tag → Tag (with customerId) · handover → Handover · assignment → Assignment · area → Area · deposit → Deposit ·
             attendance_day → AttendanceDay · notification → Notification · broadcast → Broadcast · setting → { key, value } ·
             contact_attempt → ContactAttempt · location_proposal → OwnLocationProposal (1.7.0; sent only to the staff member who proposed, on create and on the manager's decision) ·
@@ -4060,6 +4137,7 @@ components:
             keptRate: { type: [number, 'null'], description: 'kept ÷ (kept + partiallyKept + broken), 2 decimals; null when none was decided' }
             brokenRate: { type: [number, 'null'] }
             brokenWithoutFollowUp: { $ref: '#/components/schemas/DashboardCount' }
+            customersPromiseBroken: { allOf: [ { $ref: '#/components/schemas/DashboardCount' }, { description: 'Added in 1.54.0 (FR-PRM-007). Customers in scope whose `promiseCycle.state` is `broken` or `partial` now (whatever the range); the link opens GET /customers?filter=promise_broken' } ] }
         overdueCustomers: { allOf: [ { $ref: '#/components/schemas/DashboardAmount' }, { description: 'Added in 1.45.0. Same figures as `overdue` with a link' } ] }
         payStates: { type: array, description: 'Added in 1.45.0. Customers in scope by pin colour', items: { allOf: [ { $ref: '#/components/schemas/DashboardCount' }, { type: object, required: [payState], properties: { payState: { $ref: '#/components/schemas/PayState' } } } ] } }
         topStaff:

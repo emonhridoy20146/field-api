@@ -727,6 +727,15 @@ export async function pendingByCustomer(customerIds: string[]): Promise<Map<stri
   return new Map(rows.map((r: { _id: string; sum: number }) => [r._id, r.sum]));
 }
 
+/**
+ * 1.54.0 (FR-PRM-007): the customer's field collections the ERP does not have yet (business date, amount, invoice),
+ * for the promise cycle. Posted ones are left out: the ERP payment cache holds them, so no money is seen twice.
+ */
+export async function pendingFieldPayments(customerId: string): Promise<{ date: string; amountPoisha: number; erpPlanId: string | null }[]> {
+  const rows = (await CollectionModel.find({ customerId, status: { $in: PENDING_STATUSES } }).select({ businessDate: 1, amountPoisha: 1, erpPlanId: 1 }).lean()) as Lean[];
+  return rows.map((r) => ({ date: r.businessDate as string, amountPoisha: r.amountPoisha as number, erpPlanId: (r.erpPlanId as string | undefined) ?? null }));
+}
+
 /** 1.24.0 (FR-CUS-017): field money recorded in the current Dhaka month that is not in the ERP yet, per customer. */
 export async function monthPendingByCustomer(customerIds: string[]): Promise<Map<string, number>> {
   const from = `${businessDate(ctx().clock.now()).slice(0, 7)}-01`;

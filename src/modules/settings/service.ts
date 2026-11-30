@@ -129,6 +129,21 @@ export async function setSystem(key: string, value: unknown, branchId?: string):
   clearSettingsCache();
 }
 
+/**
+ * Changes a stored global value that equals `from` and that no person ever set (`updatedBy` is null: written by a
+ * migration or seed through setSystem) to `to`. A value an admin saved is left alone. For a changed manifest default
+ * (1.54.0 `promises.graceDays` 1 → 0). Idempotent: once changed, `from` no longer matches. Returns rows changed.
+ */
+export async function replaceUntouchedGlobal(key: string, from: unknown, to: unknown): Promise<number> {
+  const d = def(key);
+  const v = validateValue(d, to);
+  const r = await SettingModel.updateOne({ key, scope: 'global', value: from, updatedBy: null }, { $set: { value: v, updatedAt: ctx().clock.now() } });
+  if (r.modifiedCount !== 1) return 0;
+  await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: null, before: { value: from }, after: { value: v }, reason: 'system' });
+  clearSettingsCache();
+  return 1;
+}
+
 // ---------- holidays & shifts (FR-SET-002/003) ----------
 
 export const holidaySchema = z
