@@ -69,11 +69,9 @@ export const manifest: ModuleManifest = {
         }
         return out;
       },
-      // A fresh device starts from today's state (work-in done? on a break?).
-      snapshot: async (user: AuthUser) => {
-        const day = await s.myToday(user);
-        return { items: [{ ...day, id: `${user.id}:${day.businessDate}` }], nextCursor: null };
-      },
+      // A fresh device starts from today's state (work-in done? on a break?) and the days since the 1st of the previous
+      // month, so the month and day views work offline on a new phone (1.60.1).
+      snapshot: async (user: AuthUser, cursor: string | null, limit: number) => s.snapshotDays(user, cursor, limit),
     },
   ],
   syncMutations,
