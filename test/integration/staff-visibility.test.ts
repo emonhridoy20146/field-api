@@ -17,6 +17,19 @@ const ids: Record<string, string> = {};
 const erpIds = (items: { erpCustomerId: string }[]) => items.map((x) => x.erpCustomerId).sort();
 type Change = { entity: string; op: string; id: string; data?: { assignee?: { id: string } } };
 
+// 1.60.1: a bootstrap also carries ~2 months of the caller's attendance days, so read it to the end.
+async function bootAll(c: Awaited<ReturnType<typeof as>>): Promise<{ status: number; body: { items: { entity: string; data: { erpCustomerId: string } }[]; pullCursor: string; settings: Record<string, unknown> } }> {
+  const items: { entity: string; data: { erpCustomerId: string } }[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const r: { status: number; body: { items: typeof items; nextCursor: string | null; pullCursor: string; settings: Record<string, unknown> } } = await c.get(`/sync/bootstrap?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    expect(r.status).toBe(200);
+    items.push(...r.body.items);
+    cursor = r.body.nextCursor;
+    if (!cursor) return { status: r.status, body: { ...r.body, items } };
+  }
+}
+
 async function pullAll(phone: string, cursor: string): Promise<{ changes: Change[]; next: string }> {
   const c = await as(t, phone);
   const out: Change[] = [];
@@ -72,7 +85,7 @@ describe('branch-wide visibility for field staff (FR-CUS-015)', () => {
 
   it('bootstrap carries the whole branch', async () => {
     const fs = await as(t, '01700000003');
-    const r = await fs.get('/sync/bootstrap?limit=50');
+    const r = await bootAll(fs);
     expect(r.status).toBe(200);
     expectConforms('GET', '/sync/bootstrap', 200, r.body);
     const got = r.body.items.filter((i: { entity: string }) => i.entity === 'customer').map((i: { data: { erpCustomerId: string } }) => i.data);
@@ -81,7 +94,7 @@ describe('branch-wide visibility for field staff (FR-CUS-015)', () => {
   });
 
   it("a change to a colleague's customer reaches every device of the branch; reassigning never deletes it there", async () => {
-    const head = (await (await as(t, '01700000003')).get('/sync/bootstrap?limit=50')).body.pullCursor as string;
+    const head = (await bootAll(await as(t, '01700000003'))).body.pullCursor as string;
     await applyAssignments([{ customerId: ids['100246']!, assigneeId: s.fs1.id }]);
     const fs1 = await pullAll('01700000003', head);
     const c1 = fs1.changes.find((x) => x.id === ids['100246']);
@@ -100,7 +113,7 @@ describe('branch-wide visibility for field staff (FR-CUS-015)', () => {
 describe('staff in several branches (FR-USER-001, FR-CUS-015)', () => {
   it('adding a branch sends its customers to the device; removing it drops them', async () => {
     const sa = await as(t, '01700000001');
-    const head = (await (await as(t, '01700000003')).get('/sync/bootstrap?limit=50')).body.pullCursor as string;
+    const head = (await bootAll(await as(t, '01700000003'))).body.pullCursor as string;
     const up = await sa.patch(`/users/${s.fs1.id}`, { branchIds: [s.branchA, s.branchB], reason: 'covers Patuakhali too' });
     expect(up.status).toBe(200);
     expect(up.body.branchIds).toEqual([s.branchA, s.branchB]);
@@ -130,7 +143,7 @@ describe('setting customers.staffVisibility = assigned (per branch)', () => {
   it('switching a branch to assigned narrows the list and drops the others from devices; switching back restores them', async () => {
     const sa = await as(t, '01700000001');
     const fsPhone = '01700000004'; // fs2: owns nothing now (100246 moved to fs1)
-    const head = (await (await as(t, fsPhone)).get('/sync/bootstrap?limit=50')).body.pullCursor as string;
+    const head = (await bootAll(await as(t, fsPhone))).body.pullCursor as string;
     const r = await sa.patch('/settings', { branchId: s.branchA, changes: { 'customers.staffVisibility': 'assigned' }, reason: 'assigned only for now' });
     expect(r.status).toBe(200);
     const fs = await as(t, fsPhone);
@@ -155,7 +168,7 @@ describe('phones that took their snapshot before branch-wide visibility (1.20.1,
     // the test database was empty when the app booted: nothing to reset
     expect((await CounterModel.findById('sync_floor:customers-branch-wide').lean())?.value).toBe(0);
     const fs = await as(t, '01700000004');
-    const old = (await fs.get('/sync/bootstrap?limit=50')).body.pullCursor as string;
+    const old = (await bootAll(fs)).body.pullCursor as string;
     expect((await fs.get(`/sync/pull?cursor=${old}`)).status).toBe(200);
 
     // first boot of 1.20.1 on a database with history
@@ -168,7 +181,7 @@ describe('phones that took their snapshot before branch-wide visibility (1.20.1,
     expect(r.status).toBe(410);
     expect(r.body.code).toBe('CURSOR_EXPIRED');
     expectConforms('GET', '/sync/pull', 410, r.body);
-    const snap = await fs.get('/sync/bootstrap?limit=50');
+    const snap = await bootAll(fs);
     expect(Number((snap.body.pullCursor as string).slice(2))).toBeGreaterThanOrEqual(floor);
     const got = snap.body.items.filter((i: { entity: string }) => i.entity === 'customer').map((i: { data: { erpCustomerId: string } }) => i.data);
     expect(erpIds(got)).toEqual(['100245', '100246', '100247', '100248']);
@@ -193,7 +206,7 @@ describe('first load of a whole branch (2026-11-19)', () => {
       got.push(...r.body.items.filter((i) => i.entity === 'customer').map((i) => i.data));
       cursor = r.body.nextCursor;
       pages++;
-    } while (cursor && pages < 50);
+    } while (cursor && pages < 200);
     expect(erpIds(got)).toEqual(['100245', '100246', '100247', '100248']);
     expect(got.find((c) => c.erpCustomerId === '100247')?.plans).toEqual([]);
     expect(got.find((c) => c.erpCustomerId === '100245')?.plans.length).toBeGreaterThan(0);

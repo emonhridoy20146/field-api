@@ -189,8 +189,10 @@ describe('bootstrap of a reinstalled app (FR-SYNC-006)', () => {
       cursor = r.body.nextCursor;
     } while (cursor);
     const of = (e: string) => items.filter((i) => i.entity === e);
-    expect(of('attendance_day')).toHaveLength(1);
+    // 1.60.1: today first, then the caller's own days back to the 1st of the previous month (2026-10-01).
+    expect(of('attendance_day')).toHaveLength(46);
     expect(of('attendance_day')[0]!.id).toBe(`${s.fs1.id}:2026-11-15`);
+    expect(of('attendance_day').at(-1)!.id).toBe(`${s.fs1.id}:2026-10-01`);
     expect(of('attendance_day')[0]!.data.firstIn).toBeTruthy();
     expect(of('visit').map((i) => i.data.clientId)).toContain(visitClientId);
     expect(of('promise').length).toBeGreaterThan(0);

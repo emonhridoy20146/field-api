@@ -386,6 +386,28 @@ export async function dayOf(user: Pick<AuthUser, 'id'>, date: string) {
   return (await withTracking([await recompute(u, date)], () => u.branchIds[0] ?? null))[0]!;
 }
 
+/**
+ * 1.60.1 (FR-SYNC-006): the caller's own days for /sync/bootstrap, newest first, from the 1st of the previous Dhaka
+ * month through today, so a phone that signs in fresh shows past attendance offline. Today comes with its events
+ * (myToday). The cursor is the next (older) date to send. Someone exempt from attendance (FR-ATT-014) gets nothing.
+ */
+export async function snapshotDays(user: AuthUser, cursor: string | null, limit: number) {
+  const u = await getUser(user.id);
+  if (!u) throw notFound('user');
+  const [me] = await withoutExempt([u]);
+  const now = today();
+  const [y, m] = now.split('-').map(Number) as [number, number];
+  const first = m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01`;
+  const top = cursor && isIsoDate(cursor) && cursor <= now ? cursor : now;
+  if (!me || top < first) return { items: [], nextCursor: null };
+  const bottom = addDays(top, -(Math.max(1, limit) - 1)) < first ? first : addDays(top, -(Math.max(1, limit) - 1));
+  const items: Record<string, unknown>[] = [];
+  const pastTop = top === now ? addDays(now, -1) : top;
+  if (top === now) items.push(await myToday(user));
+  if (pastTop >= bottom) items.push(...(await daysOf([me], bottom, pastTop)).reverse());
+  return { items: items.map((d) => ({ ...d, id: `${u.id}:${d.businessDate as string}` })), nextCursor: bottom > first ? addDays(bottom, -1) : null };
+}
+
 /** Dashboard counters for today in the caller's scope. */
 export async function todayCounts(user: AuthUser, branchId?: string) {
   const all = await days(user, { branchId, from: today(), to: today() });
