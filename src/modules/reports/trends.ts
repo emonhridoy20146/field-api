@@ -55,9 +55,10 @@ export async function staffPerformance(user: AuthUser, q: z.infer<typeof perform
   if (on['module.attendance'])
     for (const d of await attendanceDays(user, { branchId, userId: q.userId, from, to })) {
       const a = att.get(d.userId) ?? { presentDays: 0, lateDays: 0, halfDays: 0, lateMin: 0, breakMin: 0 };
-      if (d.firstIn !== null) a.presentDays++;
-      if (d.firstIn !== null && d.lateMin > 0) a.lateDays++;
-      if (d.halfDay) a.halfDays++; // FR-ATT-015 big late
+      // FR-ATT-017 (1.60.0): an admin's override decides whether the day counts as present.
+      if (d.countedPresent) a.presentDays++;
+      if (d.countedPresent && d.lateMin > 0) a.lateDays++;
+      if (d.halfDay) a.halfDays++; // FR-ATT-015 big late, or an admin's half-day override
       a.lateMin += d.lateMin;
       a.breakMin += d.breakMin;
       att.set(d.userId, a);

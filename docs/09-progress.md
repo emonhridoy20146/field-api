@@ -28,6 +28,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Returned invoices hidden everywhere, customer kept (`returnedPlans`, `returnedPlanIds`; owner request 2026-11-26, contract 1.50.0) | FR-CUS-023 | ✅ API (ADR-068, amended by ADR-071); staff-app: delete plans named in `returnedPlanIds`; admin-web: nothing required |
 | Returned invoices shown, never counted; `returnedInvoiceCount` / `onlyReturned` marker on list, map, search, sync (owner request 2026-11-26, contract 1.53.0) | FR-CUS-024 | ✅ API (ADR-071); staff-app + admin-web: show `returnedPlans` marked, never count them or `Payment.returned`; "returned product customer" marker, `onlyReturned` rows not opened |
 | ERP HR attendance v2 + payroll v2: attendance sent to the ERP, ERP day results / summary / schedule / off-day plans / payslips / targets read back, webhooks (behind `erp.hrSync`, contract 1.59.0) | FR-HR-001..006 | ✅ API (ADR-077; ERP field names E-30..E-38 confirmed, OD-40 decided); staff-app + admin-web: ☐ |
+| Admin day override: status + reason on any past day or today, wins every count, staff notified, audited, forwarded to the ERP with `erpSync` (owner request 2026-12-02, contract 1.60.0) | FR-ATT-017 | ✅ API (ADR-079; OD-41 default; ERP E-39 assumption); admin-web + staff-app: ☐ |
 | Assignments, areas, bulk assign | FR-ASG-* | ✅ API |
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |

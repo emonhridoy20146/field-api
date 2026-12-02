@@ -189,6 +189,17 @@ const RULES: Rule[] = [
     data: (p) => ({ businessDate: str(p.businessDate) }),
   },
   {
+    // 1.60.0 (FR-ATT-017): an admin overrode the staff member's day; the reason is part of the message.
+    event: 'attendance.overridden',
+    type: 'attendance.overridden',
+    to: (p) => [str(p.userId)],
+    keepActor: true,
+    title: () => t('হাজিরা পরিবর্তন', 'Attendance changed'),
+    body: (p) =>
+      t(`আপনার ${str(p.businessDate)} এর হাজিরা অ্যাডমিন ${str(p.statusLabelBn)} করেছেন: ${str(p.reason)}`, `An admin set your attendance of ${str(p.businessDate)} to ${str(p.statusLabelEn)}: ${str(p.reason)}`),
+    data: (p) => ({ businessDate: str(p.businessDate), status: str(p.status) }),
+  },
+  {
     event: 'cowork.requested',
     type: 'cowork.requested',
     to: (p) => (Array.isArray(p.toUserIds) ? p.toUserIds.map(str) : []),

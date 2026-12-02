@@ -253,6 +253,7 @@ export class LaravelErpClient implements ErpClient {
       }
     },
     correctAttendanceDay: (i) => this.hrWrite('PUT', `/attendance-days/${encodeURIComponent(i.erpEmployeeId)}/${i.date}`, hrMap.toAttendanceCorrectionRequest(i)),
+    overrideAttendanceDay: (i) => this.hrWrite('PUT', `/attendance-days/${encodeURIComponent(i.erpEmployeeId)}/${i.date}`, hrMap.toAttendanceOverrideRequest(i)),
     listAttendanceDays: (q) =>
       this.hrRead(`/attendance-days?${new URLSearchParams({ employee_id: q.erpEmployeeId, from: q.from, to: q.to }).toString()}`, hrMap.mapAttendanceDays, 'attendance-days'),
     getAttendanceSummary: (q) =>

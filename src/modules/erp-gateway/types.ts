@@ -356,6 +356,19 @@ export interface ErpAttendanceCorrectionInput {
   actorName: string;
 }
 
+/**
+ * 1.60.0 (FR-ATT-017, ADR-079): an admin's override of a day's status. `auto` removes it (the ERP derives the day from
+ * its times again). FOS statuses; the mapper turns them into the ERP's.
+ */
+export type ErpDayOverrideStatus = 'absent' | 'present' | 'half_day' | 'leave' | 'holiday' | 'weekly_off' | 'auto';
+export interface ErpAttendanceOverrideInput {
+  erpEmployeeId: string;
+  date: string;
+  status: ErpDayOverrideStatus;
+  reason: string;
+  actorName: string;
+}
+
 /** Result of an ERP HR write. */
 export type ErpHrWriteResult =
   | { kind: 'ok'; erpId: string | null; replay: boolean; data?: unknown }
@@ -535,6 +548,8 @@ export interface ErpEmployeePerformance {
 export interface ErpHrApi {
   postAttendanceEvents(events: ErpAttendanceEventInput[]): Promise<ErpAttendanceEventsResult>;
   correctAttendanceDay(input: ErpAttendanceCorrectionInput): Promise<ErpHrWriteResult>;
+  /** 1.60.0 (FR-ATT-017): the same ERP endpoint with a status and no times (the punches stay as they are). */
+  overrideAttendanceDay(input: ErpAttendanceOverrideInput): Promise<ErpHrWriteResult>;
   listAttendanceDays(q: { erpEmployeeId: string; from: string; to: string }): Promise<ErpAttendanceDay[] | null>;
   getAttendanceSummary(q: { erpEmployeeId: string; month: string }): Promise<ErpAttendanceSummary | null>;
   listShifts(): Promise<ErpShifts | null>;

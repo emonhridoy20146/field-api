@@ -125,6 +125,16 @@ describe('HR mappers: writes', () => {
     });
   });
 
+  it('1.60.0 day override (FR-ATT-017, E-39): status, reason, actor; no times; leave goes as absent with "Leave: "', () => {
+    const o = (status: Parameters<typeof m.toAttendanceOverrideRequest>[0]['status']) =>
+      m.toAttendanceOverrideRequest({ erpEmployeeId: '7', date: '2026-11-12', status, reason: 'not at work', actorName: 'Owner' });
+    expect(o('absent')).toEqual({ status: 'absent', reason: 'not at work', actor_name: 'Owner' });
+    for (const s of ['present', 'half_day', 'holiday', 'weekly_off', 'auto'] as const) expect(o(s)).toEqual({ status: s, reason: 'not at work', actor_name: 'Owner' });
+    expect(o('leave')).toEqual({ status: 'absent', reason: 'Leave: not at work', actor_name: 'Owner' });
+    expect(o('absent')).not.toHaveProperty('first_in');
+    expect(o('absent')).not.toHaveProperty('last_out');
+  });
+
   it('correction, shift, weekly offs, rules, plan, target requests', () => {
     expect(m.toAttendanceCorrectionRequest({ erpEmployeeId: '7', date: '2026-11-14', firstIn: new Date('2026-11-14T04:00:00Z'), lastOut: null, reason: 'forgot', actorName: 'Manager A' })).toEqual({
       first_in: '2026-11-14T10:00:00+06:00',

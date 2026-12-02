@@ -11,6 +11,8 @@ import { decimalToPoisha, poishaToDecimal } from '../../../core/money/index.js';
 import type {
   ErpAdvances,
   ErpAttendanceCorrectionInput,
+  ErpAttendanceOverrideInput,
+  ErpDayOverrideStatus,
   ErpAttendanceDay,
   ErpAttendanceEventInput,
   ErpAttendanceEventsResult,
@@ -102,6 +104,16 @@ export function toAttendanceEventsRequest(events: ErpAttendanceEventInput[]): Re
 /** PUT /attendance-days/{employee}/{date} body (E-31). `status: auto` lets the ERP derive the day from the times. */
 export function toAttendanceCorrectionRequest(i: ErpAttendanceCorrectionInput): Record<string, unknown> {
   return { first_in: i.firstIn ? dhakaIso(i.firstIn) : null, last_out: i.lastOut ? dhakaIso(i.lastOut) : null, status: 'auto', reason: i.reason, actor_name: i.actorName };
+}
+
+/**
+ * 1.60.0 (FR-ATT-017, E-31): an admin's override as `PUT /attendance-days/{employee}/{date}` with a status and no times,
+ * so the ERP keeps the punches it has. The ERP has no `leave` status (E-31: auto|present|absent|half_day|holiday|
+ * weekly_off): leave goes as absent with the reason prefixed "Leave: " (ASSUMPTION E-39).
+ */
+const OVERRIDE_STATUS: Record<ErpDayOverrideStatus, string> = { absent: 'absent', present: 'present', half_day: 'half_day', leave: 'absent', holiday: 'holiday', weekly_off: 'weekly_off', auto: 'auto' };
+export function toAttendanceOverrideRequest(i: ErpAttendanceOverrideInput): Record<string, unknown> {
+  return { status: OVERRIDE_STATUS[i.status], reason: i.status === 'leave' ? `Leave: ${i.reason}` : i.reason, actor_name: i.actorName };
 }
 
 /** PUT /shifts body (E-34): one employee override, or `clear: true` to remove it. */

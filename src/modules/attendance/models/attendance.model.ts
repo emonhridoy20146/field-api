@@ -54,6 +54,18 @@ const daySchema = new Schema(
     closed: { type: Boolean, default: false },
     flags: { type: [String], default: [] },
     shift: { type: { start: String, end: String, _id: false }, default: null },
+    // FR-ATT-017 (1.60.0): counts as a present day (work-in, or an admin's present / half-day override); absent on days
+    // derived before 1.60.0, read as "has a work-in".
+    countedPresent: Boolean,
+    // FR-ATT-017 (1.60.0, ADR-079): an admin's override of the day's status; wins over the derived status for every count.
+    // `recompute` never writes these three fields, so a re-derivation keeps them.
+    override: { type: { status: String, reason: String, by: String, byName: String, at: Date, changeId: String, _id: false }, default: null },
+    overrideHistory: {
+      type: [{ changeId: String, at: Date, by: String, byName: String, from: String, to: String, reason: String, _id: false }],
+      default: undefined,
+    },
+    // Where the last override change stands in the ERP (erp.hrSync on): pending | synced | refused. null = not forwarded.
+    erpSync: { type: { state: String, changeId: String, code: String, message: String, at: Date, _id: false }, default: null },
     updatedAt: Date,
   },
   { collection: 'attendance_days', versionKey: false },
