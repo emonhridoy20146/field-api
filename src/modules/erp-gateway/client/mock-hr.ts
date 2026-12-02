@@ -1,6 +1,7 @@
 import type {
   ErpAdvances,
   ErpAttendanceCorrectionInput,
+  ErpAttendanceOverrideInput,
   ErpAttendanceDay,
   ErpAttendanceEventInput,
   ErpAttendanceEventsResult,
@@ -44,6 +45,7 @@ export class MockErpHr implements ErpHrApi {
   unavailable = false;
   events = new Map<string, ErpAttendanceEventInput>();
   corrections: ErpAttendanceCorrectionInput[] = [];
+  overrides: ErpAttendanceOverrideInput[] = [];
   days = new Map<string, ErpAttendanceDay>();
   summaries = new Map<string, ErpAttendanceSummary>();
   shifts: ErpShifts = { items: [], defaults: null };
@@ -61,7 +63,7 @@ export class MockErpHr implements ErpHrApi {
   lockedDays = new Set<string>();
   /** `<employee>:<date>` that are not off days: an off-day plan for them is refused NOT_OFF_DAY. */
   notOffDays = new Set<string>();
-  calls = { postEvents: 0, correct: 0, reads: 0 };
+  calls = { postEvents: 0, correct: 0, override: 0, reads: 0 };
   private failQueue: HrFail[] = [];
   private seq = 900;
 
@@ -160,8 +162,24 @@ export class MockErpHr implements ErpHrApi {
     });
   }
 
+  /** 1.60.0 (FR-ATT-017): the override goes to the same endpoint as a correction, with a status and no times. */
+  overrideAttendanceDay(i: ErpAttendanceOverrideInput) {
+    this.calls.override++;
+    return this.write(() => {
+      const key = `${i.erpEmployeeId}:${i.date}`;
+      if (this.lockedDays.has(key)) return { kind: 'rejected', status: 409, code: 'LOCKED', message: 'payroll month is locked' };
+      this.overrides.push(structuredClone(i));
+      return { kind: 'ok', erpId: key, replay: false };
+    });
+  }
+
   listAttendanceDays(q: { erpEmployeeId: string; from: string; to: string }) {
-    return this.read(() => [...this.days.values()].filter((d) => d.erpEmployeeId === q.erpEmployeeId && d.date >= q.from && d.date <= q.to).sort((a, b) => a.date.localeCompare(b.date)));
+    return this.read(() =>
+      [...this.days.values()]
+        .filter((d) => d.erpEmployeeId === q.erpEmployeeId && d.date >= q.from && d.date <= q.to)
+        .map((d) => (this.lockedDays.has(`${d.erpEmployeeId}:${d.date}`) ? { ...d, locked: true } : d))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    );
   }
 
   getAttendanceSummary(q: { erpEmployeeId: string; month: string }) {

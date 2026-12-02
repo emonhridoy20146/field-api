@@ -25,6 +25,16 @@ export const attendanceRoutes = defineRoutes((r) => {
     reply.code(201);
     return s.correct(requireUser(req), parse(s.correctionSchema, req.body), requestMeta(req));
   });
+  // FR-ATT-017 (1.60.0): an admin overrides the status of a staff member's day (today or past); `auto` removes it.
+  const dayParams = (req: { params: unknown }) => req.params as { userId: string; date: string };
+  r.put('/attendance/days/:userId/:date/override', { access: perm('attendance.override') }, async (req) => {
+    const p = dayParams(req);
+    return s.setOverride(requireUser(req), p.userId, p.date, parse(s.overrideSchema, req.body), requestMeta(req));
+  });
+  r.get('/attendance/days/:userId/:date/override', { access: perm('attendance.override') }, async (req) => {
+    const p = dayParams(req);
+    return s.overrideHistory(requireUser(req), p.userId, p.date);
+  });
 
   // Staff see their own requests; holders of attendance.manage see their branches (service scope).
   r.get('/leave-requests', { access: { anyOf: ['leave.request', 'attendance.manage'] } }, async (req) =>

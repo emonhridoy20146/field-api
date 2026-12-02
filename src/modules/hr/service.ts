@@ -20,7 +20,7 @@ import * as audit from '../audit/index.js';
 import { getSetting, listHolidays, resolveShift } from '../settings/index.js';
 import { displayName, findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
 import { getBranch, getByErpBranchId } from '../branches/index.js';
-import { attendanceEventsForErp, attendanceMyMonth } from '../attendance/index.js';
+import { attendanceEventsForErp, attendanceMyMonth, attendanceOverrideOf, type AttendanceOverrideInput } from '../attendance/index.js';
 import {
   erpClient,
   freshFetchTimeoutMs,
@@ -39,6 +39,7 @@ import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow,
 
 export const OUTBOX_PUSH_DAY = 'hr.push_day';
 export const OUTBOX_PUSH_CORRECTION = 'hr.push_correction';
+export const OUTBOX_PUSH_OVERRIDE = 'hr.push_override';
 const PUSH_TTL_MS = 400 * 86_400_000;
 const CACHE_TTL_MS = 40 * 86_400_000;
 /** The ERP takes at most this many events per call. */
@@ -156,12 +157,26 @@ export async function onAttendanceCorrected(p: Record<string, unknown>): Promise
   await enqueue(OUTBOX_PUSH_CORRECTION, { userId, businessDate: date, eventId: String(p.eventId ?? ''), reason: String(p.reason ?? ''), by: String(p.by ?? '') });
 }
 
+type PushKind = 'event' | 'correction' | 'override';
+
 async function markPush(
   id: string,
-  doc: { kind: 'event' | 'correction'; userId: string; branchId: string | null; businessDate: string; status: string; erpId?: string | null; code?: string | null; message?: string | null; reason?: string | null; by?: string | null },
+  doc: {
+    kind: PushKind;
+    userId: string;
+    branchId: string | null;
+    businessDate: string;
+    status: string;
+    erpId?: string | null;
+    code?: string | null;
+    message?: string | null;
+    reason?: string | null;
+    by?: string | null;
+    overrideStatus?: string | null;
+  },
 ) {
   const at = now();
-  await HrPushModel.updateOne({ _id: id }, { $set: { erpId: null, code: null, message: null, reason: null, by: null, ...doc, at, expiresAt: new Date(at.getTime() + PUSH_TTL_MS) } }, { upsert: true });
+  await HrPushModel.updateOne({ _id: id }, { $set: { erpId: null, code: null, message: null, reason: null, by: null, overrideStatus: null, ...doc, at, expiresAt: new Date(at.getTime() + PUSH_TTL_MS) } }, { upsert: true });
 }
 
 /**
@@ -242,11 +257,105 @@ export async function handlePushCorrection(payload: Record<string, unknown>): Pr
   return { status: 'done' };
 }
 
+// ---------------- FR-ATT-017: admin overrides to the ERP (1.60.0, ADR-079) ----------------
+
+/**
+ * The attendance module asks before it stores an override (registered as its port): forward to the ERP when
+ * `erp.hrSync` is on, and refuse a day the ERP has locked (payroll finalized). The lock is read fresh from the ERP's day
+ * row; when the ERP cannot be reached the override is stored and the ERP's later refusal shows on the day.
+ */
+export async function overrideErpCheck(userId: string, date: string): Promise<{ forward: boolean; locked: boolean }> {
+  const api = hrApi();
+  if (!api || !(await hrSyncOn())) return { forward: false, locked: false };
+  const u = await getUser(userId);
+  if (!u?.erpEmployeeId) return { forward: true, locked: false };
+  const emp = u.erpEmployeeId;
+  try {
+    const days = await bounded(api.listAttendanceDays({ erpEmployeeId: emp, from: date, to: date }));
+    return { forward: true, locked: !!days?.some((d) => d.date === date && d.locked) };
+  } catch (e) {
+    ctx().logger.warn({ err: e }, 'erp lock check failed');
+    return { forward: true, locked: false };
+  }
+}
+
+/** The ERP's answer for one override change, written on the attendance day by the attendance module (by event). */
+async function overrideResult(p: { userId: string; branchId: string | null; businessDate: string; changeId: string }, state: 'pending' | 'synced' | 'refused', code: string | null, message: string | null) {
+  await ctx().bus.emit('hr.attendance_override_synced', { ...p, state, code, message });
+}
+
+/** bus `attendance.overridden`: queue the change for the ERP (only when it was meant to be forwarded). */
+export async function onAttendanceOverridden(p: Record<string, unknown>): Promise<void> {
+  const userId = typeof p.userId === 'string' ? p.userId : null;
+  const date = typeof p.businessDate === 'string' ? p.businessDate : null;
+  if (!userId || !date || p.forward !== true || !(await hrSyncOn())) return;
+  await enqueue(OUTBOX_PUSH_OVERRIDE, { userId, businessDate: date, changeId: String(p.changeId ?? ''), status: String(p.status ?? ''), reason: String(p.reason ?? ''), by: String(p.by ?? '') });
+}
+
+const OVERRIDE_INPUTS = new Set<AttendanceOverrideInput>(['absent', 'present', 'half_day', 'leave', 'holiday', 'weekly_off', 'auto']);
+
+/**
+ * Outbox `hr.push_override`: ERP `PUT /attendance-days/{employee}/{date}` with the status, reason and the admin's
+ * name. A change already replaced by a newer one is not sent (the newer one is queued). Refusals (409 LOCKED …) are kept
+ * for the data-quality page and shown on the day (`erpSync: refused`).
+ */
+export async function handlePushOverride(payload: Record<string, unknown>): Promise<OutboxResult> {
+  const userId = String(payload.userId ?? '');
+  const date = String(payload.businessDate ?? '');
+  const changeId = String(payload.changeId ?? '');
+  const status = String(payload.status ?? '') as AttendanceOverrideInput;
+  if (!userId || !isIsoDate(date) || !changeId || !OVERRIDE_INPUTS.has(status)) return { status: 'failed', error: 'bad payload' };
+  const api = hrApi();
+  if (!api || !(await hrSyncOn())) return { status: 'done' };
+  const u = await getUser(userId);
+  if (!u) return { status: 'done' };
+  const current = await attendanceOverrideOf(userId, date);
+  if (current?.changeId !== changeId) return { status: 'done' };
+  const reason = String(payload.reason ?? '');
+  const by = String(payload.by ?? '');
+  const branchId = u.branchIds[0] ?? null;
+  const id = `override:${changeId}`;
+  const base = { kind: 'override' as const, userId, branchId, businessDate: date, reason, by, overrideStatus: status };
+  const ref = { userId, branchId, businessDate: date, changeId };
+  if (!u.erpEmployeeId) {
+    await markPush(id, { ...base, status: 'unlinked' });
+    await overrideResult(ref, 'pending', 'NOT_LINKED', null);
+    return { status: 'done' };
+  }
+  const actor = by ? await getUser(by) : null;
+  const r = await boundedWrite(api.overrideAttendanceDay({ erpEmployeeId: u.erpEmployeeId, date, status, reason, actorName: actor ? displayName(actor) : 'Field app' }));
+  const v = pushVerdict(r);
+  if (!v.done) return { status: 'retry', error: v.error, ...(v.delaySec ? { delaySec: v.delaySec } : {}) };
+  const code = r.kind === 'rejected' ? r.code : null;
+  const message = r.kind === 'rejected' ? r.message : null;
+  await markPush(id, { ...base, status: v.status, erpId: r.kind === 'ok' ? r.erpId : null, code, message });
+  await overrideResult(ref, v.status === 'sent' ? 'synced' : 'refused', code, message);
+  await invalidate(`att:${userId}:${monthOf(date)}`);
+  await recordChange({ entity: 'hr_month', entityId: `${userId}:${monthOf(date)}`, userIds: [userId], branchId });
+  return { status: 'done' };
+}
+
 /** The outbox gave up (24 h): keep it visible on the data-quality page. */
-export async function onPushGaveUp(payload: Record<string, unknown>, error: string, kind: 'event' | 'correction'): Promise<void> {
+export async function onPushGaveUp(payload: Record<string, unknown>, error: string, kind: PushKind): Promise<void> {
   const userId = String(payload.userId ?? '');
   const date = String(payload.businessDate ?? '');
   const u = userId ? await getUser(userId) : null;
+  if (kind === 'override') {
+    const changeId = String(payload.changeId ?? '');
+    await markPush(`override:${changeId}`, {
+      kind,
+      userId,
+      branchId: u?.branchIds[0] ?? null,
+      businessDate: date,
+      status: 'failed',
+      message: error.slice(0, 300),
+      reason: String(payload.reason ?? ''),
+      by: String(payload.by ?? ''),
+      overrideStatus: String(payload.status ?? ''),
+    });
+    await overrideResult({ userId, branchId: u?.branchIds[0] ?? null, businessDate: date, changeId }, 'refused', 'GAVE_UP', error.slice(0, 300));
+    return;
+  }
   await markPush(kind === 'correction' ? `correction:${String(payload.eventId ?? '')}` : `day:${userId}:${date}`, {
     kind,
     userId,
@@ -272,6 +381,7 @@ export async function resendUnlinked(): Promise<number> {
     businessDate: string;
     reason?: string | null;
     by?: string | null;
+    overrideStatus?: string | null;
   }[];
   const linked = new Map<string, boolean>();
   let queued = 0;
@@ -282,6 +392,10 @@ export async function resendUnlinked(): Promise<number> {
     if (r.kind === 'correction') {
       await HrPushModel.deleteOne({ _id: r._id });
       await enqueue(OUTBOX_PUSH_CORRECTION, { userId: r.userId, businessDate: r.businessDate, eventId: r._id.replace(/^correction:/, ''), reason: r.reason ?? '', by: r.by ?? '' });
+      queued++;
+    } else if (r.kind === 'override') {
+      await HrPushModel.deleteOne({ _id: r._id });
+      await enqueue(OUTBOX_PUSH_OVERRIDE, { userId: r.userId, businessDate: r.businessDate, changeId: r._id.replace(/^override:/, ''), status: r.overrideStatus ?? '', reason: r.reason ?? '', by: r.by ?? '' });
       queued++;
     } else days.add(`${r.userId}|${r.businessDate}`);
   }
@@ -332,7 +446,7 @@ export async function dataQuality(actor: AuthUser, q: { branchId?: string | unde
       })),
     problems: problems.map((p) => ({
       id: p._id,
-      kind: p.kind as 'event' | 'correction',
+      kind: p.kind as PushKind,
       userId: p.userId,
       branchId: p.branchId,
       businessDate: p.businessDate,
@@ -429,7 +543,7 @@ async function localMonth(userId: string, month: string): Promise<{ days: HrDay[
           presentDays: s.present,
           absentDays: s.absent,
           halfDays: s.bigLateHalfDays,
-          manualHalfDays: 0,
+          manualHalfDays: s.manualHalfDays,
           holidays: s.holiday,
           weeklyOffs: s.weeklyOff,
           offDayDuties: s.offDaysWorked,

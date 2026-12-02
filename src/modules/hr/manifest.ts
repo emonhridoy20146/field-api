@@ -4,6 +4,7 @@ import { ctx } from '../../core/context/index.js';
 import { registerOutboxHandler } from '../../core/events/outbox.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { registerErpEventHandler } from '../erp-gateway/index.js';
+import { registerAttendanceOverrideErpPort } from '../attendance/index.js';
 import { hrRoutes } from './routes.js';
 import * as s from './service.js';
 
@@ -47,8 +48,8 @@ export const manifest: ModuleManifest = {
   ],
   routes: hrRoutes,
   events: {
-    emits: [],
-    consumes: ['attendance.event', 'attendance.auto_closed', 'attendance.corrected', 'outbox:hr.push_day', 'outbox:hr.push_correction'],
+    emits: ['hr.attendance_override_synced'],
+    consumes: ['attendance.event', 'attendance.auto_closed', 'attendance.corrected', 'attendance.overridden', 'outbox:hr.push_day', 'outbox:hr.push_correction', 'outbox:hr.push_override'],
   },
   jobs: [{ name: 'hr.send-unlinked', schedule: '17 * * * *', handler: async () => void (await s.resendUnlinked()) }],
   syncEntities: [
@@ -81,6 +82,10 @@ export const manifest: ModuleManifest = {
     bus.on('attendance.corrected', s.onAttendanceCorrected);
     registerOutboxHandler(s.OUTBOX_PUSH_DAY, s.handlePushDay, (p, err) => s.onPushGaveUp(p, err, 'event'));
     registerOutboxHandler(s.OUTBOX_PUSH_CORRECTION, s.handlePushCorrection, (p, err) => s.onPushGaveUp(p, err, 'correction'));
+    // 1.60.0 (FR-ATT-017, ADR-079): admin day overrides go to the ERP; the attendance module asks about locks first.
+    bus.on('attendance.overridden', s.onAttendanceOverridden);
+    registerOutboxHandler(s.OUTBOX_PUSH_OVERRIDE, s.handlePushOverride, (p, err) => s.onPushGaveUp(p, err, 'override'));
+    registerAttendanceOverrideErpPort({ check: s.overrideErpCheck });
     registerErpEventHandler(s.onErpEvent);
   },
 };

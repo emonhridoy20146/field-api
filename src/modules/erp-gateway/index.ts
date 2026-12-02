@@ -50,6 +50,8 @@ export type {
   ConflictCode,
   PaymentMethod,
   ErpHrApi,
+  ErpAttendanceOverrideInput,
+  ErpDayOverrideStatus,
   ErpHrWriteResult,
   ErpAttendanceEventInput,
   ErpAttendanceEventsResult,

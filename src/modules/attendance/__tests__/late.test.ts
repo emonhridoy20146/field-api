@@ -67,6 +67,7 @@ describe('month late deduction (FR-ATT-015)', () => {
       smallLateAbsences: 1,
       bigLateAbsentDays: 1.5,
       lateDeductionDays: 2.5,
+      manualHalfDays: 0,
       lateAbsences: 2,
     });
     expect(monthLate([], r)).toMatchObject({ smallLateCount: 0, lateDeductionDays: 0, lateAbsences: 0 });

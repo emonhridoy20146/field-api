@@ -33,6 +33,11 @@ export interface MonthLate {
   smallLateAbsences: number;
   bigLateAbsentDays: number;
   lateDeductionDays: number;
+  /**
+   * FR-ATT-017 (1.60.0): days an admin set to half day (override); each is 0.5 day deducted like a big late, but it is
+   * not a late, so it is outside `lateDeductionDays`.
+   */
+  manualHalfDays: number;
   /** Kept for clients before 1.55.0, which show whole days: floor(lateDeductionDays) (ADR-073). */
   lateAbsences: number;
 }
@@ -41,10 +46,12 @@ export interface MonthLate {
 export function monthLate(days: { lateKind: LateKind; halfDay: boolean }[], rules: LateRules): MonthLate {
   const smallLateCount = days.filter((d) => d.lateKind === 'small').length;
   const bigLateCount = days.filter((d) => d.lateKind === 'big').length;
-  const bigLateHalfDays = days.filter((d) => d.halfDay).length;
+  // A half day without a big late is an admin override (FR-ATT-017), counted apart.
+  const bigLateHalfDays = days.filter((d) => d.halfDay && d.lateKind === 'big').length;
+  const manualHalfDays = days.filter((d) => d.halfDay && d.lateKind !== 'big').length;
   const smallLateAbsences = rules.smallLatesPerAbsent > 0 ? Math.floor(smallLateCount / rules.smallLatesPerAbsent) : 0;
   // Halves are exact in binary floating point, so the sums below never drift.
   const bigLateAbsentDays = bigLateHalfDays * 0.5;
   const lateDeductionDays = smallLateAbsences + bigLateAbsentDays;
-  return { smallLateCount, bigLateCount, bigLateHalfDays, smallLateAbsences, bigLateAbsentDays, lateDeductionDays, lateAbsences: Math.floor(lateDeductionDays) };
+  return { smallLateCount, bigLateCount, bigLateHalfDays, smallLateAbsences, bigLateAbsentDays, lateDeductionDays, manualHalfDays, lateAbsences: Math.floor(lateDeductionDays) };
 }

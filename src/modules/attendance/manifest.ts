@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ctx } from '../../core/context/index.js';
 import type { ModuleManifest } from '../../core/module/types.js';
 import { syncMutations } from './sync.js';
 import { indexMigration } from '../../core/db/migrations.js';
@@ -21,10 +22,15 @@ export const manifest: ModuleManifest = {
       description: { en: 'Does not do attendance: hidden in the app, never counted absent or late (FR-ATT-014)', bn: 'হাজিরা লাগবে না: অ্যাপে হাজিরা দেখাবে না, অনুপস্থিত বা দেরি গণনা হবে না' },
       defaults: { super_admin: true, area_manager: true },
     },
+    {
+      key: 'attendance.override',
+      description: { en: "Override a staff member's day (absent, present, half day, leave, holiday, weekly off) with a reason (FR-ATT-017)", bn: 'কারণসহ কর্মীর দিনের হাজিরা পরিবর্তন (অনুপস্থিত, উপস্থিত, হাফ ডে, ছুটি…)' },
+      defaults: { super_admin: true },
+    },
     { key: 'leave.request', description: { en: 'Request leave', bn: 'ছুটির আবেদন' }, defaults: { field_staff: true } },
   ],
   routes: attendanceRoutes,
-  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled', 'attendance.selfie_upload_stuck', 'attendance.selfie_linked'], consumes: [] },
+  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled', 'attendance.selfie_upload_stuck', 'attendance.selfie_linked', 'attendance.overridden'], consumes: ['hr.attendance_override_synced'] },
   settings: [
     { key: 'attendance.overtimeAfterMin', type: 'int', default: 30, branchOverridable: true, exposeToApp: true, description: 'FR-ATT-011 work past the shift end counts as overtime only from this many minutes (work on a weekly off day or holiday always counts)' },
     // Deprecated in 1.55.0 (ADR-073): still listed and sent to apps so older clients keep reading it; no longer used.
@@ -49,7 +55,7 @@ export const manifest: ModuleManifest = {
     { name: 'attendance.finalize', schedule: '15 0 * * *', handler: async () => void (await s.finalize()) },
     { name: 'attendance.selfie-stuck', schedule: '*/15 * * * *', handler: async () => void (await s.flagStuckSelfies()) },
   ],
-  notificationTypes: [{ type: 'attendance.auto_closed' }, { type: 'leave.decided' }],
+  notificationTypes: [{ type: 'attendance.auto_closed' }, { type: 'leave.decided' }, { type: 'attendance.overridden' }],
   inboxTypes: [{ type: 'attendance.absent', severity: 'low' }, { type: 'leave.requested', severity: 'low' }, { type: 'attendance.selfie_upload_stuck', severity: 'low' }],
   syncEntities: [
     {
@@ -84,4 +90,8 @@ export const manifest: ModuleManifest = {
     // FR-ATT-016 (1.57.0): the selfie-stuck job looks for photos still awaited.
     indexMigration('20261130-0001-attendance-selfie-pending-index', [{ collection: 'attendance_events', key: { selfiePendingSince: 1 } }]),
   ],
+  init() {
+    // FR-ATT-017 (1.60.0): the ERP's answer to an override, from the hr module (by event: attendance never imports hr).
+    ctx().bus.on('hr.attendance_override_synced', s.onOverrideErpResult);
+  },
 };

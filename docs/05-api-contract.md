@@ -97,6 +97,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /promises` · `POST /promises` · `POST /promises/{id}/cancel` | `promise.view` / `promise.create` | FR-PRM-001 |
 | `POST /attendance/events` · `GET /attendance/me/today` | `attendance.record` | FR-ATT-001 |
 | `GET /attendance/days` · `GET /attendance/summary` · `POST /attendance/corrections` | `attendance.view` / `attendance.manage` | FR-ATT-004/006 |
+| `PUT /attendance/days/{userId}/{date}/override` · `GET /attendance/days/{userId}/{date}/override` (admin day override and its history, 1.60.0) | `attendance.override` | FR-ATT-017 |
 | `POST /leave-requests` · `GET /leave-requests` · `POST /leave-requests/{id}/decision` · `POST /leave-requests/{id}/cancel` (own pending, 1.12.0) | `leave.request` / `attendance.manage` | FR-ATT-008 |
 | `POST /location/points` · `POST /location/heartbeat` | auth (staff on duty); points also with `Authorization: Tracking <token>` (1.49.0) | FR-LOC-001..004/010, FR-LOC-013 |
 | `POST /location/state` | auth (staff on duty, `attendance.record`); also `Authorization: Tracking <token>` (1.58.0) | FR-LOC-014 |
@@ -725,6 +726,23 @@ GET /api/v1/hr/data-quality?branchId=6750…                       (report.view)
 ```
 Sync change entities (after the ERP webhooks; the current month unless the event names one): `hr_month` (`<userId>:<YYYY-MM>`), `hr_schedule` (`<userId>`), `payslip` (`<userId>:<YYYY-MM>`), `hr_performance` (`<userId>:<YYYY-MM>`); `data` = the GET answer above. Staff-app wording: `source: erp` → "ERP অনুযায়ী" / "as the office counts it"; `source: local` → "অ্যাপের হিসাব" / "as the app counts it"; `stale` → "ERP-এর শেষ তথ্য" / "last ERP data, {erpFetchedAt}"; `locked` → "বেতন চূড়ান্ত" / "payroll finalized".
 
+### 3.9u Admin overrides a staff member's day (1.60.0, FR-ATT-017, ADR-079)
+The staff member worked-in from the phone on 2026-12-01, but the super admin knows they were not at work:
+```http
+PUT /api/v1/attendance/days/6740…/2026-12-01/override        (attendance.override)
+{ "status": "absent", "reason": "অফিসে ছিল না, ফোন থেকে হাজিরা দিয়েছে" }
+→ 200 { "userId": "6740…", "businessDate": "2026-12-01", "status": "absent", "firstIn": "2026-12-01T03:05:00.000Z", "lastOut": "2026-12-01T12:10:00.000Z",
+        "lateMin": 0, "lateKind": "none", "halfDay": false, "overtimeMin": 0, "countedPresent": false, "flags": ["overridden"], …,
+        "override": { "status": "absent", "reason": "অফিসে ছিল না, ফোন থেকে হাজিরা দিয়েছে", "byName": "Super Admin", "at": "2026-12-02T05:00:00.000Z" },
+        "overrideHistory": [ { "at": "2026-12-02T05:00:00.000Z", "byName": "Super Admin", "from": null, "to": "absent", "reason": "অফিসে ছিল না, ফোন থেকে হাজিরা দিয়েছে" } ],
+        "erpSync": { "state": "pending", "code": null, "message": null, "at": "2026-12-02T05:00:00.000Z" } }
+```
+- The punches stay (`firstIn`, `lastOut`, GET /attendance/events with their photos and places; each event also shows the day's `override`). Counts follow the override: the month summary counts the day absent, not present, and its late is gone from `smallLateCount` / `lateDeductionDays`; `half_day` reads `status: present` + `halfDay: true` and is counted in `manualHalfDays`.
+- The staff member gets the notification `attendance.overridden` ("আপনার 2026-12-01 এর হাজিরা অ্যাডমিন অনুপস্থিত করেছেন: …") and the change `attendance_day` `6740…:2026-12-01`: reload that day (and the month screen).
+- `{ "status": "auto", "reason": "ভুল করে দেওয়া হয়েছিল" }` removes the override; the history keeps both changes: `GET …/2026-12-01/override → { override: null, erpSync, items: [ … ] }`.
+- Errors: tomorrow → 422 `BUSINESS_RULE` `FUTURE_DATE`; the ERP has finalized that payroll month → 409 `INVALID_STATE` `{ reason: "LOCKED" }`; someone outside your branches → 404.
+- With `erp.hrSync` on: `erpSync.state` goes `pending` → `synced`, or `refused` with the ERP's `code` (e.g. `LOCKED`); refusals are listed on `GET /hr/data-quality` with `kind: "override"`.
+
 ### 3.9r Why an attendance event has no location or photo (1.57.0, FR-ATT-016, ADR-075)
 ```http
 GET /api/v1/attendance/events?userId=6750…a1&date=2026-11-30        (attendance.view; out of scope → 404)
@@ -827,7 +845,7 @@ Pushes to the staff phone while an incident is open: visible `tracking.alert` on
 | 412 | `PRECONDITION_FAILED` | Reload and retry edit. |
 | 413 | `PAYLOAD_TOO_LARGE` | Split batch. |
 | 422 | `OFF_DUTY` | Location outside duty; drop points. |
-| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0), `OFF_DAY_PLAN_WINDOW` (1.59.0, `details.opensAt`, `details.closesAt`), `ERP_REJECTED` (1.59.0, the ERP refused an HR write: `details.erpCode`, `details.message`)). 409 `INVALID_STATE` with `details.reason: NOT_LINKED_TO_ERP` (1.59.0): the user has no ERP employee. |
+| 422 | `BUSINESS_RULE` | `details.rule` (e.g. `PROMISE_DATE_RANGE`, `PROMISE_FOLLOW_UP_INVALID` (1.45.0, `details.reason`), `REASON_REQUIRED`, `LAST_SUPER_ADMIN`, `COWORK_INVALID_INVITEE`, `COWORK_TOO_MANY`, `TARGET_IN_PAST`, `PERMISSION_NOT_GRANTABLE` (1.48.0, `details.key`, `details.role`), `REQUEST_INVALID_TARGET` (1.48.0), `OFF_DAY_PLAN_WINDOW` (1.59.0, `details.opensAt`, `details.closesAt`), `ERP_REJECTED` (1.59.0, the ERP refused an HR write: `details.erpCode`, `details.message`), `FUTURE_DATE` / `CANNOT_OVERRIDE_OWN_ATTENDANCE` (1.60.0, day override)). 409 `INVALID_STATE` with `details.reason: NOT_LINKED_TO_ERP` (1.59.0): the user has no ERP employee; with `details.reason: LOCKED` (1.60.0): the ERP has finalized the payroll of that day (day override). |
 | 423 | `ACCOUNT_LOCKED` | `details.until`; since 1.47.0 also `details.retryAfterSec`, `details.scope` (`account` \| `ip`) and `Retry-After`. |
 | 426 | `UPGRADE_REQUIRED` | `details.minVersion`, `details.storeUrl`. |
 | 429 | `RATE_LIMITED` | Honour `Retry-After`. |

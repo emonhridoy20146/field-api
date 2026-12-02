@@ -8,7 +8,8 @@ import { Schema, model } from 'mongoose';
 const pushSchema = new Schema(
   {
     _id: String,
-    kind: { type: String, enum: ['event', 'correction'], required: true },
+    // 1.60.0: `override` = an admin's day override (FR-ATT-017), `_id` = `override:<changeId>`.
+    kind: { type: String, enum: ['event', 'correction', 'override'], required: true },
     userId: { type: String, required: true },
     branchId: { type: String, default: null },
     businessDate: { type: String, required: true },
@@ -21,6 +22,8 @@ const pushSchema = new Schema(
     /** Correction only: why, and who (the ERP needs both). */
     reason: { type: String, default: null },
     by: { type: String, default: null },
+    /** Override only: the status sent (absent, present, … or auto). */
+    overrideStatus: { type: String, default: null },
     at: { type: Date, required: true },
     expiresAt: { type: Date, required: true },
   },
