@@ -3,7 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
-### Fixed — collections refused a valid receipt number (owner report 2026-12-03; FR-COL-002, no contract change)
+#### Fixed (owner report 2026-12-03: collections "not accepted — VALIDATION_FAILED"; FR-COL-002, ADR-012, ADR-018)
+- **Receipt numbers are matched by the collector's whole prefix**, not split by a fixed `{BRANCH}-{STAFF}` pattern: ERP staff codes with a `-` or longer than 10 characters (e.g. `EMP-00007`) made every receipt fail, even from server-issued blocks.
+- **An offline-series receipt (`…-YYMMDD-OFF001`) is accepted under any well-formed prefix**, including the phone's device prefix (`DEV-XXXXXX`) used when no block reached it for the day. The collector comes from the token, so the label is never a reason to drop money.
+- No contract change (the check is server-side only). Collections already refused for this keep their idempotency key on the phone; "আবার চেষ্টা" in Problems sends them again and they are applied once.
+
+## Fixed — collections refused a valid receipt number (owner report 2026-12-03; FR-COL-002, no contract change)
 - **A collector working more than one branch** (super admin, area manager, a branch manager of several branches) got 400 `VALIDATION_FAILED` "receiptNo prefix must be …" when collecting from a customer outside their first branch: receipt blocks (`POST /receipts/blocks`) are issued under the collector's **first** branch, but `POST /collections` (and the sync `collection` mutation) checked the **customer's** branch. Now any of the collector's branches, or the customer's branch (older phones), is accepted; another staff code is still refused. Uniqueness is unchanged (one counter per prefix and day).
 - **The phone's offline series** `{prefix}-{yymmdd}-OFF{nnn}` (ADR-012: no block left) was refused by the format check; it is accepted, as designed (the phone flags it `offline_receipt`).
 - Money stays safe: a refused collection stays on the phone (Problems / Sync centre); "Retry" resends the same mutation (same idempotency key) and is accepted after this fix.
