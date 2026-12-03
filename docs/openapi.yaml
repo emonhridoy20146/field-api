@@ -1996,8 +1996,9 @@ paths:
         latest 20), so an old promise may show only its field collections. `outcome` is shown, never summed into a
         balance; `paidTowardsPoisha` stays the figure the promise was judged on.
         `months`: counters of every Dhaka month a promise of the customer was made or fell due in, newest first (same
-        rules as `promiseCycle.month`).
-      parameters: [ { $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+        rules as `promiseCycle.month`). Filters `createdBy` (who made it) and `from` / `to` (promised date, inclusive)
+        narrow `items` only; `months` always covers the whole history.
+      parameters: [ { $ref: '#/components/parameters/Id' }, { name: createdBy, in: query, schema: { type: string } }, { name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200':
           description: OK

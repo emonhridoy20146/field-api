@@ -148,6 +148,18 @@ describe('GET /customers/{id}/promise-history (FR-PRM-009)', () => {
     expect(next.body.items[0]).toMatchObject({ maker: { id: s.fs1.id }, status: 'superseded' });
   });
 
+  it('filters by who made it and by promised date narrow the items, not the months', async () => {
+    const bm = await as(t, BM);
+    const by = await bm.get(`/customers/${ids['100245']}/promise-history?createdBy=${s.bm.id}`);
+    expect(by.status).toBe(200);
+    expectConforms('GET', '/customers/{id}/promise-history', 200, by.body);
+    expect(by.body.items.map((p: { maker: { id: string } }) => p.maker.id)).toEqual([s.bm.id]);
+    expect(by.body.months).toEqual([{ month: '2026-11', made: 3, kept: 0, partial: 0, broken: 0 }]);
+    const range = await bm.get(`/customers/${ids['100245']}/promise-history?from=2026-11-21&to=2026-11-25`);
+    expect(range.body.items.map((p: { promisedDate: string }) => p.promisedDate)).toEqual(['2026-11-25']);
+    expect((await bm.get(`/customers/${ids['100245']}/promise-history?from=nope`)).status).toBe(400);
+  });
+
   it('a judged promise keeps its window to the day it was closed and counts in its month', async () => {
     const fs1 = await as(t, FS1);
     expect((await fs1.post('/promises', promise('100246', '2026-11-16'))).status).toBe(201);

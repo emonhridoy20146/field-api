@@ -683,11 +683,13 @@ export async function activityBy(userIds: string[], from: string, to: string): P
  * month of the whole history. ERP payments come from the cached recent payments (`erpFetchedAt`), so a promise older
  * than those shows only its field collections. Display only, never a balance (CLAUDE.md §2.1).
  */
-export async function history(user: AuthUser, customerId: string, q: { limit: number; cursor?: string | undefined }) {
+export async function history(user: AuthUser, customerId: string, q: { createdBy?: string | undefined; from?: string | undefined; to?: string | undefined; limit: number; cursor?: string | undefined }) {
   if (!(await inScope(user, customerId))) throw notFound('customer');
   const f = { ...readScope(user), customerId };
+  // Filters narrow the page only; `months` always counts the whole history.
+  const narrow: Record<string, unknown> = { ...(q.createdBy ? { createdBy: q.createdBy } : {}), ...(q.from || q.to ? { promisedDate: { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) } } : {}) };
   const cur = decodeCursor<{ id: string }>(q.cursor);
-  const rows = (await PromiseModel.find({ ...f, ...(cur ? { _id: { $lt: cur.id } } : {}) }).sort({ _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
+  const rows = (await PromiseModel.find({ ...f, ...narrow, ...(cur ? { _id: { $lt: cur.id } } : {}) }).sort({ _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
   const page = rows.slice(0, q.limit);
   const all = (await PromiseModel.find(f).select({ status: 1, createdDate: 1, promisedDate: 1 }).lean()) as Lean[];
   const [items, erp, collections] = await Promise.all([withRefs(page), countedErpPayments(customerId), collectionsOfCustomer(customerId)]);
