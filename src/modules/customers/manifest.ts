@@ -25,11 +25,21 @@ export const manifest: ModuleManifest = {
     { action: 'customer.location.rejected', entity: 'customer', group: 'customers', label: { en: 'Customer pin rejected', bn: 'কাস্টমার পিন বাতিল' } },
     { action: 'customer.phone.added', entity: 'customer', group: 'customers', label: { en: 'Customer phone added', bn: 'কাস্টমারের ফোন যোগ' } },
     { action: 'customer.phone.removed', entity: 'customer', group: 'customers', label: { en: 'Customer phone removed', bn: 'কাস্টমারের ফোন মুছে ফেলা' } },
+    // 1.65.0 (FR-CUS-025, ADR-081): the secondary address.
+    { action: 'customer.address.added', entity: 'customer', group: 'customers', label: { en: 'Second address added by staff', bn: 'স্টাফ দ্বিতীয় ঠিকানা যোগ করেছেন' } },
+    { action: 'customer.address.requested', entity: 'customer', group: 'customers', label: { en: 'Second address change requested', bn: 'দ্বিতীয় ঠিকানা পরিবর্তনের অনুরোধ' } },
+    { action: 'customer.address.approved', entity: 'customer', group: 'customers', label: { en: 'Second address change approved', bn: 'দ্বিতীয় ঠিকানা পরিবর্তন অনুমোদন' } },
+    { action: 'customer.address.rejected', entity: 'customer', group: 'customers', label: { en: 'Second address change rejected', bn: 'দ্বিতীয় ঠিকানা পরিবর্তন বাতিল' } },
+    { action: 'customer.address.set', entity: 'customer', group: 'customers', label: { en: 'Second address set by office', bn: 'অফিস দ্বিতীয় ঠিকানা দিয়েছে' } },
+    { action: 'customer.address.removed', entity: 'customer', group: 'customers', label: { en: 'Second address removed by office', bn: 'অফিস দ্বিতীয় ঠিকানা মুছে ফেলেছে' } },
   ],
   permissions: [
     { key: 'customer.view', description: { en: 'View customers in scope', bn: 'গ্রাহক দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     { key: 'customer.export', description: { en: 'Export customer lists', bn: 'গ্রাহক তালিকা এক্সপোর্ট' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
     { key: 'customer.phone.manage', description: { en: 'Add or remove extra phone numbers of a customer', bn: 'গ্রাহকের বাড়তি ফোন নম্বর যোগ বা বাদ দেওয়া' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
+    { key: 'customer.address.request', description: { en: "Add a customer's second address once; ask to change or remove it (reason)", bn: 'গ্রাহকের দ্বিতীয় ঠিকানা একবার যোগ; পরিবর্তন বা মুছে ফেলার অনুরোধ (কারণসহ)' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
+    { key: 'customer.address.approve', description: { en: 'Approve or reject second-address change requests', bn: 'দ্বিতীয় ঠিকানা পরিবর্তনের অনুরোধ অনুমোদন বা বাতিল' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
+    { key: 'customer.address.manage', description: { en: "Add, change or remove a customer's second address directly", bn: 'গ্রাহকের দ্বিতীয় ঠিকানা সরাসরি যোগ, পরিবর্তন বা মুছে ফেলা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
     { key: 'customer.location.propose', description: { en: 'Propose a corrected pin', bn: 'সঠিক পিন প্রস্তাব' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
     { key: 'customer.location.approve', description: { en: 'Approve/reject pin corrections; set or delete a pin on the map', bn: 'পিন সংশোধন অনুমোদন; ম্যাপে পিন বসানো বা মুছে ফেলা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
   ],
@@ -55,10 +65,13 @@ export const manifest: ModuleManifest = {
     },
   ],
   events: {
-    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed'],
+    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed', 'customer.address_request.created', 'customer.address_request.decided'],
     consumes: ['erp.customer.synced', 'erp.reconcile.completed', 'user.updated', 'settings.changed'],
   },
   jobs: [{ name: 'customers.recompute-derived', schedule: '5 0 * * *', handler: async () => void (await recomputeAllDerived()) }],
+  // 1.65.0 (FR-CUS-025): the office decides staff requests to change a customer's second address; the requester is told.
+  inboxTypes: [{ type: 'customer.address_request', severity: 'low', label: { en: 'Second address to approve', bn: 'দ্বিতীয় ঠিকানা অনুমোদন' } }],
+  notificationTypes: [{ type: 'customer.address_request.decided' }],
   syncEntities: [
     { entity: 'customer', load: syncLoad, snapshot: syncSnapshot },
     { entity: 'location_proposal', load: proposalSyncLoad, snapshot: async (user) => branchProposalsSnapshot(user) },
@@ -80,6 +93,13 @@ export const manifest: ModuleManifest = {
     ]),
     // 1.62.0 (FR-REP-012): staff activity counts a person's pins of a period.
     indexMigration('20261203-0001-location-proposals-by-proposer', [{ collection: 'location_proposals', key: { proposedBy: 1, createdAt: -1 } }]),
+    // 1.65.0 (FR-CUS-025, ADR-081): secondary-address changes; one pending request per customer, idempotent by clientId.
+    indexMigration('20261203-0002-customer-address-requests', [
+      { collection: 'customer_address_requests', key: { clientId: 1 }, options: { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } } },
+      { collection: 'customer_address_requests', key: { customerId: 1, status: 1 }, options: { unique: true, partialFilterExpression: { status: 'pending' } } },
+      { collection: 'customer_address_requests', key: { customerId: 1, createdAt: -1 } },
+      { collection: 'customer_address_requests', key: { branchId: 1, status: 1, createdAt: -1 } },
+    ]),
     // 1.46.0 (ADR-062): each list sort (all end with _id) served from an index, so 1000-row pages and deep offsets
     // never sort in memory: branch first for scoped users and `branchId=`, sort-only for the super admin (no branch).
     indexMigration('20261123-0001-customers-list-sort-indexes', [

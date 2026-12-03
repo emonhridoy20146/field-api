@@ -58,6 +58,10 @@ const customerSchema = new Schema(
       extraPhones: { type: [Schema.Types.Mixed], default: [] },
       // 1.54.0 (FR-PRM-007, ADR-072): promise cycle written by the promises module (setPromiseCycle); null = none.
       promiseCycle: { type: Schema.Types.Mixed, default: null },
+      // 1.65.0 (FR-CUS-025, ADR-081): the one text address added in FOS next to the ERP `address`; the ERP sync never
+      // writes these. `secondaryAddressPending` mirrors the open change request (customer_address_requests) for lists.
+      secondaryAddress: { type: Schema.Types.Mixed, default: null },
+      secondaryAddressPending: { type: Schema.Types.Mixed, default: null },
     },
     version: { type: Number, default: 1 },
     schemaVersion: { type: Number, default: 1 },
@@ -93,3 +97,30 @@ const proposalSchema = new Schema(
   { collection: 'location_proposals', versionKey: false, timestamps: true },
 );
 export const LocationProposalModel = model('LocationProposal', proposalSchema);
+
+/**
+ * 1.65.0 (FR-CUS-025, ADR-081): every change of a customer's secondary address, also the history. A staff add and an
+ * office change are stored `applied`; a staff edit/remove is `pending` until approved, rejected or superseded. At most
+ * one pending request per customer (partial unique index).
+ */
+const addressRequestSchema = new Schema(
+  {
+    clientId: { type: String, default: null },
+    customerId: { type: String, required: true },
+    branchId: { type: String, default: null },
+    kind: { type: String, enum: ['set', 'edit', 'remove'], required: true },
+    mode: { type: String, enum: ['add', 'request', 'direct'], required: true },
+    text: { type: String, default: null },
+    previousText: { type: String, default: null },
+    reason: { type: String, default: null },
+    offlineConflict: { type: Boolean, default: false },
+    source: { type: String, enum: ['field', 'office'], required: true },
+    requestedBy: { type: String, required: true },
+    status: { type: String, enum: ['applied', 'pending', 'approved', 'rejected', 'superseded'], required: true },
+    decidedBy: { type: String, default: null },
+    decidedAt: { type: Date, default: null },
+    decisionReason: { type: String, default: null },
+  },
+  { collection: 'customer_address_requests', versionKey: false, timestamps: true },
+);
+export const AddressRequestModel = model('CustomerAddressRequest', addressRequestSchema);

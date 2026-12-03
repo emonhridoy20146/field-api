@@ -62,6 +62,10 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /location-proposals/mine` (own proposals and their status; also sync entity `location_proposal`) | `customer.location.propose` | FR-CUS-008 |
 | `POST /customers/{id}/location` (manager sets the pin on the map, 1.11.0) | `customer.location.approve` | FR-CUS-011 |
 | `DELETE /customers/{id}/location` (manager deletes the pin, 1.17.0; answer `{removed, location}`) | `customer.location.approve` | FR-CUS-014 |
+| `POST /customers/{id}/secondary-address` (staff add once, 1.65.0) · `POST /customers/{id}/secondary-address/requests` (change / remove request with reason) — also sync mutation `customer_secondary_address` | `customer.address.request` | FR-CUS-025 |
+| `GET /customers/address-requests` · `POST /customers/address-requests/{id}/approve` · `POST /customers/address-requests/{id}/reject` (1.65.0) | `customer.address.approve` | FR-CUS-025 |
+| `PUT /customers/{id}/secondary-address` · `DELETE /customers/{id}/secondary-address?reason=` (office, applied at once, 1.65.0) | `customer.address.manage` | FR-CUS-025 |
+| `GET /customers/{id}/secondary-address/history` (1.65.0) | `customer.view` | FR-CUS-025 |
 | `POST /system/erp-sync` ("Sync from ERP", 1.17.0; answer `{customers, branches, partial, durationMs, finishedAt}`, since 1.44.0 also `skipped` and `failedBranches`; which customers are pulled: setting `erp.customerScope` = `all` (default) \| `receivables`; call again while `partial`; 429 `SYNC_RUNNING`, 503 `ERP_UNAVAILABLE`) | `erp.sync` | FR-ERP-007 |
 | `GET /cowork/colleagues` · `POST /cowork/requests` · `GET /cowork/sessions/mine` · `POST /cowork/sessions/{id}/respond` · `POST /cowork/sessions/{id}/leave` | `cowork.use` | FR-CW-001/002 |
 | `GET /cowork/sessions` · `GET /cowork/sessions/{id}` | `cowork.view` | FR-CW-004 |
@@ -622,6 +626,18 @@ GET /api/v1/system/health → 200 { …, "erpWebhook": { "enabled": true, "lastR
 - **Pull-to-refresh**: send `fresh=true` only on a user's pull gesture, never on the periodic pull. A run is skipped when the last one ended less than `erp.freshPullMaxAgeSec` (default 60) ago; concurrent requests share one run. `erpSync.ran: false` with `skipped: "erp_unavailable"` still returns the normal pull.
 - **Customer page**: `fresh=true` on the pull gesture of the customer page; show "as of {erpFetchedAt}" when `freshness.source` is `cache`.
 - **Admin**: the header can show `lastSyncAt` / `lastWebhookAt` from `GET /system/erp-sync/status`; the "Sync from ERP" button can offer "this branch" / "this customer".
+
+### 3.9y Secondary address (1.65.0, FR-CUS-025, ADR-081)
+The ERP `address` stays as it is (label it "ERP"). Every customer item (list, detail, sync `customer`) adds:
+```
+"secondaryAddress": { "text": "Bazar Road, near the mosque", "addedBy": { "id": "6740…", "name": "Rakib Hasan", "branchCode": "BRL01" }, "addedAt": "2026-12-03T04:00:00Z", "updatedBy": null, "updatedAt": null, "source": "field" },
+"secondaryAddressPending": { "requestId": "6790…", "kind": "edit", "text": "Bazar Road 12", "reason": "House number added", "requestedBy": { "id": "6741…", "name": "Sumon Mia", "branchCode": "BRL01" }, "requestedAt": "…", "offlineConflict": false }
+```
+Staff add (offline): `POST /sync/push` item `{ "mutationId": "0193…", "entity": "customer_secondary_address", "op": "create", "payload": { "customerId": "6750…", "clientId": "0193…", "action": "set", "text": "Bazar Road, near the mosque" } }`
+→ `{ "result": "applied", "entityId": "6750…", "status": "added", "outcome": "added", "requestId": null }`.
+Another staff member had added one first → `{ "result": "conflict", "status": "pending", "outcome": "requested", "requestId": "6790…", "conflict": { "code": "SECONDARY_ADDRESS_EXISTS", "message": { … } } }` (kept as an edit request, reason "Added offline while another address existed").
+Change / remove: action `edit` (`text`, `reason`) or `remove` (`reason`), op `update`; REST `POST /customers/{id}/secondary-address/requests { "clientId", "kind": "edit"|"remove", "text"?, "reason" }` → 201 `SecondaryAddressResult { outcome: "requested", replayed, offlineConflict, request, secondaryAddress, secondaryAddressPending }`. Someone else's request pending → 409 `INVALID_STATE` `ADDRESS_REQUEST_PENDING`.
+Office: `GET /customers/address-requests?branchId&status=pending` → `{ items: [SecondaryAddressChange + customer { id, name, code, address, secondaryAddress }] }`; `POST /customers/address-requests/{id}/approve { "note"? }` / `…/reject { "reason" }` → `{ request, secondaryAddress, secondaryAddressPending }`; `PUT /customers/{id}/secondary-address { "text", "reason" }` (reason required when one exists); `DELETE /customers/{id}/secondary-address?reason=Wrong%20customer`. History: `GET /customers/{id}/secondary-address/history` → `{ items: [SecondaryAddressChange] }`.
 
 ### 3.10a Pin colours and invoice viewer (1.14.0)
 Yellow and orange pins of credit customers in view:

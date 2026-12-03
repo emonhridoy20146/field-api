@@ -43,7 +43,7 @@ domain/ holds pure functions (rules like overdue status, bad-suggestion, stop de
 | `audit` | — | yes | `audit_logs` | `audit.record(entry)` | — | `*.audited` events | P0 |
 | `devices` | `module.devices` | no | `devices` | `getDevice`, `bind`, `isBound` | `device.bound`, `device.unbound` | `auth.login` | P1 |
 | `erp-gateway` | — (always on, has `erp.mode` setting) | yes | `erp_sync_state` | `ErpClient` interface: `listChangedCustomers`, `getCustomer`, `postPayment`, `getPaymentByKey`, `listBranches` | `erp.customer.synced`, `erp.payment.posted`, `erp.payment.rejected`, `erp.payment.reversed` | `outbox:erp.post_payment` | P0 |
-| `customers` | `module.customers` | no | `erp_customers`, `customer_overlays`, `location_proposals` | `getCustomer`, `scopeFilter(user)`, `customerStatus()` | `customer.balance_cleared`, `customer.location.approved` | `erp.customer.synced`, `assignment.changed` | P1 |
+| `customers` | `module.customers` | no | `erp_customers`, `customer_overlays`, `location_proposals`, `customer_address_requests` | `getCustomer`, `scopeFilter(user)`, `customerStatus()` | `customer.balance_cleared`, `customer.location.approved` | `erp.customer.synced`, `assignment.changed` | P1 |
 | `tags` | `module.tags` | no | `tag_events` (+ `customer_overlays.tag`) | `currentTag`, `suggestion` | `tag.changed`, `tag.review_needed` | `customer.balance_cleared` | P1 |
 | `assignments` | `module.assignments` | no | `areas`, `assignments` | `assigneeOf(customerId)`, `customersOf(userId)`, `inScope(user, customerId)` | `assignment.changed` | `handover.accepted` | P1 |
 | `handovers` | `module.handovers` | no | `handovers` | `pendingFor(userId)` | `handover.created`, `handover.accepted`, `handover.rejected`, `handover.expired` | `user.deactivated` | P1 |

@@ -30,6 +30,8 @@ export interface InboxContext {
   date?: string;
   breakCount?: number;
   promiseId?: string;
+  /** 1.65.0 (FR-CUS-025): the address text a customer.address_request item asks for (absent for a removal). */
+  text?: string;
 }
 
 /** The manifest label of a type, or the code made readable (an item type no module declares any more). */

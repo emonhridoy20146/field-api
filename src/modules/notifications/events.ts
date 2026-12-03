@@ -165,6 +165,22 @@ const RULES: Rule[] = [
     data: (p) => ({ proposalId: str(p.proposalId), decision: str(p.decision) }),
   },
   {
+    // 1.65.0 (FR-CUS-025): the staff member learns what happened to their second-address request (not when they
+    // replaced it themselves, `notify: false`).
+    event: 'customer.address_request.decided',
+    type: 'customer.address_request.decided',
+    to: (p) => (p.notify ? [str(p.requestedBy)] : []),
+    keepActor: true,
+    title: () => t('দ্বিতীয় ঠিকানার সিদ্ধান্ত', 'Second address decision'),
+    body: (p) =>
+      p.decision === 'approve'
+        ? t('দ্বিতীয় ঠিকানা নিয়ে আপনার অনুরোধ অনুমোদিত হয়েছে।', 'Your second address request was approved.')
+        : p.decision === 'reject'
+          ? t(`দ্বিতীয় ঠিকানা নিয়ে আপনার অনুরোধ অনুমোদিত হয়নি। কারণ: ${str(p.reason)}`, `Your second address request was not approved. Reason: ${str(p.reason)}`)
+          : t('অফিস দ্বিতীয় ঠিকানা সরাসরি পরিবর্তন করেছে; আপনার অনুরোধ বন্ধ হয়েছে।', 'The office changed the second address directly; your request was closed.'),
+    data: (p) => ({ customerId: str(p.customerId), requestId: str(p.requestId), decision: str(p.decision) }),
+  },
+  {
     event: 'leave.requested',
     type: 'leave.requested',
     to: managers('attendance.manage'),

@@ -4,6 +4,8 @@ import { AppError } from '../../core/errors/index.js';
 import { parse } from '../../core/http/index.js';
 import { parseLatLng } from '../../core/geo/index.js';
 import * as s from './service.js';
+import * as sa from './secondary-address.js';
+import { ADDRESS_MAX, REASON_MAX, REASON_MIN, normalizeAddress } from './domain/secondary-address.js';
 import { PAY_STATES, type PayState } from './domain/status.js';
 import { PAID_THIS_MONTH, type PaidThisMonth } from './domain/paid-month.js';
 
@@ -88,6 +90,21 @@ export const addPhonesBody = z.object({
     .max(5),
 });
 
+/** 1.65.0 (FR-CUS-025): one line of 1–500 characters after trimming (runs of blanks become one space). */
+export const addressText = z.string().max(2000).transform(normalizeAddress).pipe(z.string().min(1).max(ADDRESS_MAX));
+/** A reason of at least five characters (trimmed). */
+export const addressReason = z.string().max(2000).transform((v) => v.trim()).pipe(z.string().min(REASON_MIN).max(REASON_MAX));
+export const addressAddBody = z.object({ clientId: z.string().uuid(), text: addressText });
+export const addressRequestBody = z.discriminatedUnion('kind', [
+  z.object({ clientId: z.string().uuid(), kind: z.literal('edit'), text: addressText, reason: addressReason }),
+  z.object({ clientId: z.string().uuid(), kind: z.literal('remove'), reason: addressReason }),
+]);
+const addressSetBody = z.object({ text: addressText, reason: addressReason.optional() });
+const addressRemoveQuery = z.object({ reason: addressReason });
+const addressRequestsQuery = z.object({ branchId: z.string().max(64).optional(), status: z.enum(['pending', 'approved', 'rejected', 'superseded']).optional() });
+const addressApproveBody = z.object({ note: z.string().trim().max(REASON_MAX).optional() });
+const addressRejectBody = z.object({ reason: addressReason });
+
 const decisionBody = z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().max(500).optional() });
 const proposalsQuery = z.object({ branchId: z.string().max(64).optional(), status: z.enum(['pending', 'approved', 'rejected']).optional() });
 
@@ -131,6 +148,31 @@ export const customerRoutes = defineRoutes((r) => {
   r.delete('/customers/:id/phones/:number', { access: perm('customer.phone.manage') }, async (req) =>
     s.removePhone(requireUser(req), idOf(req), (req.params as { number: string }).number, requestMeta(req)),
   );
+  // 1.65.0 (FR-CUS-025, ADR-081): the secondary address. Static `/customers/address-requests` wins over `/customers/:id`.
+  r.get('/customers/address-requests', { access: perm('customer.address.approve') }, async (req) => sa.listRequests(requireUser(req), parse(addressRequestsQuery, req.query)));
+  r.post('/customers/address-requests/:id/approve', { access: perm('customer.address.approve') }, async (req) =>
+    sa.decide(requireUser(req), idOf(req), { decision: 'approve', reason: parse(addressApproveBody, req.body ?? {}).note }, requestMeta(req)),
+  );
+  r.post('/customers/address-requests/:id/reject', { access: perm('customer.address.approve') }, async (req) =>
+    sa.decide(requireUser(req), idOf(req), { decision: 'reject', reason: parse(addressRejectBody, req.body).reason }, requestMeta(req)),
+  );
+  r.post('/customers/:id/secondary-address', { access: perm('customer.address.request') }, async (req, reply) => {
+    const res = await sa.staffAdd(requireUser(req), idOf(req), parse(addressAddBody, req.body), requestMeta(req));
+    reply.code(res.replayed || res.outcome === 'unchanged' ? 200 : 201);
+    return res;
+  });
+  r.post('/customers/:id/secondary-address/requests', { access: perm('customer.address.request') }, async (req, reply) => {
+    const res = await sa.requestChange(requireUser(req), idOf(req), parse(addressRequestBody, req.body), requestMeta(req));
+    reply.code(res.replayed || res.outcome === 'unchanged' ? 200 : 201);
+    return res;
+  });
+  r.put('/customers/:id/secondary-address', { access: perm('customer.address.manage') }, async (req) =>
+    sa.officeSet(requireUser(req), idOf(req), parse(addressSetBody, req.body), requestMeta(req)),
+  );
+  r.delete('/customers/:id/secondary-address', { access: perm('customer.address.manage') }, async (req) =>
+    sa.officeRemove(requireUser(req), idOf(req), parse(addressRemoveQuery, req.query).reason, requestMeta(req)),
+  );
+  r.get('/customers/:id/secondary-address/history', { access: VIEW }, async (req) => sa.history(requireUser(req), idOf(req)));
   // Plain array, as the contract has declared since 1.4.0.
   r.get('/location-proposals', { access: perm('customer.location.approve') }, async (req) => s.listProposals(requireUser(req), parse(proposalsQuery, req.query)));
   r.get('/location-proposals/mine', { access: perm('customer.location.propose') }, async (req) =>

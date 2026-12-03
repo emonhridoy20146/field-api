@@ -53,6 +53,16 @@ function brokenSummary(p: P): I18n {
   return { bn, en };
 }
 
+/** customer.address_request (1.65.0): "Second address change: Rahim (C-1042)" or "… removal: …". */
+function addressSummary(p: P): I18n {
+  const name = i18n(p.customerName) ?? { bn: '', en: '' };
+  const code = str(p.customerCode);
+  const who = (l: 'bn' | 'en') => [name[l] || name.en || name.bn, code ? `(${code})` : ''].filter(Boolean).join(' ');
+  return p.kind === 'remove'
+    ? t(`দ্বিতীয় ঠিকানা মুছে ফেলার অনুরোধ: ${who('bn')}`.trim(), `Second address removal request: ${who('en')}`.trim())
+    : t(`দ্বিতীয় ঠিকানা পরিবর্তনের অনুরোধ: ${who('bn')}`.trim(), `Second address change request: ${who('en')}`.trim());
+}
+
 /** FR-INB-001: events that open a "needs attention" item. Types and severities are declared by the owning modules. */
 const RAISE: Raise[] = [
   { event: 'collection.conflict', type: 'collection.conflict', id: (p) => str(p.collectionId), entity: 'collection', summary: (p) => t(`আদায়ে সমস্যা: ${str(p.code)}`, `Collection conflict: ${str(p.code)}`), link: (p) => `/collections/${str(p.collectionId)}` },
@@ -70,6 +80,20 @@ const RAISE: Raise[] = [
   { event: 'cash.deposit.recorded', type: 'cash.deposit.pending', id: (p) => str(p.depositId), entity: 'deposit', summary: () => t('জমা ২৪ ঘণ্টার বেশি যাচাই হয়নি', 'Deposit unverified for more than 24 hours'), link: () => '/cash/deposits?status=pending', delayMs: DAY },
   { event: 'handover.unaccepted', type: 'handover.unaccepted', id: (p) => str(p.handoverId), entity: 'handover', summary: () => t('হস্তান্তর ২৪ ঘণ্টায় গৃহীত হয়নি', 'Handover not accepted within 24 hours'), link: (p) => `/handovers/${str(p.handoverId)}` },
   { event: 'tag.review_requested', type: 'tag.review', id: (p) => str(p.eventId), entity: 'customer', summary: (p) => (p.kind === 'balance_cleared' ? t('ট্যাগ করা গ্রাহকের বকেয়া শূন্য', 'Tagged customer cleared the balance') : t('ট্যাগ অনুমোদনের অপেক্ষায়', 'Tag waiting for approval')), link: () => '/tags/review-queue' },
+  // 1.65.0 (FR-CUS-025): a staff member asked to change or remove a customer's second address; closed by the decision.
+  {
+    event: 'customer.address_request.created',
+    type: 'customer.address_request',
+    id: (p) => str(p.requestId),
+    entity: 'customer',
+    summary: (p) => addressSummary(p),
+    link: () => '/customers/address-requests',
+    context: (p) => ({
+      customer: { id: str(p.customerId), ...(i18n(p.customerName) ? { name: i18n(p.customerName)! } : {}), ...(str(p.customerCode) ? { code: str(p.customerCode) } : {}) },
+      ...(str(p.requestedBy) ? { staff: { id: str(p.requestedBy) } } : {}),
+      text: str(p.text) || undefined,
+    }),
+  },
   { event: 'customer.location.proposed', type: 'location.proposal', id: (p) => str(p.proposalId), entity: 'customer', summary: () => t('লোকেশন প্রস্তাব অনুমোদনের অপেক্ষায়', 'Location proposal waiting for approval'), link: () => '/location-proposals' },
   // 1.62.0 (FR-INB-004): the payload carries who and how much (older payloads without them still read "Broken promise").
   {
@@ -152,6 +176,7 @@ const RESOLVE: [string, string, (p: P) => string][] = [
   ['handover.cancelled', 'handover.unaccepted', (p) => str(p.handoverId)],
   ['tag.review_decided', 'tag.review', (p) => str(p.eventId)],
   ['customer.location.decided', 'location.proposal', (p) => str(p.proposalId)],
+  ['customer.address_request.decided', 'customer.address_request', (p) => str(p.requestId)],
   ['leave.decided', 'leave.requested', (p) => str(p.leaveId)],
   ['leave.cancelled', 'leave.requested', (p) => str(p.leaveId)],
   ['task.verified', 'task.resolve_requested', (p) => str(p.taskId)],

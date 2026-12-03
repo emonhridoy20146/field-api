@@ -21,6 +21,7 @@ import { paidByOfMonth, type ActivityPerson, type MonthCollectionRef, type Month
 import { isReturnedPayment, markReturnedPayments, mergeReturned, returnedIdSet, returnedMarker, splitReturned } from './domain/returned.js';
 import { QUALITY_ISSUES, findIssues, sharedPhones, type Finding, type QualityInput } from './domain/quality.js';
 import { CustomerModel, LocationProposalModel } from './models/customer.model.js';
+import { addressPeople, addressView, pendingView, type PersonOf, type StoredAddressPending, type StoredSecondaryAddress } from './domain/secondary-address.js';
 
 type Doc = LeanDoc;
 const today = () => businessDate(ctx().clock.now());
@@ -114,7 +115,7 @@ export async function scopeFilter(user: AuthUser): Promise<Record<string, unknow
 }
 
 /** Change-feed entry for a customer: the given users, plus every device of the branch where staff see it whole. */
-async function customerFeed(
+export async function customerFeed(
   id: string,
   branchId: string | null | undefined,
   userIds: (string | null | undefined)[],
@@ -151,7 +152,7 @@ export async function refeedBranches(branchIds: string[], userId?: string): Prom
   return n;
 }
 
-async function loadInScope(user: AuthUser, id: string): Promise<Doc> {
+export async function loadInScope(user: AuthUser, id: string): Promise<Doc> {
   if (!isOid(id)) throw notFound('customer');
   const c = (await CustomerModel.findOne({ _id: id, ...(await scopeFilter(user)) }).lean()) as Doc | null;
   if (!c) throw notFound('customer'); // out of scope → 404 (ADR-022)
@@ -782,12 +783,15 @@ async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
   const date = today();
   const cycles = rows.map((r) => (r.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.latest);
   const cycleBy = cycles.flatMap((l) => (l ? [l.createdBy, l.ownerId] : [])).filter((v): v is string => !!v);
-  const [assignees, cycleCodes] = await Promise.all([getUsers([...rows.map((r) => r.fos?.assigneeId).filter(Boolean), ...cycleBy]), branchCodesOf(cycleBy)]);
+  // 1.65.0 (FR-CUS-025): who added, changed or asked to change the secondary address, as PersonRef.
+  const addressBy = rows.flatMap((r) => addressPeople(r.fos?.secondaryAddress, r.fos?.secondaryAddressPending));
+  const [assignees, cycleCodes] = await Promise.all([getUsers([...rows.map((r) => r.fos?.assigneeId).filter(Boolean), ...cycleBy, ...addressBy]), branchCodesOf([...cycleBy, ...addressBy])]);
   const nameOf = (id: string) => {
     const u = assignees.get(id);
     return u ? u.name.en || u.name.bn : '';
   };
   const codeOf = (id: string) => cycleCodes.get(id) ?? null;
+  const person: PersonOf = (id, stored) => ({ id, name: nameOf(id) || stored || '', branchCode: codeOf(id) });
   const branches = await getBranches([...new Set(rows.map((r) => r.branchId).filter(Boolean) as string[])]);
   const extras = new Map<string, ListExtras>();
   for (const e of enrichers) {
@@ -807,6 +811,9 @@ async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
       name: { bn: c.name?.bn ?? '', en: c.name?.en ?? '' },
       phone: phoneList(c)[0]?.number ?? '',
       address: c.address ?? '',
+      // 1.65.0 (FR-CUS-025, ADR-081): the address added in FOS (null when none) and its open change request.
+      secondaryAddress: addressView(c.fos?.secondaryAddress as StoredSecondaryAddress | null | undefined, person),
+      secondaryAddressPending: pendingView(c.fos?.secondaryAddressPending as StoredAddressPending | null | undefined, person),
       location: loc,
       distanceM: near && loc.lat !== null ? Math.round(haversineM(near, { lat: loc.lat, lng: loc.lng })) : null,
       totalOutstandingPoisha: c.derived?.totalOutstandingPoisha ?? 0,
@@ -995,6 +1002,8 @@ export const LIST_PROJECTION = {
   'fos.openPromiseDates': 1,
   'fos.extraPhones': 1,
   'fos.promiseCycle': 1,
+  'fos.secondaryAddress': 1,
+  'fos.secondaryAddressPending': 1,
 } as const;
 
 /** sort=distance sorts in memory; it only ever covers the nearest this many in the radius. */
@@ -1809,7 +1818,7 @@ export async function clearLocation(user: AuthUser, customerId: string, meta: Re
 
 // ---------------- phone numbers added in FOS (FR-CUS-016, ADR-042) ----------------
 
-const displayName = (u: AuthUser) => u.name.bn || u.name.en || u.employeeCode;
+export const displayName = (u: AuthUser) => u.name.bn || u.name.en || u.employeeCode;
 
 /**
  * Add one or more mobile numbers to a customer. They are kept in the FOS overlay only: nothing is
