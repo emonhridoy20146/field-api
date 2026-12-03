@@ -39,6 +39,12 @@ export const manifest: ModuleManifest = {
   core: true,
   description: 'ERP HR attendance v2 + payroll v2: attendance sent to the ERP, ERP day results, schedule, off-day plans, payslips, targets and performance read back (FR-HR-001..006)',
   dependsOn: ['erp-gateway', 'settings', 'users', 'branches', 'audit', 'attendance'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'hr.rules_set', entity: 'user', group: 'attendance', label: { en: 'Shift and weekly off set in ERP', bn: 'ERP-তে শিফট ও সাপ্তাহিক ছুটি নির্ধারণ' } },
+    { action: 'hr.off_day_plan_set', entity: 'user', group: 'attendance', label: { en: 'Off-day plan set', bn: 'ছুটির দিনের পরিকল্পনা' } },
+    { action: 'hr.target_set', entity: 'user', group: 'targets', label: { en: 'Monthly ERP target set', bn: 'মাসিক ERP টার্গেট নির্ধারণ' } },
+  ],
   permissions: [
     {
       key: 'payroll.view',

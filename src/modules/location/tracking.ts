@@ -10,7 +10,7 @@ import { isDuplicateKey, type LeanDoc, type LooseObject } from '../../core/db/in
 import { addDays, businessDate, endOfBusinessDay, startOfBusinessDay } from '../../core/time/index.js';
 import { canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
-import { getUser, listByRole, type UserView } from '../users/index.js';
+import { branchCodesOf, getUser, listByRole, type UserView } from '../users/index.js';
 import { allOnDutyNow, dutyStateAt, dutyWindows, onDutyNow, type DutyIntervals } from '../attendance/index.js';
 import { checkDate, staffInScope } from './access.js';
 import { gapIntervals, nextOffMarkers, trackedSpans, trackingState, type StateMark, type TrackingInterval, type TrackingState } from './domain/tracking.js';
@@ -218,6 +218,7 @@ export async function status(user: AuthUser, branchId?: string) {
   if (!onDuty.size) return [];
   const at = now();
   const open = (await IncidentModel.find({ userId: { $in: [...onDuty.keys()] }, open: true }).sort({ openedAt: 1 }).lean()) as LooseObject[];
+  const codes = await branchCodesOf([...onDuty.keys()]);
   const out = [];
   for (const [id, d] of onDuty) {
     const e = await evaluate(id, d.onBreak, at, await trackingSettings(d.branchId));
@@ -228,6 +229,7 @@ export async function status(user: AuthUser, branchId?: string) {
       userId: id,
       name: d.name,
       branchId: d.branchId,
+      branchCode: codes.get(id) ?? null,
       state: e.state,
       onBreak: d.onBreak,
       lastPointAt: point?.recordedAt ?? null,

@@ -19,11 +19,31 @@ export interface PermissionDef {
   neverFor?: Role[];
 }
 
+/** 1.61.0 (FR-SET-004): units a setting value can be shown in (GET /settings/catalog `formatted`). */
+export type SettingUnit = 'min' | 'h' | 'd' | 's' | 'm' | 'km' | 'km/h' | 'poisha' | 'count' | 'fraction';
+
 export interface SettingDef {
   key: string; // namespaced, e.g. 'cash.limitMode'
   type: 'int' | 'number' | 'string' | 'bool' | 'enum' | 'json';
   default: unknown;
   enum?: string[];
+  /**
+   * 1.61.0 (FR-SET-004): what admins read instead of the raw key. `pnpm check:catalog` requires label, help and group
+   * (bn + en) on every setting, and an optionLabels entry for every enum value.
+   */
+  label?: I18n;
+  help?: I18n;
+  /** One of SETTING_GROUPS (core/module/catalog.ts). */
+  group?: string;
+  unit?: SettingUnit;
+  /** Shown bounds (the zod `schema` stays the validation). */
+  min?: number;
+  max?: number;
+  optionLabels?: Record<string, I18n>;
+  /** Value hidden in the catalog from callers without settings.manage. */
+  sensitive?: boolean;
+  /** No longer read; kept so old clients can still read it. */
+  deprecated?: boolean;
   branchOverridable?: boolean;
   /** Included in /sync/pull settings for the mobile app. */
   exposeToApp?: boolean;
@@ -65,6 +85,16 @@ export interface SyncMutationDef {
   apply: (user: AuthUser, payload: unknown, m: { mutationId: string; meta: RequestMeta }) => Promise<SyncMutationResult>;
 }
 
+/** 1.61.0 (FR-AUD-005): one audit action code a module writes, with what admins read (GET /audit/catalog). */
+export interface AuditActionDef {
+  action: string;
+  label: I18n;
+  /** One of AUDIT_GROUPS (core/module/catalog.ts). */
+  group: string;
+  /** The `entity` the entry names (user, customer, collection, …). */
+  entity: string;
+}
+
 export interface InboxTypeDef {
   type: string;
   severity: 'low' | 'medium' | 'high' | 'critical';
@@ -89,6 +119,8 @@ export interface ModuleManifest {
   jobs?: JobDef[];
   migrations?: Migration[];
   settings?: SettingDef[];
+  /** 1.61.0 (FR-AUD-005): every audit action code this module records. `pnpm check:catalog` checks the source. */
+  auditActions?: AuditActionDef[];
   syncEntities?: SyncEntityDef[];
   syncMutations?: SyncMutationDef[];
   inboxTypes?: InboxTypeDef[];

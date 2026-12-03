@@ -12,6 +12,10 @@ export const manifest: ModuleManifest = {
   // New modules start OFF (CLAUDE.md §5).
   featureFlag: { key: 'module.cowork', default: false, description: 'Co-work sessions and joint visits', owner: 'field-api' },
   dependsOn: ['audit', 'settings', 'users', 'visits', 'attendance'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'cowork.ended_by_office', entity: 'cowork_session', group: 'fieldwork', label: { en: 'Team work ended by office', bn: 'অফিস দলগত কাজ শেষ করেছে' } },
+  ],
   permissions: [
     { key: 'cowork.use', description: { en: 'Ask colleagues to work together and answer such requests', bn: 'সহকর্মীর সাথে যৌথ কাজের অনুরোধ ও উত্তর' }, defaults: { field_staff: true } },
     { key: 'cowork.view', description: { en: 'View co-work sessions in scope', bn: 'যৌথ কাজের সেশন দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, viewer: true } },
@@ -20,8 +24,8 @@ export const manifest: ModuleManifest = {
   routes: coworkRoutes,
   events: { emits: ['cowork.requested', 'cowork.responded', 'cowork.ended', 'cowork.cancelled'], consumes: ['attendance.event', 'attendance.auto_closed'] },
   settings: [
-    { key: 'cowork.visitCredit', type: 'number', default: 1, branchOverridable: true, exposeToApp: true, description: 'FR-CW-005 how much a joint visit counts for each participant in visit targets (0 to 1). Money is never shared.' },
-    { key: 'cowork.maxMembers', type: 'int', default: 5, branchOverridable: true, exposeToApp: true, description: 'FR-CW-001 largest group that can work together' },
+    { key: 'cowork.visitCredit', label: { en: 'Joint visit credit', bn: 'যৌথ ভিজিটের ক্রেডিট' }, help: { en: 'How much a joint visit counts for each person in visit targets (0 to 1). Money is never shared.', bn: 'যৌথ ভিজিট প্রত্যেকের টার্গেটে কতটা গণ্য হবে (০ থেকে ১)। টাকা ভাগ হয় না।' }, group: 'teamwork', unit: 'fraction', min: 0, max: 1, type: 'number', default: 1, branchOverridable: true, exposeToApp: true, description: 'FR-CW-005 how much a joint visit counts for each participant in visit targets (0 to 1). Money is never shared.' },
+    { key: 'cowork.maxMembers', label: { en: 'Largest team', bn: 'সবচেয়ে বড় দল' }, help: { en: 'Most people who can work together in one group.', bn: 'এক দলে সর্বোচ্চ কতজন একসাথে কাজ করতে পারে।' }, group: 'teamwork', unit: 'count', min: 2, type: 'int', default: 5, branchOverridable: true, exposeToApp: true, description: 'FR-CW-001 largest group that can work together' },
   ],
   jobs: [{ name: 'cowork.end-day', schedule: '5 0 * * *', handler: async () => void (await s.endPastSessions()) }],
   notificationTypes: [{ type: 'cowork.requested' }, { type: 'cowork.responded' }, { type: 'cowork.ended' }, { type: 'cowork.cancelled' }],

@@ -20,6 +20,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | Filtering | Query params, comma lists for multi-value (`status=overdue,due_today`). |
 | Idempotency | `Idempotency-Key` header (UUID) **required** on `POST /collections`, `POST /cash/deposits`, `POST /collections/{id}/resolve`; implicit via `clientId`/`mutationId` inside `/sync/push`. Replays return the original status and body plus header `Idempotent-Replayed: true`. |
 | Concurrency | Mutable admin resources return `ETag: W/"<version>"`; updates require `If-Match` → `412 PRECONDITION_FAILED` on mismatch. |
+| Conditional GET | 1.61.0: read-mostly lists (`GET /users/directory`; more in later versions) send a weak `ETag` over their content and `Cache-Control: private, no-cache`; send it back in `If-None-Match` → `304` with no body when nothing changed. |
 | Errors | RFC 9457 `application/problem+json` with `code` (see §4). |
 | Rate limits | `429` with `Retry-After`. Default 100/min/user, auth 10/min/IP, location 30 batches/min/user. |
 | Feature flags | Disabled module → `403 FEATURE_DISABLED`. |
@@ -120,6 +121,9 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /targets/me` | self | FR-COL-015 |
 | `POST /reports/exports` · `GET /reports/exports/{id}` | `report.export` | FR-REP-004 |
 | `GET /audit` | `audit.view` | FR-AUD-003 |
+| `GET /audit/catalog` (labels and groups of every action, 1.61.0) | `audit.view` | FR-AUD-005 |
+| `GET /settings/catalog` (readable settings, 1.61.0) | auth (settings.manage: all; else the app subset) | FR-SET-004 |
+| `GET /users/directory` (names + branch codes, ETag/304, 1.61.0) | `user.view` | FR-USER-004 |
 | `GET /system/health` · `GET /system/erp-status` · `GET /system/sync-health` | public (health) / `settings.manage` | FR-ERP-004, FR-SYNC-005 |
 
 ## 3. Worked examples
@@ -824,6 +828,40 @@ GET /api/v1/tracking/gaps?userId=6750…a1&date=2026-11-30
 | `old_app` | পুরনো অ্যাপ / Old app version |
 
 Pushes to the staff phone while an incident is open: visible `tracking.alert` once ("GPS চালু করুন" / "অ্যাপ খুলুন", data `{ incidentId, kind }`), and data-only `{ "type": "tracking.wake", "incidentId": "…", "kind": "gps_off" | "tracking_lost" }` (collapse key `tracking`) at most every 10 minutes: the app restarts its location service and reports its state. Promises and prospects made in the app without a location answer `flags: ["no_location"]` and `geoUnavailableReason` (send `geo` on POST /promises from 1.58.0).
+
+### 3.9v Readable admin catalogs and directory (1.61.0, FR-SET-004, FR-AUD-005, FR-USER-004)
+```http
+GET /api/v1/settings/catalog?branchId=6750…b1
+→ 200 { "branchId": "6750…b1",
+        "groups": [ { "key": "attendance", "label": { "bn": "হাজিরা", "en": "Attendance" } }, … ],
+        "items": [ { "key": "cash.limitPoisha", "module": "cash", "group": "collections",
+                     "label": { "en": "Cash in hand limit", "bn": "হাতে নগদের সীমা" },
+                     "help": { "en": "Most cash a staff member should hold before depositing.", "bn": "…" },
+                     "type": "int", "unit": "poisha", "min": 0, "max": null, "options": [],
+                     "branchOverridable": true, "exposeToApp": true, "sensitive": false, "deprecated": false,
+                     "value": 6000000, "formatted": { "en": "৳60,000", "bn": "৳৬০,০০০" },
+                     "default": 5000000, "defaultFormatted": { "en": "৳50,000", "bn": "৳৫০,০০০" },
+                     "source": "branch", "updatedAt": "2026-12-03T05:00:00.000Z" }, … ] }
+
+GET /api/v1/audit?group=system&limit=1
+→ 200 { "items": [ { "id": "…", "at": "…", "action": "settings.changed",
+                     "actor": { "id": "6750…a0", "name": "Owner", "role": "super_admin", "branchCode": "BRL01" },
+                     "label": { "en": "Setting changed", "bn": "সেটিং পরিবর্তন" }, "group": "system",
+                     "entity": "setting", "entityId": "cash.limitPoisha",
+                     "target": { "type": "setting", "id": "cash.limitPoisha", "name": { "en": "Cash in hand limit", "bn": "হাতে নগদের সীমা" }, "code": "cash.limitPoisha" },
+                     "summary": { "en": "Cash in hand limit: ৳50,000 → ৳60,000", "bn": "হাতে নগদের সীমা: ৳৫০,০০০ → ৳৬০,০০০" },
+                     "branchId": "6750…b1", "before": { "value": 5000000 }, "after": { "value": 6000000 }, "reason": "Busy market branch", … } ],
+        "nextCursor": null }
+
+GET /api/v1/users/directory                                   (user.view)
+→ 200  ETag: W/"q3…"
+       { "serverTime": "2026-12-03T05:00:00.000Z",
+         "items": [ { "id": "6750…a1", "name": { "bn": "রাকিব", "en": "Rakib Hasan" }, "employeeCode": "FS014", "role": "field_staff",
+                      "active": true, "homeBranch": { "id": "6750…b1", "code": "BRL01", "name": { … } }, "branchCodes": ["BRL01"],
+                      "updatedAt": "…" } ] }
+GET /api/v1/users/directory   If-None-Match: W/"q3…"            → 304 (no body)
+GET /api/v1/users/directory?since=2026-12-03T05:00:00.000Z     → only users changed since (deactivated ones with active: false)
+```
 
 ## 4. Error codes
 

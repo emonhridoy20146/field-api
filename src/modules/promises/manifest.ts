@@ -15,6 +15,10 @@ export const manifest: ModuleManifest = {
   description: 'Promise-to-pay with supersede, reminders, nightly evaluation and customer promise cycles (FR-PRM-001..003, FR-PRM-007)',
   featureFlag: { key: 'module.promises', default: false, description: 'Promises to pay', owner: 'field-api' },
   dependsOn: ['settings', 'users', 'customers', 'collections', 'handovers', 'audit', 'inbox'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'promise.created', entity: 'promise', group: 'money', label: { en: 'Promise recorded', bn: 'প্রতিশ্রুতি রেকর্ড' } },
+  ],
   permissions: [
     { key: 'promise.create', description: { en: 'Record/update promise-to-pay', bn: 'প্রতিশ্রুতি রেকর্ড' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
     { key: 'promise.view', description: { en: 'View promises in scope', bn: 'প্রতিশ্রুতি দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
@@ -23,8 +27,8 @@ export const manifest: ModuleManifest = {
   events: { emits: ['promise.created', 'promise.kept', 'promise.broken', 'promise.due', 'promise.follow_up_overdue'], consumes: ['customer.payments_synced', 'handover.accepted', 'collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'] },
   settings: [
     // 1.54.0 (owner decision 2026-11-30): grace 0, a promise not paid by the end of its date is judged at 00:30 next day.
-    { key: 'promises.graceDays', type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'FR-PRM-003 grace days after the promised date (default 0 since 1.54.0)' },
-    { key: 'promises.followUpAlertDays', type: 'int', default: 2, branchOverridable: true, description: 'FR-PRM-006 Dhaka days after a broken / partially kept promise without a follow-up before the office is alerted' },
+    { key: 'promises.graceDays', label: { en: 'Promise grace days', bn: 'প্রতিশ্রুতির অতিরিক্ত দিন' }, help: { en: 'Days after the promised date before a promise counts as broken.', bn: 'প্রতিশ্রুত তারিখের পর এত দিন পর প্রতিশ্রুতি ভাঙা ধরা হয়।' }, group: 'promises', unit: 'd', min: 0, type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'FR-PRM-003 grace days after the promised date (default 0 since 1.54.0)' },
+    { key: 'promises.followUpAlertDays', label: { en: 'Follow-up alert after', bn: 'ফলো-আপ সতর্কতা' }, help: { en: 'Days after a broken promise without a follow-up before the office is alerted.', bn: 'ভাঙা প্রতিশ্রুতির পর ফলো-আপ না হলে এত দিন পর অফিসকে জানানো হয়।' }, group: 'promises', unit: 'd', min: 0, type: 'int', default: 2, branchOverridable: true, description: 'FR-PRM-006 Dhaka days after a broken / partially kept promise without a follow-up before the office is alerted' },
   ],
   jobs: [
     { name: 'promises.evaluate', schedule: '30 0 * * *', handler: async () => void (await s.evaluateDue()) },

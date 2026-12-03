@@ -10,10 +10,21 @@ export const manifest: ModuleManifest = {
   core: true,
   description: 'Login, rotating refresh tokens, password change, sessions (FR-AUTH-*)',
   dependsOn: ['audit', 'users', 'rbac', 'flags', 'attendance', 'settings'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'auth.login', entity: 'user', group: 'security', label: { en: 'Signed in', bn: 'লগইন' } },
+    { action: 'auth.login_failed', entity: 'user', group: 'security', label: { en: 'Sign-in failed', bn: 'লগইন ব্যর্থ' } },
+    { action: 'auth.logout', entity: 'session', group: 'security', label: { en: 'Signed out', bn: 'লগআউট' } },
+    { action: 'auth.refresh_reused', entity: 'session', group: 'security', label: { en: 'Old sign-in token reused', bn: 'পুরনো লগইন টোকেন আবার ব্যবহার' } },
+    { action: 'auth.session_revoked', entity: 'session', group: 'security', label: { en: 'Session ended by admin', bn: 'অ্যাডমিন সেশন বন্ধ করেছেন' } },
+    { action: 'auth.password_changed', entity: 'user', group: 'security', label: { en: 'Password changed', bn: 'পাসওয়ার্ড পরিবর্তন' } },
+    { action: 'auth.tracking_token_issued', entity: 'user', group: 'security', label: { en: 'Tracking sign-in started', bn: 'ট্র্যাকিং লগইন শুরু' } },
+    { action: 'auth.tracking_token_revoked', entity: 'user', group: 'security', label: { en: 'Tracking sign-in ended', bn: 'ট্র্যাকিং লগইন বন্ধ' } },
+  ],
   permissions: [],
   settings: [
     {
-      key: 'auth.ipLockFailures',
+      key: 'auth.ipLockFailures', label: { en: 'Failed logins before IP lock', bn: 'IP লকের আগে ভুল লগইন' }, help: { en: 'Failed logins from one network in 15 minutes before it is locked for 15 minutes. 0 = never.', bn: '১৫ মিনিটে এক নেটওয়ার্ক থেকে এতবার ভুল লগইন হলে ১৫ মিনিট লক। ০ = কখনো না।' }, group: 'security', unit: 'count', min: 0,
       type: 'int',
       default: 50,
       description:

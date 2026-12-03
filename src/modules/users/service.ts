@@ -7,6 +7,7 @@ import { hashPassword, normalizeBdPhone, temporaryPassword, verifyPassword } fro
 import { OFFICE_ADMIN_ROLES, ROLES, hasAllBranches, isSuperAdmin, type AuthUser, type Role } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
+import { getBranches, type BranchView } from '../branches/index.js';
 import { UserModel } from './models/user.model.js';
 
 type UserDoc = NonNullable<Awaited<ReturnType<typeof UserModel.findById>>> & { _id: { toHexString(): string } };
@@ -129,6 +130,77 @@ export async function list(actor: AuthUser, q: { branchId?: string; role?: Role;
   return {
     items: page.map((u) => toView(u as unknown as Lean)),
     nextCursor: rows.length > q.limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null,
+  };
+}
+
+// ---------- 1.61.0 (FR-USER-004): home branch and directory ----------
+
+export interface HomeBranch {
+  id: string;
+  code: string;
+  name: { bn: string; en: string };
+}
+const homeOf = (b: BranchView | undefined): HomeBranch | null => (b ? { id: b.id, code: b.code, name: b.name } : null);
+
+/** User views with `homeBranch` (the first branch: attendance, cash, targets) as {id, code, name}. */
+export async function withHomeBranch<T extends { branchIds: string[] }>(views: T[]): Promise<(T & { homeBranch: HomeBranch | null })[]> {
+  const branches = await getBranches([...new Set(views.flatMap((v) => v.branchIds.slice(0, 1)))]);
+  return views.map((v) => ({ ...v, homeBranch: homeOf(branches.get(v.branchIds[0] ?? '')) }));
+}
+
+/** userId → the code of their home branch (null without one), for names shown as "Karim · B-03". */
+export async function branchCodesOf(userIds: string[]): Promise<Map<string, string | null>> {
+  const ids = [...new Set(userIds)].filter(isOid);
+  if (!ids.length) return new Map();
+  const rows = (await UserModel.find({ _id: { $in: ids } }).select({ branchIds: 1 }).lean()) as unknown as { _id: { toHexString(): string }; branchIds?: string[] }[];
+  const branches = await getBranches([...new Set(rows.map((r) => r.branchIds?.[0]).filter((x): x is string => !!x))]);
+  return new Map(rows.map((r) => [r._id.toHexString(), branches.get(r.branchIds?.[0] ?? '')?.code ?? null]));
+}
+
+export interface DirectoryRow {
+  id: string;
+  name: { bn: string; en: string };
+  employeeCode: string;
+  role: Role;
+  active: boolean;
+  homeBranch: HomeBranch | null;
+  branchCodes: string[];
+  updatedAt: string;
+}
+
+/**
+ * GET /users/directory: every user in the caller's scope (active or not) in one small answer, for name + branch code
+ * lookups on phones and the admin panel. `since` = only users changed after that instant (deactivations included).
+ */
+export async function directory(actor: AuthUser, q: { branchId?: string; since?: string }): Promise<{ items: DirectoryRow[]; serverTime: string }> {
+  if (q.branchId && !hasAllBranches(actor) && !actor.branchIds.includes(q.branchId)) throw notFound('branch');
+  const filter: Record<string, unknown> = {};
+  if (q.branchId) filter.branchIds = q.branchId;
+  else if (!hasAllBranches(actor)) filter.branchIds = { $in: actor.branchIds };
+  if (q.since) filter.updatedAt = { $gt: new Date(q.since) };
+  const serverTime = ctx().clock.now().toISOString();
+  const rows = (await UserModel.find(filter).select({ name: 1, employeeCode: 1, role: 1, active: 1, branchIds: 1, updatedAt: 1 }).sort({ _id: 1 }).limit(5000).lean()) as unknown as {
+    _id: { toHexString(): string };
+    name?: { bn?: string; en?: string };
+    employeeCode: string;
+    role: Role;
+    active: boolean;
+    branchIds?: string[];
+    updatedAt?: Date;
+  }[];
+  const branches = await getBranches([...new Set(rows.flatMap((r) => r.branchIds ?? []))]);
+  return {
+    serverTime,
+    items: rows.map((r) => ({
+      id: r._id.toHexString(),
+      name: { bn: r.name?.bn ?? '', en: r.name?.en ?? '' },
+      employeeCode: r.employeeCode,
+      role: r.role,
+      active: r.active,
+      homeBranch: homeOf(branches.get(r.branchIds?.[0] ?? '')),
+      branchCodes: (r.branchIds ?? []).map((b) => branches.get(b)?.code).filter((c): c is string => !!c),
+      updatedAt: (r.updatedAt ?? new Date(0)).toISOString(),
+    })),
   };
 }
 

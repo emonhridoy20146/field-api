@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
-import type { SettingDef } from '../../core/module/types.js';
+import type { I18n, SettingDef } from '../../core/module/types.js';
+import { SETTING_GROUPS, formatSettingValue, humanizeCode } from '../../core/module/catalog.js';
 import { hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import { isOid } from '../../core/db/index.js';
 import { weekday } from '../../core/time/index.js';
@@ -78,6 +79,71 @@ export async function view(user: AuthUser, canManage: boolean, branchId?: string
   const defs = definitions().filter((d) => canManage || d.exposeToApp);
   const b = branchId ?? (hasAllBranches(user) ? undefined : user.branchIds[0]);
   return getMany(defs.map((d) => d.key), b);
+}
+
+// ---------------- 1.61.0 (FR-SET-004): readable catalog ----------------
+
+/** Label, help and group of a setting; settings nobody labelled (reserved modules) read as their key in words. */
+export function describe(d: SettingDef): { label: I18n; help: I18n; group: string } {
+  const h = humanizeCode(d.key);
+  return { label: d.label ?? { en: h, bn: h }, help: d.help ?? { en: d.description ?? '', bn: d.description ?? '' }, group: d.group ?? 'reserved' };
+}
+
+/**
+ * GET /settings/catalog: every setting the caller may read (the same set as GET /settings) with label, help, group,
+ * unit, bounds, option labels, the value in force for the branch and that value in words. `source` says where the
+ * value comes from (default, global, branch). A sensitive value is hidden from callers without settings.manage.
+ */
+export async function catalog(user: AuthUser, canManage: boolean, branchId?: string) {
+  if (branchId && !hasAllBranches(user) && !user.branchIds.includes(branchId)) throw notFound('branch');
+  const b = branchId ?? (hasAllBranches(user) ? undefined : user.branchIds[0]);
+  const moduleOf = new Map(ctx().manifests.flatMap((m) => (m.settings ?? []).map((d) => [d.key, m.name] as const)));
+  const defs = definitions().filter((d) => canManage || d.exposeToApp);
+  const stored = (await SettingModel.find({ key: { $in: defs.map((d) => d.key) }, $or: [{ scope: 'global' }, ...(b ? [{ scope: 'branch', branchId: b }] : [])] }).lean()) as { key: string; scope: string; updatedAt?: Date | null }[];
+  const items = [];
+  for (const d of defs) {
+    const { label, help, group } = describe(d);
+    const hidden = !!d.sensitive && !canManage;
+    const value = hidden ? null : await getSetting(d.key, b);
+    const branchRow = d.branchOverridable ? stored.find((x) => x.key === d.key && x.scope === 'branch') : undefined;
+    const globalRow = stored.find((x) => x.key === d.key && x.scope === 'global');
+    const row = branchRow ?? globalRow;
+    items.push({
+      key: d.key,
+      module: moduleOf.get(d.key) ?? '',
+      group,
+      label,
+      help,
+      type: d.type,
+      unit: d.unit ?? null,
+      min: d.min ?? null,
+      max: d.max ?? null,
+      options: (d.enum ?? []).map((v) => ({ value: v, label: d.optionLabels?.[v] ?? { en: v, bn: v } })),
+      branchOverridable: !!d.branchOverridable,
+      exposeToApp: !!d.exposeToApp,
+      sensitive: !!d.sensitive,
+      deprecated: !!d.deprecated,
+      value,
+      formatted: hidden ? { en: 'Hidden', bn: 'গোপন' } : formatSettingValue(d, value),
+      default: hidden ? null : d.default,
+      defaultFormatted: hidden ? { en: 'Hidden', bn: 'গোপন' } : formatSettingValue(d, d.default),
+      source: branchRow ? 'branch' : globalRow ? 'global' : 'default',
+      updatedAt: row?.updatedAt ? row.updatedAt.toISOString() : null,
+    });
+  }
+  const used = new Set(items.map((i) => i.group));
+  return { branchId: b ?? null, groups: SETTING_GROUPS.filter((g) => used.has(g.key)), items };
+}
+
+/** settings.changed in words: "Cash in hand limit: ৳50,000 → ৳60,000". */
+export function summarizeChange(key: string, before: unknown, after: unknown): I18n | null {
+  const d = definitions().find((x) => x.key === key);
+  if (!d) return null;
+  const { label } = describe(d);
+  if (d.sensitive) return label;
+  const b = formatSettingValue(d, (before as { value?: unknown } | null)?.value);
+  const a = formatSettingValue(d, (after as { value?: unknown } | null)?.value);
+  return { en: `${label.en}: ${b.en} → ${a.en}`, bn: `${label.bn}: ${b.bn} → ${a.bn}` };
 }
 
 export async function appSettings(branchId: string | null): Promise<Record<string, unknown>> {

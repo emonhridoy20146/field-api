@@ -162,6 +162,7 @@ Rules:
 | FR-USER-001 | CRUD users: name (Bangla + English), phone, role, branchIds, employeeCode, `erpEmployeeId` (optional), photo, active flag. | active | P0 | A W | I E |
 | FR-USER-003 **[ADDED 2026-11-24]** | Role `area_manager` (1.48.0, ADR-065): only a super admin creates one or changes a user to or from it (`POST /users`, `PATCH /users/{id}` role); an area manager gets 403 on user create, edit, role change, password reset and deactivate, and on feature flags, settings and permission overrides; scope is every branch. | active | P1 | A W | U I |
 | FR-USER-002 | Deactivation revokes sessions, blocks login, and triggers a handover reminder if the user still holds assignments. | active | P0 | A W | I |
+| FR-USER-004 **[ADDED 2026-12-03]** | Names with branch code (1.61.0): `GET /users/directory` (user.view, scoped, `since`, ETag/304) lists everyone in scope with `homeBranch {id, code, name}` and all branch codes; `User.homeBranch` on GET/POST/PATCH /users; `branchCode` on the live map (LatestLocation), tracking status and the audit actor, so clients show "Karim · B-03". | active | P1 | A W M | I |
 | FR-BR-001 | Branches mirrored from Laravel (`erpBranchId`, code, name bn/en, district, address, lat/lng). Read-only in FOS except local extras (duty hours override, cash limit default). The ERP has no Bangla name, district or coordinates; warehouses are mirrored too (ADR-033). | active | P0 | A W | C I |
 | FR-BR-002 | Branch map point set in FOS (`PUT /branches/{id}/location`, `settings.manage`, inside Bangladesh, audited); ERP sync never clears it. Used for map centring and the "far from branch" data-quality check. | active | P1 | A W | I |
 | FR-SET-001 | Org settings (key/value, typed, audited): duty hours, late threshold, break max, cash limits, geofence radius, stop dwell, retention days, min app version, receipt prefix, SMS on/off. | active | P0 | A W | U I |
@@ -169,6 +170,7 @@ Rules:
 | FR-FLAG-002 | Disabled module: routes return `403 FEATURE_DISABLED`, mobile hides entry points, admin hides menu. | active | P0 | A W M | I E |
 | FR-SET-002 **[ADDED]** | Holiday calendar (national + branch-specific) and weekly off days per branch; used by attendance and due-date logic display. 1.12.0: holidays carry an `id`, can be deleted (audited), a duplicate day for overlapping branches is refused, and the list filters by branch. | active | P1 | A W | I |
 | FR-SET-003 **[ADDED]** | Shifts: named duty windows (e.g. 09:00–18:00) assignable per branch/user. 1.12.0: `GET /attendance/me/shift` gives the staff member their own shift or the branch default. | active | P1 | A W | I |
+| FR-SET-004 **[ADDED 2026-12-03]** | Readable settings (1.61.0): every setting declares bn/en label and help, group, unit, shown bounds and option labels in its manifest (`pnpm check:catalog` in CI). `GET /settings/catalog` gives the settings the caller may read (as GET /settings) with the value in force for the branch, `source` (default/global/branch) and the value in words; sensitive values hidden without settings.manage. | active | P1 | A W M | U I |
 
 ### 4.4 ERP gateway & customer read model (modules `erp-gateway`, `customers`)
 
@@ -455,6 +457,7 @@ Rules:
 | FR-AUD-002 | Entry: `actorId`, `actorRole`, `action`, `entity`, `entityId`, `branchId`, `before`, `after`, `reason`, `ip`, `userAgent`/`deviceId`, `at`, `requestId`, hash chain (`prevHash`) for tamper evidence. | active | P0 | A | U |
 | FR-AUD-003 | Audit viewer with filters (actor, action, entity, date) and diff view. 1.48.0: `GET /audit` `from` / `to` also take inclusive Asia/Dhaka business dates (YYYY-MM-DD), combined with every other filter; a date-time is still an exact instant. | active | P1 | A W | I E |
 | FR-AUD-004 | Audit log cannot be modified or deleted through the API; retention 8 years for money, 3 years other (OD-09). | active | P0 | A | I |
+| FR-AUD-005 **[ADDED 2026-12-03]** | Readable audit (1.61.0): every module lists its audit action codes with bn/en label, group and entity (`auditActions`, checked against the source by `pnpm check:catalog`); `GET /audit/catalog`; `GET /audit` filters by `group` and each entry adds `label`, `group`, `target {type, id, name, code}` (users, customers, branches, settings named), `actor.branchCode` and a one-line `summary` (settings: "label: before → after"). Unknown codes read as words in group `other`. | active | P1 | A W M | U I |
 
 ### 4.16 Sync (module `sync`)
 
@@ -492,6 +495,7 @@ Rules:
 | NFR-PERF-002 | App cold start < 3 s on 2 GB RAM Android 9; list scroll 60 fps target, no jank > 100 ms; APK < 30 MB. | — | D |
 | NFR-PERF-003 | All lists paginated (cursor); no unbounded queries; responses gzip/br. | — | I |
 | NFR-PERF-004 | Weak network: requests time out at 20 s, retry with backoff; sync works on 2G (EDGE) for small batches. | — | D |
+| NFR-PERF-005 **[ADDED 2026-12-03]** | Conditional GET: lists phones and the admin panel reload often answer with a weak ETag and 304 to a matching If-None-Match (1.61.0: /users/directory). | — | I |
 | NFR-REL-001 | Daily backups (Atlas continuous backup/snapshots) with **monthly tested restore** into staging; RPO ≤ 24 h (≤ 1 h with PITR), RTO ≤ 4 h. | — | runbook drill |
 | NFR-REL-002 | Idempotent sync and ERP posting; outbox survives restarts. | — | I |
 | NFR-REL-003 | Graceful degradation when Laravel is down: app and admin keep working with cached data; posting queues. | — | I E |

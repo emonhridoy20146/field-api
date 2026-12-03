@@ -11,6 +11,15 @@ export const manifest: ModuleManifest = {
   description: 'Staff-to-staff handover with receiver acceptance, 72 h expiry and temporary cover (FR-HO-*)',
   featureFlag: { key: 'module.handovers', default: false, description: 'Handovers', owner: 'field-api' },
   dependsOn: ['audit', 'rbac', 'users', 'customers', 'assignments'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'handover.created', entity: 'handover', group: 'customers', label: { en: 'Handover requested', bn: 'হস্তান্তর অনুরোধ' } },
+    { action: 'handover.accepted', entity: 'handover', group: 'customers', label: { en: 'Handover accepted', bn: 'হস্তান্তর গ্রহণ' } },
+    { action: 'handover.rejected', entity: 'handover', group: 'customers', label: { en: 'Handover rejected', bn: 'হস্তান্তর বাতিল' } },
+    { action: 'handover.cancelled', entity: 'handover', group: 'customers', label: { en: 'Handover cancelled', bn: 'হস্তান্তর প্রত্যাহার' } },
+    { action: 'handover.applied', entity: 'handover', group: 'customers', label: { en: 'Handover applied', bn: 'হস্তান্তর কার্যকর' } },
+    { action: 'handover.reverted', entity: 'handover', group: 'customers', label: { en: 'Handover reverted', bn: 'হস্তান্তর ফেরত' } },
+  ],
   permissions: [
     { key: 'handover.create', description: { en: 'Create a handover between staff', bn: 'হস্তান্তর তৈরি' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
     { key: 'handover.request', description: { en: 'Request handover of own customers (FR-HO-007, P4)', bn: 'নিজের গ্রাহক হস্তান্তরের অনুরোধ' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },

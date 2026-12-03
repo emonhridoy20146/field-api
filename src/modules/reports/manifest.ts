@@ -10,16 +10,20 @@ export const manifest: ModuleManifest = {
   description: 'Overview dashboard (FR-DSH-001), staff performance with targets, branch trends, reconciliation, leaderboard and own performance, data quality, exports incl. Bangla PDF (FR-REP-001..005, FR-COL-014/015, FR-CUS-009)',
   featureFlag: { key: 'module.reports', default: false, description: 'Dashboard and reports', owner: 'field-api' },
   dependsOn: ['flags', 'audit', 'rbac', 'users', 'branches', 'erp-gateway', 'customers', 'collections', 'visits', 'promises', 'attendance', 'cash', 'inbox', 'location', 'cowork', 'targets', 'settings', 'prospects', 'requests'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'report.export.requested', entity: 'export', group: 'system', label: { en: 'Report exported', bn: 'রিপোর্ট এক্সপোর্ট' } },
+  ],
   permissions: [
     { key: 'report.view', description: { en: 'Reports and dashboards in scope', bn: 'রিপোর্ট ও ড্যাশবোর্ড দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, viewer: true } },
     { key: 'report.export', description: { en: 'Export reports (CSV/XLSX/PDF)', bn: 'রিপোর্ট এক্সপোর্ট' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
   ],
   routes: reportRoutes,
   settings: [
-    { key: 'reports.leaderboardVisibleToStaff', type: 'bool', default: false, branchOverridable: true, exposeToApp: true, description: 'FR-REP-005 / OD-15: field staff may see the leaderboard of their branch and their own rank (managers always can)' },
-    { key: 'reports.leaderboardScope', type: 'enum', enum: ['all', 'branch'], default: 'all', exposeToApp: true, description: 'FR-REP-007 the collection board covers every branch for everyone who may open it (all), or only the branches of the viewer (branch)' },
-    { key: 'reports.leaderboardMinPresentDays', type: 'int', default: 1, branchOverridable: true, description: 'FR-REP-005 present days in the period needed to be ranked' },
-    { key: 'reports.dataQualityMaxBranchKm', type: 'number', default: 30, branchOverridable: true, description: 'FR-CUS-009 a customer pin farther than this from the branch is reported as far_from_branch' },
+    { key: 'reports.leaderboardVisibleToStaff', label: { en: 'Staff see the leaderboard', bn: 'স্টাফ লিডারবোর্ড দেখবে' }, help: { en: 'On: field staff see their branch leaderboard and their own rank.', bn: 'চালু থাকলে স্টাফ নিজের শাখার লিডারবোর্ড ও নিজের র‍্যাংক দেখবে।' }, group: 'reports', type: 'bool', default: false, branchOverridable: true, exposeToApp: true, description: 'FR-REP-005 / OD-15: field staff may see the leaderboard of their branch and their own rank (managers always can)' },
+    { key: 'reports.leaderboardScope', label: { en: 'Collection board covers', bn: 'কালেকশন বোর্ডে' }, help: { en: 'Every branch, or only the viewer\'s branches.', bn: 'সব শাখা, নাকি শুধু দর্শকের শাখা।' }, group: 'reports', optionLabels: { all: { en: 'All branches', bn: 'সব শাখা' }, branch: { en: 'Own branches', bn: 'নিজের শাখা' } }, type: 'enum', enum: ['all', 'branch'], default: 'all', exposeToApp: true, description: 'FR-REP-007 the collection board covers every branch for everyone who may open it (all), or only the branches of the viewer (branch)' },
+    { key: 'reports.leaderboardMinPresentDays', label: { en: 'Present days to be ranked', bn: 'র‍্যাংকের জন্য উপস্থিত দিন' }, help: { en: 'Present days in the period needed to appear in the ranking.', bn: 'র‍্যাংকিংয়ে আসতে সময়ের মধ্যে এত দিন উপস্থিত থাকতে হবে।' }, group: 'reports', unit: 'd', min: 0, type: 'int', default: 1, branchOverridable: true, description: 'FR-REP-005 present days in the period needed to be ranked' },
+    { key: 'reports.dataQualityMaxBranchKm', label: { en: 'Pin far from branch', bn: 'শাখা থেকে দূরের পিন' }, help: { en: 'A customer pin farther than this from the branch is reported.', bn: 'শাখা থেকে এর বেশি দূরের কাস্টমার পিন রিপোর্টে আসে।' }, group: 'reports', unit: 'km', min: 0, type: 'number', default: 30, branchOverridable: true, description: 'FR-CUS-009 a customer pin farther than this from the branch is reported as far_from_branch' },
   ],
   jobs: [
     // 23:50 Dhaka: the day's closing overdue picture, before the ERP reconcile changes tomorrow's.

@@ -12,6 +12,16 @@ export const manifest: ModuleManifest = {
   // New modules start OFF (CLAUDE.md §5); the owner turns `module.places` on in admin → flags.
   featureFlag: { key: 'module.places', default: false, description: 'Map places (text markers on the map)', owner: 'field-api' },
   dependsOn: ['audit', 'rbac', 'users', 'branches'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'place.created', entity: 'place', group: 'fieldwork', label: { en: 'Place added', bn: 'স্থান যোগ' } },
+    { action: 'place.edited', entity: 'place', group: 'fieldwork', label: { en: 'Place edited', bn: 'স্থান সম্পাদনা' } },
+    { action: 'place.moved', entity: 'place', group: 'fieldwork', label: { en: 'Place moved', bn: 'স্থান সরানো' } },
+    { action: 'place.deleted', entity: 'place', group: 'fieldwork', label: { en: 'Place removed', bn: 'স্থান মুছে ফেলা' } },
+    { action: 'place.move_requested', entity: 'place', group: 'fieldwork', label: { en: 'Place move requested', bn: 'স্থান সরানোর অনুরোধ' } },
+    { action: 'place.move_approved', entity: 'place', group: 'fieldwork', label: { en: 'Place move approved', bn: 'স্থান সরানো অনুমোদন' } },
+    { action: 'place.move_rejected', entity: 'place', group: 'fieldwork', label: { en: 'Place move rejected', bn: 'স্থান সরানো বাতিল' } },
+  ],
   permissions: [
     { key: 'place.view', description: { en: 'See map places (all branches)', bn: 'ম্যাপে জায়গার নাম দেখা (সব শাখা)' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     {

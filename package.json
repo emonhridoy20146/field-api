@@ -19,6 +19,7 @@
     "test:coverage": "vitest run --coverage",
     "check:permissions": "tsx scripts/check-permissions.ts",
     "check:changelog": "tsx scripts/check-changelog.ts",
+    "check:catalog": "tsx scripts/check-catalog.ts",
     "openapi:lint": "tsx scripts/openapi-lint.ts",
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
     "coverage:report": "tsx --env-file=.env scripts/coverage-report.ts",

@@ -10,6 +10,12 @@ export const settingsRoutes = defineRoutes((r) => {
     const q = parse(z.object({ branchId: z.string().optional() }), req.query);
     return s.view(user, await hasPermission(req, 'settings.manage'), q.branchId);
   });
+  // 1.61.0 (FR-SET-004): the same settings with label, help, group, unit and the value in words.
+  r.get('/settings/catalog', { access: 'self' }, async (req) => {
+    const user = requireUser(req);
+    const q = parse(z.object({ branchId: z.string().max(64).optional() }), req.query);
+    return s.catalog(user, await hasPermission(req, 'settings.manage'), q.branchId);
+  });
   r.patch('/settings', { access: perm('settings.manage') }, async (req) => {
     const body = parse(z.object({ branchId: z.string().optional(), changes: z.record(z.unknown()), reason: z.string().min(5) }), req.body);
     return { updated: await s.update(requireUser(req), body, requestMeta(req)) };

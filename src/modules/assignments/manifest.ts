@@ -11,6 +11,14 @@ export const manifest: ModuleManifest = {
   description: 'Areas and staff assignments; computes each customer’s primary assignee (FR-ASG-*)',
   featureFlag: { key: 'module.assignments', default: false, description: 'Areas and assignments', owner: 'field-api' },
   dependsOn: ['audit', 'users', 'customers'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'area.created', entity: 'area', group: 'customers', label: { en: 'Area created', bn: 'এলাকা তৈরি' } },
+    { action: 'area.updated', entity: 'area', group: 'customers', label: { en: 'Area changed', bn: 'এলাকা পরিবর্তন' } },
+    { action: 'assignment.created', entity: 'assignment', group: 'customers', label: { en: 'Customers assigned', bn: 'কাস্টমার দায়িত্ব দেওয়া' } },
+    { action: 'assignment.bulk', entity: 'assignment', group: 'customers', label: { en: 'Customers assigned in bulk', bn: 'একসাথে কাস্টমার দায়িত্ব' } },
+    { action: 'assignment.ended', entity: 'assignment', group: 'customers', label: { en: 'Assignment ended', bn: 'দায়িত্ব শেষ' } },
+  ],
   permissions: [
     { key: 'assignment.view', description: { en: 'View assignments and areas', bn: 'এলাকা ও দায়িত্ব দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     { key: 'assignment.manage', description: { en: 'Assign customers/areas, edit areas', bn: 'গ্রাহক/এলাকা দায়িত্ব দেওয়া' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },

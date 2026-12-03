@@ -11,6 +11,16 @@ export const manifest: ModuleManifest = {
   // New modules start OFF (CLAUDE.md §5); the owner turns `module.requests` on in admin → flags.
   featureFlag: { key: 'module.requests', default: false, description: 'Requests / tickets (staff → area managers → super admin)', owner: 'field-api' },
   dependsOn: ['audit', 'rbac', 'users', 'branches', 'customers', 'media'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'request.created', entity: 'request', group: 'fieldwork', label: { en: 'Request created', bn: 'অনুরোধ তৈরি' } },
+    { action: 'request.forwarded', entity: 'request', group: 'fieldwork', label: { en: 'Request forwarded', bn: 'অনুরোধ পাঠানো' } },
+    { action: 'request.assigned', entity: 'request', group: 'fieldwork', label: { en: 'Request assigned', bn: 'অনুরোধ দায়িত্ব' } },
+    { action: 'request.resolved', entity: 'request', group: 'fieldwork', label: { en: 'Request resolved', bn: 'অনুরোধ সমাধান' } },
+    { action: 'request.reopened', entity: 'request', group: 'fieldwork', label: { en: 'Request reopened', bn: 'অনুরোধ আবার খোলা' } },
+    { action: 'request.closed', entity: 'request', group: 'fieldwork', label: { en: 'Request closed', bn: 'অনুরোধ বন্ধ' } },
+    { action: 'request.commented', entity: 'request', group: 'fieldwork', label: { en: 'Request comment', bn: 'অনুরোধে মন্তব্য' } },
+  ],
   permissions: [
     {
       key: 'request.create',
