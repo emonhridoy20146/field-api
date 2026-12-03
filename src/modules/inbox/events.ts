@@ -1,6 +1,7 @@
 import { ctx } from '../../core/context/index.js';
 import type { I18n } from '../../core/module/types.js';
-import { autoResolve, raise } from './service.js';
+import { formatBdt } from '../../core/money/index.js';
+import { autoResolve, raise, type InboxContext } from './service.js';
 
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -18,6 +19,38 @@ interface Raise {
   delayMs?: number;
   /** 1.42.0 (ADR-054): shown to every holder of this permission in any branch (shared records such as map places). */
   permission?: string;
+  /** 1.62.0 (FR-INB-004): what the item is about; items about a user get `staff` (+ `date`) by default. */
+  context?: (p: P) => InboxContext;
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const i18n = (v: unknown): I18n | undefined => (v && typeof v === 'object' && 'en' in v && 'bn' in v ? { bn: str((v as I18n).bn), en: str((v as I18n).en) } : undefined);
+
+/** Drop the keys with no value so the stored context stays small. */
+function compact(c: InboxContext): InboxContext {
+  return Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined && v !== '' && v !== null)) as InboxContext;
+}
+
+function defaultContext(r: Raise, p: P): InboxContext | undefined {
+  if (r.context) return compact(r.context(p));
+  if (r.entity !== 'user' && !p.userId) return undefined;
+  const id = str(p.userId);
+  return id ? compact({ staff: { id }, date: str(p.businessDate) || undefined }) : undefined;
+}
+
+/** promise.broken (1.62.0): "Rahim (C-1042) · ৳ 2,000 due 2026-11-20 · 3rd break · by Karim". */
+function brokenSummary(p: P): I18n {
+  const name = i18n(p.customerName) ?? { bn: '', en: '' };
+  const code = str(p.customerCode);
+  const who = (l: 'bn' | 'en') => [name[l] || name.en || name.bn, code ? `(${code})` : ''].filter(Boolean).join(' ');
+  const amount = num(p.promisedAmountPoisha);
+  const date = str(p.promisedDate);
+  const breaks = num(p.breakCount) ?? 0;
+  const partial = p.status === 'partially_kept';
+  const money = (l: 'bn' | 'en') => (amount !== undefined ? formatBdt(amount, l === 'bn' ? 'bn' : 'latin') : '');
+  const en = [`${partial ? 'Partly kept' : 'Broken'} promise: ${who('en')}`.trim(), [money('en'), date ? `due ${date}` : ''].filter(Boolean).join(' '), breaks > 1 ? `${breaks} breaks` : ''].filter(Boolean).join(' · ');
+  const bn = [`${partial ? 'আংশিক রক্ষিত' : 'ভাঙা'} প্রতিশ্রুতি: ${who('bn')}`.trim(), [money('bn'), date ? `${date} তারিখে` : ''].filter(Boolean).join(' '), breaks > 1 ? `${breaks} বার ভেঙেছে` : ''].filter(Boolean).join(' · ');
+  return { bn, en };
 }
 
 /** FR-INB-001: events that open a "needs attention" item. Types and severities are declared by the owning modules. */
@@ -38,7 +71,23 @@ const RAISE: Raise[] = [
   { event: 'handover.unaccepted', type: 'handover.unaccepted', id: (p) => str(p.handoverId), entity: 'handover', summary: () => t('হস্তান্তর ২৪ ঘণ্টায় গৃহীত হয়নি', 'Handover not accepted within 24 hours'), link: (p) => `/handovers/${str(p.handoverId)}` },
   { event: 'tag.review_requested', type: 'tag.review', id: (p) => str(p.eventId), entity: 'customer', summary: (p) => (p.kind === 'balance_cleared' ? t('ট্যাগ করা গ্রাহকের বকেয়া শূন্য', 'Tagged customer cleared the balance') : t('ট্যাগ অনুমোদনের অপেক্ষায়', 'Tag waiting for approval')), link: () => '/tags/review-queue' },
   { event: 'customer.location.proposed', type: 'location.proposal', id: (p) => str(p.proposalId), entity: 'customer', summary: () => t('লোকেশন প্রস্তাব অনুমোদনের অপেক্ষায়', 'Location proposal waiting for approval'), link: () => '/location-proposals' },
-  { event: 'promise.broken', type: 'promise.broken', id: (p) => str(p.promiseId), entity: 'promise', summary: () => t('প্রতিশ্রুতি রক্ষা হয়নি', 'Promise broken'), link: (p) => `/customers/${str(p.customerId)}` },
+  // 1.62.0 (FR-INB-004): the payload carries who and how much (older payloads without them still read "Broken promise").
+  {
+    event: 'promise.broken',
+    type: 'promise.broken',
+    id: (p) => str(p.promiseId),
+    entity: 'promise',
+    summary: (p) => (p.customerName || p.promisedAmountPoisha !== undefined ? brokenSummary(p) : t('প্রতিশ্রুতি রক্ষা হয়নি', 'Promise broken')),
+    link: (p) => `/customers/${str(p.customerId)}`,
+    context: (p) => ({
+      customer: { id: str(p.customerId), ...(i18n(p.customerName) ? { name: i18n(p.customerName)! } : {}), ...(str(p.customerCode) ? { code: str(p.customerCode) } : {}) },
+      ...(str(p.ownerId) ? { staff: { id: str(p.ownerId) } } : {}),
+      amountPoisha: num(p.promisedAmountPoisha),
+      date: str(p.promisedDate) || undefined,
+      breakCount: num(p.breakCount),
+      promiseId: str(p.promiseId) || undefined,
+    }),
+  },
   { event: 'attendance.absent', type: 'attendance.absent', id: (p) => `${str(p.userId)}:${str(p.businessDate)}`, entity: 'user', summary: (p) => t(`${str(p.businessDate)} তারিখে অনুপস্থিত`, `Absent on ${str(p.businessDate)}`), link: (p) => `/attendance?userId=${str(p.userId)}` },
   // 1.57.0 (FR-ATT-016): the phone said a photo was taken but it never arrived; one item per event, closed when it arrives.
   {
@@ -125,7 +174,8 @@ export function subscribe(): void {
       if (r.when && !r.when(p)) return;
       const id = r.id(p);
       if (!id) return;
-      await raise({ key: `${r.type}:${id}`, type: r.type, branchId: str(p.branchId) || null, entity: r.entity, entityId: id, summary: r.summary(p), link: r.link(p), ...(r.delayMs ? { delayMs: r.delayMs } : {}), ...(r.permission ? { permission: r.permission } : {}) });
+      const context = defaultContext(r, p);
+      await raise({ key: `${r.type}:${id}`, type: r.type, branchId: str(p.branchId) || null, entity: r.entity, entityId: id, summary: r.summary(p), link: r.link(p), ...(context ? { context } : {}), ...(r.delayMs ? { delayMs: r.delayMs } : {}), ...(r.permission ? { permission: r.permission } : {}) });
     });
   for (const [event, type, id] of RESOLVE) bus.on(event, async (payload) => autoResolve(`${type}:${id(payload as P)}`));
 }

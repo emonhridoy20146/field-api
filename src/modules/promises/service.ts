@@ -11,10 +11,10 @@ import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/
 import * as audit from '../audit/index.js';
 import { raiseInboxItem, resolveInboxItem } from '../inbox/index.js';
 import { getSetting } from '../settings/index.js';
-import { getUsers } from '../users/index.js';
+import { branchCodesOf, getUsers } from '../users/index.js';
 import { countedErpPayments, erpPaidBetween, getCustomerRef, getCustomerRefs, inScope, setOpenPromiseDates, setPromiseCycle, type ActivityPerson, type PromiseCycleOverlay, type TimelineItem } from '../customers/index.js';
 import { pendingFieldPayments } from '../collections/index.js';
-import { cycleOf, monthCounters, type CyclePromise } from './domain/cycle.js';
+import { BAD_ENDINGS, cycleOf, monthCounters, type CyclePromise } from './domain/cycle.js';
 import { dateInRange, isDue, promiseFor, verdict } from './domain/evaluate.js';
 import { FOLLOW_UP_STATUSES, attemptOf, chainRootOf, followUpOverdue, followUpProblem, newestFollowUp, nextInChain } from './domain/follow-up.js';
 import { PromiseModel } from './models/promise.model.js';
@@ -255,10 +255,20 @@ export async function cancel(user: AuthUser, id: string, reason: string) {
   return named((await PromiseModel.findById(id).lean()) as Lean);
 }
 
+/** 1.62.0 (FR-PRM-008): how many promises of each customer ended broken or partly kept (all time). */
+export async function breakCounts(customerIds: string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(customerIds)];
+  if (!ids.length) return new Map();
+  const rows = await PromiseModel.aggregate<{ _id: string; n: number }>([{ $match: { customerId: { $in: ids }, status: { $in: [...BAD_ENDINGS] } } }, { $group: { _id: '$customerId', n: { $sum: 1 } } }]);
+  return new Map(rows.map((r) => [r._id, r.n]));
+}
+
 /** List rows carry display refs so admin tables need no extra calls (contract 1.4.0). */
 async function withRefs(rows: Lean[]) {
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
   const users = await getUsers(rows.flatMap((r) => [r.ownerId, r.createdBy ?? r.ownerId]));
+  // 1.62.0 (FR-PRM-008): the customer's break count and the owner's branch code, so lists read "Karim · BRL01".
+  const [breaks, codes] = await Promise.all([breakCounts(rows.map((r) => r.customerId)), branchCodesOf(rows.map((r) => r.ownerId))]);
   return rows.map((p) => {
     const ref = refs.get(p.customerId);
     const u = users.get(p.ownerId);
@@ -267,8 +277,8 @@ async function withRefs(rows: Lean[]) {
       ...view(p),
       ownerName: u ? u.name.en || u.name.bn : '',
       createdByName: by ? by.name.en || by.name.bn : '',
-      customer: { id: p.customerId, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '' },
-      owner: { id: p.ownerId, name: u ? u.name.en || u.name.bn : '' },
+      customer: { id: p.customerId, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '', breakCount: breaks.get(p.customerId) ?? 0 },
+      owner: { id: p.ownerId, name: u ? u.name.en || u.name.bn : '', branchCode: codes.get(p.ownerId) ?? null },
     };
   });
 }
@@ -364,7 +374,12 @@ async function closeWith(p: Lean, status: 'kept' | 'partially_kept' | 'broken', 
   await syncOverlay(p.customerId);
   await touch(p);
   await recomputeCycle(p.customerId as string);
-  await ctx().bus.emit(status === 'kept' ? 'promise.kept' : 'promise.broken', { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, status, paidTowardsPoisha: paid });
+  const base = { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, status, paidTowardsPoisha: paid };
+  if (status === 'kept') return void (await ctx().bus.emit('promise.kept', base));
+  // 1.62.0 (FR-INB-004): who, how much, when and how often, so the attention item reads on its own.
+  const [refs, breaks] = await Promise.all([getCustomerRefs([p.customerId]), breakCounts([p.customerId])]);
+  const ref = refs.get(p.customerId);
+  await ctx().bus.emit('promise.broken', { ...base, customerName: ref?.name ?? null, customerCode: ref?.code ?? null, promisedAmountPoisha: p.promisedAmountPoisha, promisedDate: p.promisedDate, breakCount: breaks.get(p.customerId) ?? 1 });
 }
 
 /**
@@ -589,4 +604,45 @@ export async function dashboardStats(user: AuthUser, branchId: string | undefine
     broken: ofStatus('broken'),
     brokenWithoutFollowUp: ended.filter((r) => r._id.s !== 'kept' && r._id.noFollowUp).reduce((t, r) => t + r.n, 0),
   };
+}
+
+export interface PromiseActivity {
+  made: number;
+  kept: number;
+  broken: number;
+  partiallyKept: number;
+  /** Customers this person promised more than once in the period, most promises first. */
+  repeat: { customerId: string; count: number; broken: number }[];
+}
+
+/**
+ * 1.62.0 (FR-REP-012): per person, promises they made in [from, to] (by the day made) and how the promises they own
+ * that fell due in [from, to] ended. Repeat = the same customer promised twice or more in the period.
+ */
+export async function activityBy(userIds: string[], from: string, to: string): Promise<Map<string, PromiseActivity>> {
+  const ids = [...new Set(userIds)];
+  const out = new Map<string, PromiseActivity>();
+  if (!ids.length) return out;
+  const get = (u: string) => out.get(u) ?? (out.set(u, { made: 0, kept: 0, broken: 0, partiallyKept: 0, repeat: [] }), out.get(u)!);
+  const made = await PromiseModel.aggregate<{ _id: { u: string; c: string }; n: number; bad: number }>([
+    { $match: { createdBy: { $in: ids }, createdDate: { $gte: from, $lte: to }, status: { $ne: 'cancelled' } } },
+    { $group: { _id: { u: '$createdBy', c: '$customerId' }, n: { $sum: 1 }, bad: { $sum: { $cond: [{ $in: ['$status', [...BAD_ENDINGS]] }, 1, 0] } } } },
+  ]);
+  for (const r of made) {
+    const a = get(r._id.u);
+    a.made += r.n;
+    if (r.n > 1) a.repeat.push({ customerId: r._id.c, count: r.n, broken: r.bad });
+  }
+  for (const a of out.values()) a.repeat.sort((x, y) => y.count - x.count || y.broken - x.broken || x.customerId.localeCompare(y.customerId));
+  const ended = await PromiseModel.aggregate<{ _id: { u: string; s: string }; n: number }>([
+    { $match: { ownerId: { $in: ids }, promisedDate: { $gte: from, $lte: to }, status: { $in: ['kept', 'partially_kept', 'broken'] } } },
+    { $group: { _id: { u: '$ownerId', s: '$status' }, n: { $sum: 1 } } },
+  ]);
+  for (const r of ended) {
+    const a = get(r._id.u);
+    if (r._id.s === 'kept') a.kept += r.n;
+    else if (r._id.s === 'broken') a.broken += r.n;
+    else a.partiallyKept += r.n;
+  }
+  return out;
 }

@@ -47,7 +47,7 @@ export const manifest: ModuleManifest = {
         'FR-AUTH-007 (1.47.0) mark a pending device likelyReinstall when it reports the same model and Android version as the user\'s only active device and that device was not seen for this many days. 0 = off. Only a hint: an admin still approves.',
     },
   ],
-  inboxTypes: [{ type: 'device.approval_requested', severity: 'medium' }],
+  inboxTypes: [{ type: 'device.approval_requested', severity: 'medium', label: { en: 'New phone to approve', bn: 'নতুন ফোন অনুমোদন' } }],
   migrations: [
     indexMigration('20261115-0001-devices-indexes', [
       { collection: 'devices', key: { deviceId: 1 }, options: { unique: true } },

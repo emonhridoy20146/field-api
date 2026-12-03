@@ -2218,3 +2218,55 @@ export async function promiseBrokenCount(filter: Record<string, unknown>): Promi
 export async function pendingProposalCount(user: AuthUser, branchId: string | undefined): Promise<number> {
   return LocationProposalModel.countDocuments({ ...branchQuery(user, branchId), ...(user.role === 'field_staff' ? { proposedBy: user.id } : {}), status: 'pending' });
 }
+
+export interface PinStats {
+  proposed: number;
+  approved: number;
+  rejected: number;
+  pending: number;
+  autoApplied: number;
+  setDirectly: number;
+}
+
+/**
+ * 1.62.0 (FR-REP-012): pins each person proposed in [from, to] and how they ended (approved by a manager, applied at
+ * once because the customer had none, rejected, still pending), plus pins a manager set directly.
+ */
+export async function pinStatsBy(userIds: string[], from: Date, to: Date): Promise<Map<string, PinStats>> {
+  if (!userIds.length) return new Map();
+  const rows = await LocationProposalModel.aggregate<{ _id: { u: string; s: string; a: boolean; d: boolean }; n: number }>([
+    { $match: { proposedBy: { $in: [...new Set(userIds)] }, createdAt: { $gte: from, $lte: to } } },
+    { $group: { _id: { u: '$proposedBy', s: '$status', a: { $ifNull: ['$autoApplied', false] }, d: { $ifNull: ['$direct', false] } }, n: { $sum: 1 } } },
+  ]);
+  const out = new Map<string, PinStats>();
+  for (const r of rows) {
+    const x = out.get(r._id.u) ?? { proposed: 0, approved: 0, rejected: 0, pending: 0, autoApplied: 0, setDirectly: 0 };
+    if (r._id.d) x.setDirectly += r.n;
+    else {
+      x.proposed += r.n;
+      if (r._id.a) x.autoApplied += r.n;
+      else if (r._id.s === 'approved') x.approved += r.n;
+      else if (r._id.s === 'rejected') x.rejected += r.n;
+      else x.pending += r.n;
+    }
+    out.set(r._id.u, x);
+  }
+  return out;
+}
+
+/** 1.62.0 (FR-REP-012): one person's pins of [from, to], newest first, for the staff activity drill-down. */
+export async function pinsBy(userId: string, from: Date, to: Date, q: { limit: number; cursor?: string | undefined }) {
+  const c = decodeCursor<{ id: string }>(q.cursor);
+  const rows = (await LocationProposalModel.find({ proposedBy: userId, createdAt: { $gte: from, $lte: to }, ...(c ? { _id: { $lt: c.id } } : {}) })
+    .sort({ _id: -1 })
+    .limit(q.limit + 1)
+    .lean()) as Doc[];
+  const page = rows.slice(0, q.limit);
+  const refs = await getCustomerRefs(page.map((p) => p.customerId as string));
+  const items = page.map((p) => {
+    const ref = refs.get(p.customerId as string);
+    const status = p.direct ? 'set' : p.autoApplied ? 'auto_applied' : (p.status as string);
+    return { id: p._id.toHexString(), at: (p.createdAt as Date).toISOString(), status, customer: { id: p.customerId as string, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '' }, decidedAt: p.decidedAt ? (p.decidedAt as Date).toISOString() : null };
+  });
+  return { items, nextCursor: rows.length > q.limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null };
+}

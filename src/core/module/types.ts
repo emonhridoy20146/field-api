@@ -98,6 +98,8 @@ export interface AuditActionDef {
 export interface InboxTypeDef {
   type: string;
   severity: 'low' | 'medium' | 'high' | 'critical';
+  /** 1.62.0 (FR-INB-004): what admins read instead of the code; `pnpm check:catalog` requires it. */
+  label?: I18n;
 }
 
 export interface NotificationTypeDef {

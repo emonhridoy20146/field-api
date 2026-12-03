@@ -183,3 +183,18 @@ export async function timelineItems(customerId: string, before: Date | null, lim
     }),
   ];
 }
+
+/** 1.62.0 (FR-REP-012): notes each person wrote in [from, to]. */
+export async function noteCountsBy(userIds: string[], from: Date, to: Date): Promise<Map<string, number>> {
+  if (!userIds.length) return new Map();
+  const rows = await NoteModel.aggregate<{ _id: string; n: number }>([{ $match: { authorId: { $in: [...new Set(userIds)] }, createdAt: { $gte: from, $lte: to } } }, { $group: { _id: '$authorId', n: { $sum: 1 } } }]);
+  return new Map(rows.map((r) => [r._id, r.n]));
+}
+
+/** 1.62.0 (FR-REP-012): one person's notes of [from, to], newest first (the staff activity drill-down). */
+export async function notesBy(userId: string, from: Date, to: Date, q: { limit: number; cursor?: string | undefined }) {
+  const c = decodeCursor<{ id: string }>(q.cursor);
+  const rows = (await NoteModel.find({ authorId: userId, createdAt: { $gte: from, $lte: to }, ...(c ? { _id: { $lt: c.id } } : {}) }).sort({ _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
+  const page = rows.slice(0, q.limit);
+  return { items: page.map((n) => ({ id: n._id.toHexString(), at: (n.createdAt as Date).toISOString(), customerId: n.customerId as string, category: n.category as string, text: n.text as string })), nextCursor: rows.length > q.limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null };
+}

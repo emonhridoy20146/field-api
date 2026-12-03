@@ -124,6 +124,10 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /audit/catalog` (labels and groups of every action, 1.61.0) | `audit.view` | FR-AUD-005 |
 | `GET /settings/catalog` (readable settings, 1.61.0) | auth (settings.manage: all; else the app subset) | FR-SET-004 |
 | `GET /users/directory` (names + branch codes, ETag/304, 1.61.0) | `user.view` | FR-USER-004 |
+| `GET /reports/broken-promises` (by customer or staff, ETag/304, 1.62.0) | `report.view` | FR-PRM-008 |
+| `GET /reports/staff-activity` · `GET /reports/staff-activity/items` (1.62.0) | `report.view` | FR-REP-012 |
+| `GET /hr/performance` (team ERP month, ETag/304, 1.62.0) | `target.view` | FR-HR-012 |
+| `PUT /hr/targets` (≤ 200 ERP targets in one request, 1.62.0) | `target.manage` | FR-HR-012 |
 | `GET /system/health` · `GET /system/erp-status` · `GET /system/sync-health` | public (health) / `settings.manage` | FR-ERP-004, FR-SYNC-005 |
 
 ## 3. Worked examples
@@ -862,6 +866,49 @@ GET /api/v1/users/directory                                   (user.view)
 GET /api/v1/users/directory   If-None-Match: W/"q3…"            → 304 (no body)
 GET /api/v1/users/directory?since=2026-12-03T05:00:00.000Z     → only users changed since (deactivated ones with active: false)
 ```
+
+### 3.9w Attention, team targets and staff activity (1.62.0, FR-INB-004, FR-PRM-008, FR-HR-012, FR-REP-012)
+```http
+GET /api/v1/inbox?type=promise.broken
+→ 200 { "items": [ { "id": "…", "type": "promise.broken", "typeLabel": { "en": "Broken promise", "bn": "ভাঙা প্রতিশ্রুতি" },
+                     "summary": { "en": "Broken promise: Rahim Uddin (C-100245) · ৳1,500 due 2026-11-16 · 2 breaks", "bn": "…" },
+                     "context": { "customer": { "id": "6750…c1", "name": { … }, "code": "C-100245" },
+                                  "staff": { "id": "6750…a1", "name": { "en": "Rakib Hasan", … }, "branchCode": "BRL01" },
+                                  "amountPoisha": 150000, "date": "2026-11-16", "breakCount": 2, "promiseId": "…" }, … } ], … }
+
+GET /api/v1/reports/broken-promises?groupBy=customer&from=2026-11-01&to=2026-11-30   (report.view; ETag)
+→ 200 { "from": "2026-11-01", "to": "2026-11-30", "groupBy": "customer", "truncated": false,
+        "totals": { "broken": 3, "partiallyKept": 0, "customers": 2, "staff": 1 },
+        "items": [ { "customer": { "id": "…", "name": { … }, "code": "C-100245", "breakCount": 2 }, "broken": 2, "partiallyKept": 0,
+                     "promisedPoisha": 350000, "paidTowardsPoisha": 0, "lastPromisedDate": "2026-11-16", "lastPromiseId": "…",
+                     "staff": [ { "id": "…", "name": { … }, "branchCode": "BRL01", "count": 2 } ] } ] }
+
+GET /api/v1/hr/performance?month=2026-11                       (target.view; one ERP call; ETag)
+→ 200 { "month": "2026-11", "branchId": null, "expectedToDatePct": 50, "erpFetchedAt": "…", "stale": false, "linked": 4,
+        "items": [ { "user": { "id": "…", "name": { … }, "employeeCode": "FS014", "role": "field_staff", "branchCode": "BRL01" },
+                     "linked": true, "salesTargetPoisha": 50000000, "collectionTargetPoisha": 30000000,
+                     "salesPoisha": 12500000, "collectionsPoisha": 12345678, "salesAchievementPct": 25, "collectionAchievementPct": 41.15,
+                     "fos": { "targetToDatePoisha": 0, "collectedPoisha": 150000, "amountAchievement": null, "visitAchievement": null } } ] }
+
+PUT /api/v1/hr/targets                                         (target.manage; ≤ 200 items; one ERP transaction)
+{ "month": "2026-12", "items": [ { "userId": "…", "salesTargetPoisha": 20000000, "collectionTargetPoisha": 10000000 }, … ] }
+→ 200 { "month": "2026-12", "saved": 2, "results": [ { "userId": "…", "status": "saved" }, { "userId": "…", "status": "not_linked" }, … ] }
+   422 ERP_REJECTED / 503 ERP_UNAVAILABLE → nothing saved
+
+GET /api/v1/reports/staff-activity?period=day&date=2026-11-15  (report.view; ETag)
+→ 200 { "period": "day", "from": "2026-11-15", "to": "2026-11-15", "branchId": null,
+        "erp": { "available": true, "stale": false, "erpFetchedAt": "…" },
+        "items": [ { "user": { …, "branchCode": "BRL01" }, "visits": 1, "uniqueCustomers": 1, "coworkVisits": 0,
+                     "promises": { "made": 2, "kept": 0, "broken": 0, "partiallyKept": 0 }, "repeatPromises": [], "repeatCustomers": 0,
+                     "collections": { "count": 1, "amountPoisha": 150000, "postedPoisha": 0, "pendingInErpPoisha": 150000 },
+                     "erpLinked": true, "erpPosted": { "amountPoisha": 2350000, "fieldAppPoisha": 1800000, "officePoisha": 550000, "salesPoisha": 6100000, "salesCount": 3 },
+                     "pins": { "proposed": 1, "approved": 0, "rejected": 0, "pending": 0, "autoApplied": 1, "setDirectly": 0 },
+                     "placesCreated": 1, "customerEdits": { "phonesAdded": 1, "phonesRemoved": 0, "tagRequests": 0, "notes": 1 },
+                     "distanceKm": 0, "presentDays": 1, "lateDays": 0 } ] }
+GET /api/v1/reports/staff-activity/items?userId=…&period=day&date=2026-11-15&kind=pins
+→ 200 { "kind": "pins", "items": [ { "id": "…", "at": "…", "status": "auto_applied", "customer": { … } } ], "nextCursor": null }
+```
+`collections` is field money recorded on phones; `erpPosted` is the ERP's own figure as of `erp.erpFetchedAt` — show them apart, never summed.
 
 ## 4. Error codes
 

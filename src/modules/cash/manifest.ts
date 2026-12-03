@@ -30,7 +30,7 @@ export const manifest: ModuleManifest = {
     { key: 'cash.limitPoisha', label: { en: 'Cash in hand limit', bn: 'হাতে নগদের সীমা' }, help: { en: 'Most cash a staff member should hold before depositing.', bn: 'জমা দেওয়ার আগে একজন স্টাফ সর্বোচ্চ কত নগদ রাখতে পারে।' }, group: 'collections', unit: 'poisha', min: 0, type: 'int', default: 5_000_000, branchOverridable: true, exposeToApp: true, description: 'FR-CASH-002 default limit (50,000 BDT); OD confirmation pending' },
     { key: 'cash.limitMode', label: { en: 'At the cash limit', bn: 'নগদ সীমায় পৌঁছালে' }, help: { en: 'Warn the staff member, or block new cash collections in the app.', bn: 'স্টাফকে সতর্ক করা, নাকি অ্যাপে নতুন নগদ কালেকশন বন্ধ।' }, group: 'collections', optionLabels: { warn: { en: 'Warn', bn: 'সতর্ক' }, block: { en: 'Block', bn: 'বন্ধ' } }, type: 'enum', enum: ['warn', 'block'], default: 'warn', branchOverridable: true, exposeToApp: true, description: 'App behaviour at 100 % (server never rejects collections)' },
   ],
-  inboxTypes: [{ type: 'cash.over_limit', severity: 'high' }, { type: 'cash.deposit.pending', severity: 'medium' }],
+  inboxTypes: [{ type: 'cash.over_limit', severity: 'high', label: { en: 'Cash over limit', bn: 'নগদ সীমার বেশি' } }, { type: 'cash.deposit.pending', severity: 'medium', label: { en: 'Deposit not verified', bn: 'জমা যাচাই হয়নি' } }],
   notificationTypes: [{ type: 'cash.limit_reached' }, { type: 'cash.deposit.decided' }, { type: 'cash.deposit.deleted' }],
   syncEntities: [
     {

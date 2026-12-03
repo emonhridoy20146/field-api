@@ -107,6 +107,43 @@ describe('HR mappers: reads', () => {
     expect(perf.branches[0]).toEqual({ erpBranchId: '3', erpBranchName: 'Barishal', salesPoisha: 10_000_000, salesCount: 4, collectionsPoisha: 12_000_000 });
     expect(m.mapEmployeePerformance({ data: [] }, '7', '2026-11')).toMatchObject({ salesPoisha: 0, salesAchievementPct: null, branches: [] });
   });
+
+  it('1.62.0: every employee of the month in one answer', () => {
+    const all = m.mapEmployeePerformanceList(fx('hr.employee-performance.ok.json'), '2026-11');
+    expect(all.map((p) => p.erpEmployeeId)).toEqual(['7', '8']);
+    expect(all[1]).toMatchObject({ salesTargetPoisha: null, collectionsPoisha: 1_500_000, collectionAchievementPct: null, branches: [] });
+    expect(m.mapEmployeePerformanceList({ data: [{ month: '2026-11' }] }, '2026-11')).toEqual([]);
+  });
+
+  it('1.62.0 (E-40): GET /performance per branch and employee, split by channel and kind', () => {
+    const r = m.mapPerformance(fx('hr.performance.ok.json'));
+    expect(r).toMatchObject({ from: '2026-11-01', to: '2026-11-30' });
+    expect(r.totals.collections).toMatchObject({ amountPoisha: 3_000_000, fieldAppPoisha: 1_800_000, officePoisha: 1_200_000 });
+    expect(r.totals.sales).toEqual({ count: 4, amountPoisha: 7_600_000, cashPoisha: 3_000_000, creditPoisha: 0, installmentPoisha: 4_600_000 });
+    const b = r.branches[0]!;
+    expect(b).toMatchObject({ erpBranchId: '3', branchCode: 'B03', branchName: 'Bhanga' });
+    expect(b.unattributed.collections.atSale).toEqual({ amountPoisha: 650_000, fieldAppPoisha: 0, officePoisha: 650_000, paymentCount: 1 });
+    expect(b.employees[0]).toMatchObject({ erpEmployeeId: '7', employeeCode: 'EMP-00007', name: 'Rahim Uddin' });
+    expect(b.employees[0]!.collections.installment).toEqual({ amountPoisha: 1_800_000, fieldAppPoisha: 1_800_000, officePoisha: 0, paymentCount: 9 });
+    // Missing parts read as zero; a branch without an id is left out.
+    const empty = m.mapPerformance({ data: { branches: [{ branch_name: 'x' }] } });
+    expect(empty.branches).toEqual([]);
+    expect(empty.totals.collections.due).toEqual({ amountPoisha: 0, fieldAppPoisha: 0, officePoisha: 0, paymentCount: 0 });
+  });
+
+  it('1.62.0: bulk targets in one request', () => {
+    expect(
+      m.toEmployeeTargetsRequest([
+        { erpEmployeeId: '7', month: '2026-12', salesTargetPoisha: 10_000_000, collectionTargetPoisha: null, notes: null },
+        { erpEmployeeId: '8', month: '2026-12', salesTargetPoisha: null, collectionTargetPoisha: 5_000_050, notes: 'eid' },
+      ]),
+    ).toEqual({
+      items: [
+        { employee_id: '7', month: '2026-12', sales_target: '100000.00', collection_target: null },
+        { employee_id: '8', month: '2026-12', sales_target: null, collection_target: '50000.50', notes: 'eid' },
+      ],
+    });
+  });
 });
 
 describe('HR mappers: writes', () => {

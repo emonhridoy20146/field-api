@@ -56,3 +56,13 @@ export function pushVerdict(
   // outbox gives up after 24 h and the event is listed as failed.
   return { done: false, delaySec: 3600, error: `${r.code}: ${r.error}` };
 }
+
+/** How far through the month today is, in percent: a past month 100, a future one 0 (the "expected by today" marker). */
+export function expectedToDatePct(month: string, today: string): number {
+  const { from, to } = monthRange(month);
+  if (today < from) return 0;
+  if (today >= to) return 100;
+  const days = Number(to.slice(8, 10));
+  return Math.round((Number(today.slice(8, 10)) / days) * 1000) / 10;
+}
+

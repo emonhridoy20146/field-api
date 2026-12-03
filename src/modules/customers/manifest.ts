@@ -78,6 +78,8 @@ export const manifest: ModuleManifest = {
       { collection: 'location_proposals', key: { branchId: 1, status: 1, createdAt: -1 } },
       { collection: 'location_proposals', key: { customerId: 1, decidedAt: -1 } },
     ]),
+    // 1.62.0 (FR-REP-012): staff activity counts a person's pins of a period.
+    indexMigration('20261203-0001-location-proposals-by-proposer', [{ collection: 'location_proposals', key: { proposedBy: 1, createdAt: -1 } }]),
     // 1.46.0 (ADR-062): each list sort (all end with _id) served from an index, so 1000-row pages and deep offsets
     // never sort in memory: branch first for scoped users and `branchId=`, sort-only for the super admin (no branch).
     indexMigration('20261123-0001-customers-list-sort-indexes', [

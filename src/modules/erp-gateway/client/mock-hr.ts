@@ -7,6 +7,8 @@ import type {
   ErpAttendanceEventsResult,
   ErpAttendanceSummary,
   ErpEmployeePerformance,
+  ErpEmployeeTargetInput,
+  ErpPerformance,
   ErpEmployeeRules,
   ErpEmployeeTarget,
   ErpHoliday,
@@ -23,6 +25,7 @@ import {
   mapAttendanceDays,
   mapAttendanceSummary,
   mapEmployeePerformance,
+  mapPerformance,
   mapEmployeeRules,
   mapEmployeeTarget,
   mapHolidays,
@@ -57,6 +60,8 @@ export class MockErpHr implements ErpHrApi {
   advances = new Map<string, ErpAdvances>();
   targets = new Map<string, ErpEmployeeTarget>();
   performance = new Map<string, ErpEmployeePerformance>();
+  /** 1.62.0 (E-40): what `GET /performance` answers (any period; `employee_id` filters the employees). */
+  report: ErpPerformance | null = null;
   /** Employees the ERP knows; a batch naming another one is refused 422. Empty = any. */
   employees = new Set<string>();
   /** `<employee>:<date>` days the ERP has locked (payroll finalized): events accepted with `locked`, corrections 409. */
@@ -79,6 +84,7 @@ export class MockErpHr implements ErpHrApi {
     advances?: unknown;
     targets?: unknown;
     performance?: unknown;
+    report?: unknown;
   }): this {
     for (const x of d.days ? mapAttendanceDays(d.days) : []) this.days.set(`${x.erpEmployeeId}:${x.date}`, x);
     for (const r of rows(d.summary)) {
@@ -102,6 +108,7 @@ export class MockErpHr implements ErpHrApi {
       const t = mapEmployeeTarget({ data: [r] }, String(r.employee_id), String(r.month).slice(0, 7));
       this.targets.set(`${t.erpEmployeeId}:${t.month}`, t);
     }
+    if (d.report) this.report = mapPerformance(d.report);
     for (const r of rows(d.performance)) {
       const p = mapEmployeePerformance({ data: [r] }, String(r.employee_id), String(r.month).slice(0, 7));
       this.performance.set(`${p.erpEmployeeId}:${p.month}`, p);
@@ -282,5 +289,55 @@ export class MockErpHr implements ErpHrApi {
           branches: [],
         },
     );
+  }
+
+  listEmployeePerformance(q: { month: string }) {
+    return this.read(() => {
+      // Like the ERP: every employee with a target or figures in the month.
+      const keys = new Set([...this.performance.keys(), ...this.targets.keys()].filter((k) => k.endsWith(`:${q.month}`)));
+      return [...keys].map((k) => {
+        const [erpEmployeeId] = k.split(':') as [string];
+        const t = this.targets.get(k);
+        return (
+          this.performance.get(k) ?? {
+            erpEmployeeId,
+            month: q.month,
+            salesTargetPoisha: t?.salesTargetPoisha ?? null,
+            collectionTargetPoisha: t?.collectionTargetPoisha ?? null,
+            salesPoisha: 0,
+            collectionsPoisha: 0,
+            salesAchievementPct: null,
+            collectionAchievementPct: null,
+            branches: [],
+          }
+        );
+      });
+    });
+  }
+
+  /** All or nothing, like the ERP's transaction: an unknown employee refuses the whole batch. */
+  putEmployeeTargets(items: ErpEmployeeTargetInput[]): Promise<ErpHrWriteResult> {
+    return this.write(() => {
+      if (items.length > 500) return { kind: 'rejected', status: 422, code: 'VALIDATION_FAILED', message: 'at most 500 items' };
+      if (this.employees.size && items.some((i) => !this.employees.has(i.erpEmployeeId))) return { kind: 'rejected', status: 422, code: 'VALIDATION_FAILED', message: 'unknown employee' };
+      for (const i of items) {
+        const key = `${i.erpEmployeeId}:${i.month}`;
+        if (i.salesTargetPoisha === null && i.collectionTargetPoisha === null) this.targets.delete(key);
+        else this.targets.set(key, { erpEmployeeId: i.erpEmployeeId, month: i.month, salesTargetPoisha: i.salesTargetPoisha, collectionTargetPoisha: i.collectionTargetPoisha, notes: i.notes, updatedAt: null });
+        const p = this.performance.get(key);
+        if (p) this.performance.set(key, { ...p, salesTargetPoisha: i.salesTargetPoisha, collectionTargetPoisha: i.collectionTargetPoisha });
+      }
+      return { kind: 'ok', erpId: `targets:${items.length}`, replay: false };
+    });
+  }
+
+  getPerformance(q: { from: string; to: string; erpBranchId?: string; erpEmployeeId?: string }) {
+    return this.read(() => {
+      const r = this.report ?? { from: q.from, to: q.to, totals: mapPerformance({ data: {} }).totals, branches: [] };
+      const branches = r.branches
+        .filter((b) => !q.erpBranchId || b.erpBranchId === q.erpBranchId)
+        .map((b) => ({ ...b, employees: b.employees.filter((e) => !q.erpEmployeeId || e.erpEmployeeId === q.erpEmployeeId) }));
+      return { ...r, from: q.from, to: q.to, branches };
+    });
   }
 }

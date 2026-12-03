@@ -35,3 +35,18 @@ const exportSchema = new Schema(
   { collection: 'exports', versionKey: false },
 );
 export const ExportModel = model('Export', exportSchema);
+
+/**
+ * 1.62.0 (FR-REP-012): the last ERP `GET /performance` answer per period and ERP branch, with when it was fetched. Used
+ * while fresh (`erp.hrCacheMin`) and, when the ERP cannot be reached, shown as stale with its `erpFetchedAt`.
+ */
+const erpCacheSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    value: { type: Schema.Types.Mixed, required: true },
+    erpFetchedAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { collection: 'report_erp_cache', versionKey: false },
+);
+export const ReportErpCacheModel = model('ReportErpCache', erpCacheSchema);

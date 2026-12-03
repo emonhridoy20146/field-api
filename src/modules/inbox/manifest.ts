@@ -8,7 +8,7 @@ export const manifest: ModuleManifest = {
   version: '1.0.0',
   description: '"Needs attention" exceptions inbox fed by domain events (FR-INB-001)',
   featureFlag: { key: 'module.inbox', default: false, description: 'Exceptions inbox', owner: 'field-api' },
-  dependsOn: ['audit', 'rbac'],
+  dependsOn: ['audit', 'rbac', 'users'],
   // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
   auditActions: [
     { action: 'inbox.resolved', entity: 'inbox_item', group: 'system', label: { en: 'Alert resolved', bn: 'সতর্কতা সমাধান' } },
@@ -17,8 +17,8 @@ export const manifest: ModuleManifest = {
   routes: inboxRoutes,
   events: { emits: [], consumes: CONSUMED_EVENTS },
   inboxTypes: [
-    { type: 'tag.review', severity: 'medium' },
-    { type: 'location.proposal', severity: 'low' },
+    { type: 'tag.review', severity: 'medium', label: { en: 'Tag to review', bn: 'ট্যাগ যাচাই' } },
+    { type: 'location.proposal', severity: 'low', label: { en: 'Pin to approve', bn: 'পিন অনুমোদন' } },
   ],
   migrations: [
     indexMigration('20261115-0001-inbox-indexes', [

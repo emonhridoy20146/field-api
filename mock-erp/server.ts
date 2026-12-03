@@ -198,6 +198,7 @@ export async function startMockErp(
       [/^\/advances$/, 'advances'],
       [/^\/employee-targets$/, 'employee-targets'],
       [/^\/employee-performance$/, 'employee-performance'],
+      [/^\/performance$/, 'performance'],
     ];
     const hit = reads.find(([rx]) => rx.test(path));
     return hit ? [200, hr(hit[1])] : null;

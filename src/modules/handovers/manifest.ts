@@ -30,7 +30,7 @@ export const manifest: ModuleManifest = {
     consumes: ['user.deactivated'],
   },
   jobs: [{ name: 'handovers.tick', schedule: '*/15 * * * *', handler: async () => void (await tick()) }],
-  inboxTypes: [{ type: 'handover.unaccepted', severity: 'medium' }],
+  inboxTypes: [{ type: 'handover.unaccepted', severity: 'medium', label: { en: 'Handover not accepted', bn: 'হস্তান্তর গৃহীত হয়নি' } }],
   notificationTypes: [{ type: 'handover.created' }, { type: 'handover.decided' }],
   syncMutations,
   migrations: [

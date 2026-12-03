@@ -32,6 +32,9 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Bootstrap `attendance_day` brings the caller's days since the 1st of the previous Dhaka month (past attendance on a new phone; owner report 2026-12-02, contract 1.60.1) | FR-SYNC-006, FR-ATT-015 | ✅ API; staff-app: nothing required |
 | Readable admin catalogs: settings with bn/en label, help, group, unit and value in words (`GET /settings/catalog`); audit action labels and groups (`GET /audit/catalog`), readable audit entries (label, target, actor branch code, summary); `pnpm check:catalog` (staff-app admin tab overhaul, contract 1.61.0) | FR-SET-004, FR-AUD-005 | ✅ API; staff-app + admin-web: ☐ |
 | Staff directory with branch codes (`GET /users/directory`, ETag/304), `User.homeBranch`, `branchCode` on live map / tracking / audit actor (contract 1.61.0) | FR-USER-004, NFR-PERF-005 | ✅ API; staff-app + admin-web: ☐ |
+| Readable attention items: inbox `typeLabel` + `context` (customer, staff · branch, amount, date, breaks), richer broken-promise summary; `GET /reports/broken-promises`; promise lists with `customer.breakCount`, `owner.branchCode` (contract 1.62.0) | FR-INB-004, FR-PRM-008 | ✅ API; staff-app + admin-web: ☐ |
+| Team ERP month in one ERP call (`GET /hr/performance`) and bulk ERP targets (`PUT /hr/targets`, ≤ 200) (contract 1.62.0) | FR-HR-012 | ✅ API; staff-app + admin-web: ☐ |
+| Staff activity per day/month with drill-down (`GET /reports/staff-activity`, `/items`; ERP `/performance` gateway, cached with `erpFetchedAt`) (contract 1.62.0) | FR-REP-012 | ✅ API; staff-app + admin-web: ☐ |
 | Assignments, areas, bulk assign | FR-ASG-* | ✅ API |
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |

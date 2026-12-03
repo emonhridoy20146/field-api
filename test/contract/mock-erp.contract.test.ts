@@ -110,6 +110,8 @@ describe('LaravelErpClient HR ↔ mock ERP over HTTP', () => {
     expect((await hr.getAdvances({ erpEmployeeId: '7' }))?.balance?.outstandingPoisha).toBe(350_000);
     expect(await hr.getEmployeeTarget({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ salesTargetPoisha: 50_000_000 });
     expect(await hr.getEmployeePerformance({ erpEmployeeId: '7', month: '2026-11' })).toMatchObject({ collectionsPoisha: 12_345_678 });
+    expect((await hr.listEmployeePerformance({ month: '2026-11' }))?.map((p) => p.erpEmployeeId)).toEqual(['7', '8']);
+    expect((await hr.getPerformance({ from: '2026-11-01', to: '2026-11-30' }))?.branches[0]?.employees[0]?.collections.fieldAppPoisha).toBe(1_800_000);
   });
 
   it('writes: an event batch is idempotent by client_id; PUTs answer ok', async () => {
@@ -122,5 +124,6 @@ describe('LaravelErpClient HR ↔ mock ERP over HTTP', () => {
     expect(await client.hr.putEmployeeRules('7', { offDayDutyRate: '2.00' })).toMatchObject({ kind: 'ok' });
     expect(await client.hr.putOffDayPlan({ erpEmployeeId: '7', date: '2026-11-16', plan: 'work' })).toMatchObject({ kind: 'ok' });
     expect(await client.hr.putEmployeeTarget({ erpEmployeeId: '7', month: '2026-12', salesTargetPoisha: 100, collectionTargetPoisha: null, notes: null })).toMatchObject({ kind: 'ok' });
+    expect(await client.hr.putEmployeeTargets([{ erpEmployeeId: '7', month: '2026-12', salesTargetPoisha: 100, collectionTargetPoisha: null, notes: null }])).toMatchObject({ kind: 'ok' });
   });
 });

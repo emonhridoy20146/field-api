@@ -251,6 +251,33 @@ export async function list(user: AuthUser, q: AuditQuery) {
   };
 }
 
+/** 1.62.0 (FR-REP-012): how many of these actions each person did in [from, to] (staff activity counters). */
+export async function actionCounts(actorIds: string[], actions: string[], from: Date, to: Date): Promise<Map<string, Record<string, number>>> {
+  if (!actorIds.length || !actions.length) return new Map();
+  const rows = await AuditLogModel.aggregate<{ _id: { a: string; x: string }; n: number }>([
+    { $match: { actorId: { $in: [...new Set(actorIds)] }, at: { $gte: from, $lte: to }, action: { $in: actions } } },
+    { $group: { _id: { a: '$actorId', x: '$action' }, n: { $sum: 1 } } },
+  ]);
+  const out = new Map<string, Record<string, number>>();
+  for (const r of rows) out.set(r._id.a, { ...(out.get(r._id.a) ?? {}), [r._id.x]: r.n });
+  return out;
+}
+
+/**
+ * 1.62.0 (FR-REP-012): one person's entries of these actions, newest first, as a report reads them (label, target and
+ * summary; no IP, device or diff, which stay behind audit.view).
+ */
+export async function actionsOf(actorId: string, actions: string[], from: Date, to: Date, q: { limit: number; cursor?: string | undefined }) {
+  const c = decodeCursor<{ seq: number }>(q.cursor);
+  const rows = await AuditLogModel.find({ actorId, action: { $in: actions }, at: { $gte: from, $lte: to }, ...(c ? { seq: { $lt: c.seq } } : {}) })
+    .sort({ seq: -1 })
+    .limit(q.limit + 1)
+    .lean();
+  const page = rows.slice(0, q.limit);
+  const items = (await present(page as unknown as Row[])).map((r) => ({ id: r.id, at: r.at, action: r.action, label: r.label, summary: r.summary, target: r.target, branchId: r.branchId }));
+  return { items, nextCursor: rows.length > q.limit ? encodeCursor({ seq: page[page.length - 1]!.seq }) : null };
+}
+
 export interface AuditReportRow {
   at: Date;
   actorName: string;

@@ -51,9 +51,9 @@ export const manifest: ModuleManifest = {
   ],
   jobs: [{ name: 'collections.requeue-stuck', schedule: '*/10 * * * *', handler: async () => void (await s.requeueStuck()) }],
   inboxTypes: [
-    { type: 'collection.conflict', severity: 'high' },
-    { type: 'collection.posting_failed', severity: 'critical' },
-    { type: 'collection.flagged', severity: 'medium' },
+    { type: 'collection.conflict', severity: 'high', label: { en: 'Collection conflict', bn: 'আদায়ে সমস্যা' } },
+    { type: 'collection.posting_failed', severity: 'critical', label: { en: 'Not posted to ERP', bn: 'ERP-তে পোস্ট হয়নি' } },
+    { type: 'collection.flagged', severity: 'medium', label: { en: 'Suspicious collection', bn: 'সন্দেহজনক আদায়' } },
   ],
   notificationTypes: [{ type: 'collection.conflict' }, { type: 'collection.resolved' }, { type: 'collection.voided' }],
   syncEntities: [

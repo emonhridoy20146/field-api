@@ -51,10 +51,10 @@ export const manifest: ModuleManifest = {
     { name: 'location.watchdog', schedule: '*/3 * * * *', handler: async () => void (await watchdog()) },
   ],
   inboxTypes: [
-    { type: 'location.mock', severity: 'high' },
-    { type: 'location.tracking_lost', severity: 'medium' }, // before 1.58.0; existing items stay readable
-    { type: 'tracking.lost', severity: 'medium' },
-    { type: 'tracking.gps_off', severity: 'medium' },
+    { type: 'location.mock', severity: 'high', label: { en: 'Fake GPS', bn: 'নকল GPS' } },
+    { type: 'location.tracking_lost', severity: 'medium', label: { en: 'Tracking stopped', bn: 'ট্র্যাকিং বন্ধ' } }, // before 1.58.0; existing items stay readable
+    { type: 'tracking.lost', severity: 'medium', label: { en: 'No location on duty', bn: 'ডিউটিতে লোকেশন নেই' } },
+    { type: 'tracking.gps_off', severity: 'medium', label: { en: 'GPS off on duty', bn: 'ডিউটিতে GPS বন্ধ' } },
   ],
   // 1.58.0: the staff member is told on duty even inside quiet hours.
   notificationTypes: [{ type: 'tracking.alert', critical: true }],

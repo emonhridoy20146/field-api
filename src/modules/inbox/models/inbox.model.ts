@@ -12,6 +12,8 @@ const inboxSchema = new Schema(
     entity: { type: String, required: true },
     entityId: { type: String, required: true },
     summary: { type: { bn: String, en: String, _id: false }, required: true },
+    /** 1.62.0 (FR-INB-004): ids and numbers the item is about (customer, staff, amount, date, breakCount). */
+    context: { type: Schema.Types.Mixed, default: null },
     link: { type: String, default: null },
     status: { type: String, enum: ['open', 'snoozed', 'resolved'], default: 'open' },
     /** Items that only matter after a delay (e.g. deposit unverified for 24 h) stay hidden until then. */

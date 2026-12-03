@@ -292,6 +292,15 @@ export class LaravelErpClient implements ErpClient {
         (b) => hrMap.mapEmployeePerformance(b, q.erpEmployeeId, q.month),
         'employee-performance',
       ),
+    listEmployeePerformance: (q) =>
+      this.hrRead(`/employee-performance?${new URLSearchParams({ month: q.month }).toString()}`, (b) => hrMap.mapEmployeePerformanceList(b, q.month), 'employee-performance'),
+    putEmployeeTargets: (items) => this.hrWrite('PUT', '/employee-targets', hrMap.toEmployeeTargetsRequest(items)),
+    getPerformance: (q) =>
+      this.hrRead(
+        `/performance?${new URLSearchParams({ from: q.from, to: q.to, ...(q.erpBranchId ? { branch_id: q.erpBranchId } : {}), ...(q.erpEmployeeId ? { employee_id: q.erpEmployeeId } : {}) }).toString()}`,
+        hrMap.mapPerformance,
+        'performance',
+      ),
   };
 
   async postPayment(input: PostPaymentInput): Promise<PostPaymentResult> {

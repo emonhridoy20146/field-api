@@ -6,6 +6,8 @@ import * as s from './service.js';
 import * as t from './trends.js';
 import * as x from './exports.js';
 import * as i from './insights.js';
+import * as a from './activity.js';
+import { conditional } from '../../core/http/conditional.js';
 
 export const reportRoutes = defineRoutes((r) => {
   r.get('/dashboard/overview', { access: perm('report.view') }, async (req) => s.overview(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional(), date: z.string().max(10).optional(), from: z.string().max(10).optional(), to: z.string().max(10).optional() }), req.query)));
@@ -17,6 +19,10 @@ export const reportRoutes = defineRoutes((r) => {
   r.get('/reports/leaderboard', { access: 'self' }, async (req) => i.leaderboard(requireUser(req), parse(i.leaderboardQuery, req.query)));
   // Same gate as the leaderboard; who is on it and which branches it covers is decided inside (FR-REP-007).
   r.get('/reports/collection-board', { access: 'self' }, async (req) => i.collectionBoard(requireUser(req), parse(i.collectionBoardQuery, req.query)));
+  // 1.62.0 (FR-PRM-008, FR-REP-012).
+  r.get('/reports/broken-promises', { access: perm('report.view') }, async (req, reply) => conditional(req, reply, await a.brokenPromises(requireUser(req), parse(a.brokenPromisesQuery, req.query))));
+  r.get('/reports/staff-activity', { access: perm('report.view') }, async (req, reply) => conditional(req, reply, await a.staffActivity(requireUser(req), parse(a.staffActivityQuery, req.query))));
+  r.get('/reports/staff-activity/items', { access: perm('report.view') }, async (req) => a.staffActivityItems(requireUser(req), parse(a.staffActivityItemsQuery, req.query)));
   r.get('/reports/data-quality', { access: perm('report.view') }, async (req) => i.dataQuality(requireUser(req), parse(i.qualityQuery, req.query)));
   r.get('/reports/data-quality/items', { access: perm('report.view') }, async (req) => i.dataQualityItems(requireUser(req), parse(i.qualityItemsQuery, req.query)));
   r.post('/reports/exports', { access: perm('report.export') }, async (req, reply) => {

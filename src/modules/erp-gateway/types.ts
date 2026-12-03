@@ -541,6 +541,52 @@ export interface ErpEmployeePerformance {
   branches: { erpBranchId: string; erpBranchName: string | null; salesPoisha: number; salesCount: number; collectionsPoisha: number }[];
 }
 
+/** 1.62.0 (E-40): a money figure of `GET /performance` split by channel (field app vs office). */
+export interface ErpPerformanceKind {
+  amountPoisha: number;
+  fieldAppPoisha: number;
+  officePoisha: number;
+  paymentCount: number;
+}
+
+/** Sales (by invoice referrer) and collections (by collecting employee) of a period (E-40). */
+export interface ErpPerformanceFigures {
+  sales: { count: number; amountPoisha: number; cashPoisha: number; creditPoisha: number; installmentPoisha: number };
+  collections: { amountPoisha: number; fieldAppPoisha: number; officePoisha: number; downPayment: ErpPerformanceKind; atSale: ErpPerformanceKind; installment: ErpPerformanceKind; due: ErpPerformanceKind };
+}
+
+export interface ErpPerformanceEmployee extends ErpPerformanceFigures {
+  erpEmployeeId: string;
+  employeeCode: string | null;
+  name: string | null;
+}
+
+export interface ErpPerformanceBranch {
+  erpBranchId: string;
+  branchCode: string | null;
+  branchName: string | null;
+  totals: ErpPerformanceFigures;
+  unattributed: ErpPerformanceFigures;
+  employees: ErpPerformanceEmployee[];
+}
+
+/** `GET /performance?from&to&branch_id&employee_id` (E-40): at most 366 days, both dates inclusive. */
+export interface ErpPerformance {
+  from: string;
+  to: string;
+  totals: ErpPerformanceFigures;
+  branches: ErpPerformanceBranch[];
+}
+
+/** One row of a bulk target write (E-37, `PUT /employee-targets` with up to 500 items, all or nothing). */
+export interface ErpEmployeeTargetInput {
+  erpEmployeeId: string;
+  month: string;
+  salesTargetPoisha: number | null;
+  collectionTargetPoisha: number | null;
+  notes: string | null;
+}
+
 /**
  * ERP HR + payroll reads and writes (E-30..E-38). Reads resolve `null` when the ERP answers 404 (its feature flag is
  * off); they throw ErpUnavailableError when the ERP cannot be reached.
@@ -567,6 +613,12 @@ export interface ErpHrApi {
   getEmployeeTarget(q: { erpEmployeeId: string; month: string }): Promise<ErpEmployeeTarget | null>;
   putEmployeeTarget(input: { erpEmployeeId: string; month: string; salesTargetPoisha: number | null; collectionTargetPoisha: number | null; notes: string | null }): Promise<ErpHrWriteResult>;
   getEmployeePerformance(q: { erpEmployeeId: string; month: string }): Promise<ErpEmployeePerformance | null>;
+  /** 1.62.0 (FR-HR-012): every employee of the month in one call (`employee_id` left out). */
+  listEmployeePerformance(q: { month: string }): Promise<ErpEmployeePerformance[] | null>;
+  /** 1.62.0 (FR-HR-012): several targets in one ERP transaction (all or nothing). */
+  putEmployeeTargets(items: ErpEmployeeTargetInput[]): Promise<ErpHrWriteResult>;
+  /** 1.62.0 (FR-REP-012, E-40): sales and collections per branch and employee of a period. Always on with the API. */
+  getPerformance(q: { from: string; to: string; erpBranchId?: string; erpEmployeeId?: string }): Promise<ErpPerformance | null>;
 }
 
 export class ErpUnavailableError extends Error {

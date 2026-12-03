@@ -7,6 +7,8 @@ export {
   registerAuditActors,
   registerAuditSummary,
   labelOf as auditLabelOf,
+  actionCounts as auditActionCounts,
+  actionsOf as auditActionsOf,
   type AuditReportRow,
   type AuditEntryInput,
   type AuditActor,

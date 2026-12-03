@@ -18,6 +18,10 @@ import type {
   ErpAttendanceEventsResult,
   ErpAttendanceSummary,
   ErpEmployeePerformance,
+  ErpEmployeeTargetInput,
+  ErpPerformance,
+  ErpPerformanceFigures,
+  ErpPerformanceKind,
   ErpEmployeeRules,
   ErpEmployeeTarget,
   ErpHoliday,
@@ -136,25 +140,22 @@ export function toOffDayPlanRequest(i: { erpEmployeeId: string; date: string; pl
   return { employee_id: i.erpEmployeeId, date: i.date, choice: i.plan };
 }
 
+const targetItem = (i: ErpEmployeeTargetInput) => ({
+  employee_id: i.erpEmployeeId,
+  month: i.month,
+  sales_target: i.salesTargetPoisha === null ? null : poishaToDecimal(i.salesTargetPoisha),
+  collection_target: i.collectionTargetPoisha === null ? null : poishaToDecimal(i.collectionTargetPoisha),
+  ...(i.notes !== null ? { notes: i.notes } : {}),
+});
+
 /** PUT /employee-targets (E-37): totals only (no branch split); both null removes the target. */
-export function toEmployeeTargetRequest(i: {
-  erpEmployeeId: string;
-  month: string;
-  salesTargetPoisha: number | null;
-  collectionTargetPoisha: number | null;
-  notes: string | null;
-}): Record<string, unknown> {
-  return {
-    items: [
-      {
-        employee_id: i.erpEmployeeId,
-        month: i.month,
-        sales_target: i.salesTargetPoisha === null ? null : poishaToDecimal(i.salesTargetPoisha),
-        collection_target: i.collectionTargetPoisha === null ? null : poishaToDecimal(i.collectionTargetPoisha),
-        ...(i.notes !== null ? { notes: i.notes } : {}),
-      },
-    ],
-  };
+export function toEmployeeTargetRequest(i: ErpEmployeeTargetInput): Record<string, unknown> {
+  return { items: [targetItem(i)] };
+}
+
+/** 1.62.0: the same endpoint with several items (the ERP takes up to 500 in one transaction). */
+export function toEmployeeTargetsRequest(items: ErpEmployeeTargetInput[]): Record<string, unknown> {
+  return { items: items.map(targetItem) };
 }
 
 type ErrBody = { message?: string; error?: { code?: string } | null; data?: unknown } | null;
@@ -531,6 +532,75 @@ export function mapEmployeePerformance(raw: unknown, erpEmployeeId: string, mont
       return x.success
         ? [{ erpBranchId: x.data.branch_id, erpBranchName: x.data.branch_name ?? null, salesPoisha: poisha(x.data.sales), salesCount: toInt(x.data.sales_count), collectionsPoisha: poisha(x.data.collections) }]
         : [];
+    }),
+  };
+}
+
+/** 1.62.0 (FR-HR-012): `employee-performance` without `employee_id`: one row per employee of the month. */
+export function mapEmployeePerformanceList(raw: unknown, month: string): ErpEmployeePerformance[] {
+  return rowsOf(raw).flatMap((r) => {
+    const v = perfRow.safeParse(r);
+    return v.success ? [mapEmployeePerformance({ data: [r] }, v.data.employee_id, month)] : [];
+  });
+}
+
+const rec = z.record(z.string(), z.unknown());
+const kindOf = (raw: unknown): ErpPerformanceKind => {
+  const k = rec.safeParse(raw);
+  const v = k.success ? k.data : {};
+  return { amountPoisha: poisha(v.amount as string), fieldAppPoisha: poisha(v.field_app as string), officePoisha: poisha(v.office as string), paymentCount: toInt(v.payment_count as number) };
+};
+
+function figuresOf(raw: unknown): ErpPerformanceFigures {
+  const f = rec.safeParse(raw);
+  const v = f.success ? f.data : {};
+  const s = rec.safeParse(v.sales);
+  const sales = s.success ? s.data : {};
+  const c = rec.safeParse(v.collections);
+  const col = c.success ? c.data : {};
+  const typed = (x: unknown) => poisha((rec.safeParse(x).success ? (x as Record<string, unknown>).amount : 0) as string);
+  return {
+    sales: { count: toInt(sales.count as number), amountPoisha: poisha(sales.amount as string), cashPoisha: typed(sales.cash), creditPoisha: typed(sales.credit), installmentPoisha: typed(sales.installment) },
+    collections: {
+      amountPoisha: poisha(col.amount as string),
+      fieldAppPoisha: poisha(col.field_app as string),
+      officePoisha: poisha(col.office as string),
+      downPayment: kindOf(col.down_payment),
+      atSale: kindOf(col.at_sale),
+      installment: kindOf(col.installment),
+      due: kindOf(col.due),
+    },
+  };
+}
+
+const perfEmployee = z.object({ employee_id: id, employee_code: str, name: str }).passthrough();
+const perfReportBranch = z.object({ branch_id: id, branch_code: str, branch_name: str, employees: z.array(z.unknown()).nullable().optional() }).passthrough();
+
+/** 1.62.0 (E-40): `GET /performance`; money arrives as decimal strings, rows that do not parse are left out. */
+export function mapPerformance(raw: unknown): ErpPerformance {
+  const d = rec.safeParse(raw && typeof raw === 'object' && 'data' in raw ? (raw as { data: unknown }).data : raw);
+  const v = d.success ? d.data : {};
+  return {
+    from: typeof v.from === 'string' ? v.from : '',
+    to: typeof v.to === 'string' ? v.to : '',
+    totals: figuresOf(v.totals),
+    branches: (Array.isArray(v.branches) ? v.branches : []).flatMap((b) => {
+      const x = perfReportBranch.safeParse(b);
+      if (!x.success) return [];
+      const r = b as Record<string, unknown>;
+      return [
+        {
+          erpBranchId: x.data.branch_id,
+          branchCode: x.data.branch_code ?? null,
+          branchName: x.data.branch_name ?? null,
+          totals: figuresOf(r.totals),
+          unattributed: figuresOf(r.unattributed),
+          employees: (x.data.employees ?? []).flatMap((e) => {
+            const y = perfEmployee.safeParse(e);
+            return y.success ? [{ erpEmployeeId: y.data.employee_id, employeeCode: y.data.employee_code ?? null, name: y.data.name ?? null, ...figuresOf(e) }] : [];
+          }),
+        },
+      ];
     }),
   };
 }

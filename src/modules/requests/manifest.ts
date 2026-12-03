@@ -54,7 +54,7 @@ export const manifest: ModuleManifest = {
     { type: 'request.reopened' },
     { type: 'request.closed' },
   ],
-  inboxTypes: [{ type: 'request.important', severity: 'high' }],
+  inboxTypes: [{ type: 'request.important', severity: 'high', label: { en: 'Request for super admin', bn: 'সুপার অ্যাডমিনের অনুরোধ' } }],
   syncEntities: [{ entity: 'request', load: s.syncLoad, snapshot: s.snapshot }],
   syncMutations,
   migrations: [

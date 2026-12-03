@@ -38,8 +38,8 @@ export const manifest: ModuleManifest = {
   ],
   notificationTypes: [{ type: 'promise.due' }, { type: 'promise.broken' }],
   inboxTypes: [
-    { type: 'promise.broken', severity: 'medium' },
-    { type: 'promise.no_follow_up', severity: 'medium' },
+    { type: 'promise.broken', severity: 'medium', label: { en: 'Broken promise', bn: 'ভাঙা প্রতিশ্রুতি' } },
+    { type: 'promise.no_follow_up', severity: 'medium', label: { en: 'No follow-up after broken promise', bn: 'ভাঙা প্রতিশ্রুতির ফলো-আপ নেই' } },
   ],
   syncEntities: [
     {
@@ -69,6 +69,11 @@ export const manifest: ModuleManifest = {
     ]),
     // 1.54.0 (FR-PRM-007): GET /promises?customerId= history pages (newest first by _id).
     indexMigration('20261130-0001-promises-history-index', [{ collection: 'promises', key: { customerId: 1, _id: -1 } }]),
+    // 1.62.0 (FR-PRM-008, FR-REP-012): promises a person made in a period; broken promises of a period by branch.
+    indexMigration('20261203-0001-promises-activity-indexes', [
+      { collection: 'promises', key: { createdBy: 1, createdDate: 1 } },
+      { collection: 'promises', key: { status: 1, branchId: 1, promisedDate: 1 } },
+    ]),
     // 1.54.0: the old default 1 stored as a global value by a system write (never saved by a person) becomes 0.
     // A value an admin saved, and branch overrides, are kept: the owner changes those in Settings.
     { id: '20261130-0002-grace-days-zero', up: async () => void (await replaceUntouchedGlobal('promises.graceDays', 1, 0)) },

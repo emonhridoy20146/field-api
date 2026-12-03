@@ -1,11 +1,19 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.61.0
+  version: 1.62.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.62.0 (additive; FR-INB-004, FR-PRM-008, FR-HR-012, FR-REP-012; staff-app admin tab overhaul): attention, targets
+    and staff activity. InboxItem adds `typeLabel` (bn/en) and `context` (customer, staff with branch code, amount,
+    date, breakCount); a broken promise's summary names the customer, amount, date and how often they broke.
+    PromiseListItem adds `customer.breakCount` and `owner.branchCode`. GET /reports/broken-promises (grouped by
+    customer or staff). GET /hr/performance (every person's ERP month in one ERP call, next to the field month) and
+    PUT /hr/targets (up to 200 targets in one ERP transaction). GET /reports/staff-activity and
+    /reports/staff-activity/items (per staff member: visits, promises, field collections vs the ERP's own figure with
+    `erpFetchedAt`, pins, places, customer edits, notes, distance, attendance). New report responses send an ETag.
     1.61.0 (additive; FR-SET-004, FR-AUD-005, FR-USER-004, NFR-PERF-005; staff-app admin tab overhaul): readable admin
     catalogs and staff directory. GET /settings/catalog (every setting the caller may read with bn/en label and help,
     group, unit, bounds, option labels, value in force and that value in words). GET /audit/catalog (bn/en label and
@@ -2914,6 +2922,84 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /reports/broken-promises:
+    get:
+      tags: [reports]
+      operationId: brokenPromiseReport
+      description: |
+        Added in 1.62.0 (FR-PRM-008). report.view; branch scope (a `branchId` outside it → 404). Broken and partly kept
+        promises whose promised date is in [from, to] (default the last 30 days; at most 366), grouped by customer (who
+        keeps breaking, and with which staff) or by staff (whose customers break, how many repeat). Largest groups
+        first, at most 500 (`truncated`). `promisedPoisha` / `paidTowardsPoisha` are what the promises said and what
+        the ERP had counted when they were judged — not a balance. ETag / 304.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: groupBy, in: query, schema: { type: string, enum: [customer, staff], default: customer } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/BrokenPromiseReport' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /reports/staff-activity:
+    get:
+      tags: [reports]
+      operationId: staffActivity
+      description: |
+        Added in 1.62.0 (FR-REP-012). report.view; branch scope (a `branchId` outside it → 404; an unknown or
+        out-of-scope `userId` → 404). One row per field staff member for a day (`date` YYYY-MM-DD) or month (YYYY-MM;
+        a running month ends today). `collections` = field collections recorded on phones, split into what the ERP
+        has (`postedPoisha`) and what it does not yet (`pendingInErpPoisha`). `erpPosted` = the ERP's own figure for
+        the person (GET /performance in the ERP: collections by collecting employee, by channel, and sales by
+        referrer); null when the person has no ERP employee or the ERP could not be reached and nothing is cached
+        (`erp.available`). ERP figures carry `erp.erpFetchedAt` and are never added to field money. Pins, places,
+        customer edits and notes are what the person did in the period. ETag / 304.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - { name: userId, in: query, schema: { type: string } }
+        - { name: period, in: query, required: true, schema: { type: string, enum: [day, month] } }
+        - { name: date, in: query, required: true, schema: { type: string, description: 'YYYY-MM-DD or YYYY-MM' } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/StaffActivity' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /reports/staff-activity/items:
+    get:
+      tags: [reports]
+      operationId: staffActivityItems
+      description: |
+        Added in 1.62.0 (FR-REP-012). report.view. The rows behind one counter of GET /reports/staff-activity for one
+        person (out of scope → 404), newest first: `pins` (status pending | approved | rejected | auto_applied | set),
+        `places` (places created), `phones` (phone numbers added or removed), `tag_requests`, `notes`,
+        `repeat_promises` (customers promised more than once, no paging). Visits, collections and promises have their
+        own lists (GET /visits?userId, /collections, /promises?createdBy or ownerId with dates).
+      parameters:
+        - { name: userId, in: query, required: true, schema: { type: string } }
+        - { name: period, in: query, required: true, schema: { type: string, enum: [day, month] } }
+        - { name: date, in: query, required: true, schema: { type: string } }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [pins, places, phones, tag_requests, notes, repeat_promises] } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 200 } }
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/StaffActivityItems' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /reports/data-quality:
     get:
       tags: [reports]
@@ -3252,6 +3338,85 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /hr/performance:
+    get:
+      tags: [hr]
+      operationId: hrTeamPerformance
+      description: |
+        Added in 1.62.0 (FR-HR-012). target.view; branch scope (a `branchId` outside it → 404). Every field staff,
+        branch and area manager in scope with their ERP monthly sales and collection targets and achievement, from ONE
+        ERP call for the whole month (cached like every HR read: `erpFetchedAt`, `stale`). `linked: false` = no ERP
+        employee (ERP figures null/0). `fos` = the field month (daily targets summed to date, field collections,
+        achievement as GET /reports/staff-performance; null for a future month or a non-field role); field and ERP
+        money are never added together. `expectedToDatePct` = share of the month gone (past month 100). ETag / 304.
+        403 FEATURE_DISABLED while `erp.hrSync` is off; 503 ERP_UNAVAILABLE when the ERP cannot be reached and
+        nothing is cached.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/Month'
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/HrTeamPerformance' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/targets:
+    put:
+      tags: [hr]
+      operationId: hrSetTargets
+      description: |
+        Added in 1.62.0 (FR-HR-012). target.manage. Up to 200 people's monthly ERP targets of one month in ONE ERP
+        request (the ERP saves all or none). Each `userId` at most once. A person outside the caller's scope
+        (`not_found`) or without an ERP employee (`not_linked`) is reported in `results` and left out of the ERP
+        request; the others are `saved`, each audited as `hr.target_set`. Both null removes a target. An ERP refusal
+        is 422 ERP_REJECTED and an outage 503 ERP_UNAVAILABLE, and then nothing was saved. 403 FEATURE_DISABLED while
+        `erp.hrSync` is off.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [month, items]
+              properties:
+                month: { type: string, example: 2026-12 }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [userId, salesTargetPoisha, collectionTargetPoisha]
+                    properties:
+                      userId: { type: string }
+                      salesTargetPoisha: { type: [integer, 'null'], minimum: 0 }
+                      collectionTargetPoisha: { type: [integer, 'null'], minimum: 0 }
+                      notes: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, saved, results]
+                properties:
+                  month: { type: string }
+                  saved: { type: integer }
+                  results: { type: array, description: 'In request order', items: { type: object, required: [userId, status], properties: { userId: { type: string }, status: { type: string, enum: [saved, not_found, not_linked] } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /hr/data-quality:
     get:
       tags: [hr]
@@ -3477,6 +3642,143 @@ components:
             recoveredPoisha: { type: integer }
             plannedNextDeductionPoisha: { type: integer }
             items: { type: array, items: { type: object, required: [id, date, amountPoisha, plannedMonthlyDeductionPoisha, notes], properties: { id: { type: string }, date: { type: string, format: date }, amountPoisha: { type: integer }, plannedMonthlyDeductionPoisha: { type: integer }, notes: { type: [string, 'null'] } } } }
+    HrTeamPerformance:
+      type: object
+      description: 'GET /hr/performance (1.62.0, FR-HR-012)'
+      required: [month, branchId, expectedToDatePct, erpFetchedAt, stale, linked, items]
+      properties:
+        month: { type: string }
+        branchId: { type: [string, 'null'] }
+        expectedToDatePct: { type: number, description: 'Share of the month gone, 0..100 (the "expected by today" marker)' }
+        erpFetchedAt: { type: [string, 'null'], format: date-time }
+        stale: { type: boolean, description: 'The ERP could not be reached; the last answer is shown' }
+        linked: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [user, linked, salesTargetPoisha, collectionTargetPoisha, salesPoisha, collectionsPoisha, salesAchievementPct, collectionAchievementPct, fos]
+            properties:
+              user: { type: object, required: [id, name, employeeCode, role, branchCode], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string }, role: { type: string }, branchCode: { type: [string, 'null'] } } }
+              linked: { type: boolean }
+              salesTargetPoisha: { type: [integer, 'null'] }
+              collectionTargetPoisha: { type: [integer, 'null'] }
+              salesPoisha: { type: integer }
+              collectionsPoisha: { type: integer }
+              salesAchievementPct: { type: [number, 'null'] }
+              collectionAchievementPct: { type: [number, 'null'] }
+              fos:
+                oneOf:
+                  - { type: 'null' }
+                  - type: object
+                    description: 'Field (FOS) month: daily targets summed to date, field collections, achievement'
+                    properties: { targetToDatePoisha: { type: integer }, collectedPoisha: { type: integer }, amountAchievement: { type: [number, 'null'], description: 'Ratio, null without a target' }, visitAchievement: { type: [number, 'null'] } }
+    BrokenPromiseReport:
+      type: object
+      description: 'GET /reports/broken-promises (1.62.0, FR-PRM-008)'
+      required: [from, to, groupBy, totals, items, truncated]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        groupBy: { type: string, enum: [customer, staff] }
+        totals: { type: object, properties: { broken: { type: integer }, partiallyKept: { type: integer }, customers: { type: integer }, staff: { type: integer } } }
+        truncated: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            required: [broken, partiallyKept, promisedPoisha, paidTowardsPoisha, lastPromisedDate, lastPromiseId]
+            properties:
+              customer: { type: object, description: 'groupBy=customer', properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string }, breakCount: { type: integer, description: 'All time' } } }
+              staff:
+                description: 'groupBy=customer: who owned the promises (with count); groupBy=staff: the person'
+                oneOf:
+                  - { $ref: '#/components/schemas/StaffRef' }
+                  - { type: array, items: { allOf: [ { $ref: '#/components/schemas/StaffRef' }, { type: object, properties: { count: { type: integer } } } ] } }
+              broken: { type: integer }
+              partiallyKept: { type: integer }
+              promisedPoisha: { type: integer }
+              paidTowardsPoisha: { type: integer }
+              lastPromisedDate: { type: string, format: date }
+              lastPromiseId: { type: string }
+              customers: { type: integer, description: 'groupBy=staff: distinct customers' }
+              repeatCustomers: { type: integer, description: 'groupBy=staff: customers who broke more than once in the period' }
+    StaffRef:
+      type: object
+      description: 'A staff member as lists show them, "Karim · BRL01" (1.62.0)'
+      required: [id, name, branchCode]
+      properties:
+        id: { type: string }
+        name: { $ref: '#/components/schemas/I18nText' }
+        branchCode: { type: [string, 'null'] }
+    CustomerRefCode:
+      type: object
+      required: [id, name, code]
+      properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string } }
+    StaffActivity:
+      type: object
+      description: 'GET /reports/staff-activity (1.62.0, FR-REP-012)'
+      required: [period, date, from, to, branchId, erp, items]
+      properties:
+        period: { type: string, enum: [day, month] }
+        date: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        branchId: { type: [string, 'null'] }
+        erp: { type: object, required: [available, stale, erpFetchedAt], properties: { available: { type: boolean }, stale: { type: boolean }, erpFetchedAt: { type: [string, 'null'], format: date-time } } }
+        items: { type: array, items: { $ref: '#/components/schemas/StaffActivityRow' } }
+    StaffActivityRow:
+      type: object
+      required: [user, visits, uniqueCustomers, coworkVisits, promises, repeatPromises, repeatCustomers, collections, erpLinked, erpPosted, pins, placesCreated, customerEdits, distanceKm, presentDays, lateDays]
+      properties:
+        user: { type: object, required: [id, name, employeeCode, branchCode], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string }, branchCode: { type: [string, 'null'] } } }
+        visits: { type: integer }
+        uniqueCustomers: { type: integer }
+        coworkVisits: { type: integer }
+        promises: { type: object, description: 'made = by the day made; kept/broken/partiallyKept = own promises due in the period', properties: { made: { type: integer }, kept: { type: integer }, broken: { type: integer }, partiallyKept: { type: integer } } }
+        repeatPromises: { type: array, description: 'Top 5 customers promised more than once in the period', items: { type: object, properties: { customer: { $ref: '#/components/schemas/CustomerRefCode' }, count: { type: integer }, broken: { type: integer } } } }
+        repeatCustomers: { type: integer }
+        collections: { type: object, description: 'Field collections recorded on phones', properties: { count: { type: integer }, amountPoisha: { type: integer }, postedPoisha: { type: integer }, pendingInErpPoisha: { type: integer } } }
+        erpLinked: { type: boolean }
+        erpPosted:
+          description: "The ERP's own figure (as of erp.erpFetchedAt); null without an ERP employee or ERP answer"
+          oneOf:
+            - { type: 'null' }
+            - { type: object, properties: { amountPoisha: { type: integer }, fieldAppPoisha: { type: integer }, officePoisha: { type: integer }, salesPoisha: { type: integer }, salesCount: { type: integer } } }
+        pins: { type: object, properties: { proposed: { type: integer }, approved: { type: integer }, rejected: { type: integer }, pending: { type: integer }, autoApplied: { type: integer }, setDirectly: { type: integer } } }
+        placesCreated: { type: integer }
+        customerEdits: { type: object, properties: { phonesAdded: { type: integer }, phonesRemoved: { type: integer }, tagRequests: { type: integer }, notes: { type: integer } } }
+        distanceKm: { type: number }
+        presentDays: { type: integer }
+        lateDays: { type: integer }
+    StaffActivityItems:
+      type: object
+      description: 'GET /reports/staff-activity/items (1.62.0)'
+      required: [kind, userId, from, to, items, nextCursor]
+      properties:
+        kind: { type: string, enum: [pins, places, phones, tag_requests, notes, repeat_promises] }
+        userId: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        nextCursor: { type: [string, 'null'] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+              at: { type: string, format: date-time }
+              status: { type: string, enum: [pending, approved, rejected, auto_applied, set], description: pins }
+              customer: { $ref: '#/components/schemas/CustomerRefCode' }
+              action: { type: string, description: 'places, phones, tag_requests: the audit action' }
+              label: { $ref: '#/components/schemas/I18nText' }
+              summary: { $ref: '#/components/schemas/I18nText' }
+              target: { $ref: '#/components/schemas/AuditTarget' }
+              category: { type: string, description: notes }
+              text: { type: string, description: notes }
+              count: { type: integer, description: repeat_promises }
+              broken: { type: integer, description: repeat_promises }
     HrPerformance:
       type: object
       description: '1.59.0 (FR-HR-005). ERP monthly sales and collection targets (totals only) and what the ERP attributes to the person, per branch. Percentages are the ERP''s.'
@@ -4631,7 +4933,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Promise'
         - type: object
-          properties: { customer: { type: object, properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string } } }, owner: { type: object, properties: { id: { type: string }, name: { type: string } } } }
+          properties: { customer: { type: object, properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string }, breakCount: { type: integer, description: 'The customer''s broken or partly kept promises, all time (1.62.0)' } } }, owner: { type: object, properties: { id: { type: string }, name: { type: string }, branchCode: { type: [string, 'null'], description: 'Home branch code (1.62.0)' } } } }
     OwnLocationProposal:
       type: object
       description: A pin proposal as seen by the staff member who made it (1.7.0)
@@ -5322,7 +5624,21 @@ components:
         nextCursor: { type: [string, 'null'] }
     InboxItem:
       type: object
-      properties: { id: { type: string }, type: { type: string, example: collection.conflict }, severity: { type: string, enum: [low, medium, high, critical] }, branchId: { type: string, description: '1.42.0: a `place.move_request` item is shown to every place.manage holder in any branch (ADR-054), whatever this branch is' }, entity: { type: string }, entityId: { type: string }, summary: { $ref: '#/components/schemas/I18nText' }, status: { type: string, enum: [open, snoozed, resolved] }, createdAt: { type: string }, link: { type: string, example: '/collections/6750…' } }
+      properties: { id: { type: string }, type: { type: string, example: collection.conflict }, severity: { type: string, enum: [low, medium, high, critical] }, branchId: { type: string, description: '1.42.0: a `place.move_request` item is shown to every place.manage holder in any branch (ADR-054), whatever this branch is' }, entity: { type: string }, entityId: { type: string }, summary: { $ref: '#/components/schemas/I18nText' }, status: { type: string, enum: [open, snoozed, resolved] }, createdAt: { type: string }, link: { type: string, example: '/collections/6750…' }, typeLabel: { allOf: [ { $ref: '#/components/schemas/I18nText' } ], description: 'What admins read instead of `type` (1.62.0)' }, context: { $ref: '#/components/schemas/InboxContext' } }
+    InboxContext:
+      type: object
+      description: |
+        Added in 1.62.0 (FR-INB-004). Who and what the item is about, so a list reads "Karim · BRL01 — Rahim (C-1042),
+        ৳2,000 due 2026-11-20, 3rd break" without opening it. Every key is optional; an item about a staff member has
+        `staff` (name and branch code read when listed), a broken promise also `customer`, `amountPoisha` (promised),
+        `date` (promised date), `breakCount` (the customer's broken or partly kept promises so far) and `promiseId`.
+      properties:
+        customer: { type: object, required: [id], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string } } }
+        staff: { type: object, required: [id], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, branchCode: { type: [string, 'null'] } } }
+        amountPoisha: { type: integer }
+        date: { type: string, format: date }
+        breakCount: { type: integer }
+        promiseId: { type: string }
     DashboardOverview:
       type: object
       properties:

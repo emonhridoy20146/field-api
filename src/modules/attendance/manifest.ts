@@ -64,7 +64,7 @@ export const manifest: ModuleManifest = {
     { name: 'attendance.selfie-stuck', schedule: '*/15 * * * *', handler: async () => void (await s.flagStuckSelfies()) },
   ],
   notificationTypes: [{ type: 'attendance.auto_closed' }, { type: 'leave.decided' }, { type: 'attendance.overridden' }],
-  inboxTypes: [{ type: 'attendance.absent', severity: 'low' }, { type: 'leave.requested', severity: 'low' }, { type: 'attendance.selfie_upload_stuck', severity: 'low' }],
+  inboxTypes: [{ type: 'attendance.absent', severity: 'low', label: { en: 'Absent', bn: 'অনুপস্থিত' } }, { type: 'leave.requested', severity: 'low', label: { en: 'Leave request', bn: 'ছুটির আবেদন' } }, { type: 'attendance.selfie_upload_stuck', severity: 'low', label: { en: 'Attendance photo missing', bn: 'হাজিরার ছবি আসেনি' } }],
   syncEntities: [
     {
       entity: 'attendance_day',

@@ -18,7 +18,8 @@ import { canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getSetting, listHolidays, resolveShift } from '../settings/index.js';
-import { displayName, findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
+import { branchCodesOf, displayName, findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
+import { fosStaffPerformance } from '../reports/index.js';
 import { getBranch, getByErpBranchId } from '../branches/index.js';
 import { attendanceEventsForErp, attendanceMyMonth, attendanceOverrideOf, type AttendanceOverrideInput } from '../attendance/index.js';
 import {
@@ -35,7 +36,7 @@ import {
   type ErpWeeklyOffRule,
 } from '../erp-gateway/index.js';
 import { HrCacheModel, HrPushModel } from './models/hr.model.js';
-import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from './domain/rules.js';
+import { cleanWeekdays, expectedToDatePct, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from './domain/rules.js';
 
 export const OUTBOX_PUSH_DAY = 'hr.push_day';
 export const OUTBOX_PUSH_CORRECTION = 'hr.push_correction';
@@ -920,8 +921,120 @@ export async function setUserTarget(
   });
   await invalidate(`target:${u.id}:${input.month}`);
   await invalidate(`perf:${u.id}:${input.month}`);
+  await invalidate(`perflist:${input.month}`);
   await recordChange({ entity: 'hr_performance', entityId: `${u.id}:${input.month}`, userIds: [u.id], branchId: u.branchIds[0] ?? null });
   return performanceOf(u, input.month);
+}
+
+// ---------------- 1.62.0 FR-HR-012: the team's month and bulk targets ----------------
+
+const TEAM_ROLES = ['field_staff', 'branch_manager', 'area_manager'] as const;
+
+/** People in scope whose ERP month the team screens show: one branch (checked, else 404) or every branch in scope. */
+async function teamOf(actor: AuthUser, branchId: string | undefined): Promise<UserView[]> {
+  if (branchId && !canSeeBranch(actor, branchId)) throw notFound('branch');
+  const branches = branchId ? [branchId] : hasAllBranches(actor) ? undefined : actor.branchIds;
+  return (await listByRole([...TEAM_ROLES], branches)).sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
+}
+
+/**
+ * GET /hr/performance: every person's ERP monthly target and achievement with one ERP call (`employee-performance`
+ * without `employee_id`, cached like every HR read), next to the field (FOS) month: daily targets summed to date,
+ * collected and achievement. ERP money is the ERP's; FOS money is field collections, labelled apart (CLAUDE.md §2.1).
+ */
+export async function teamPerformance(actor: AuthUser, q: { branchId?: string | undefined; month: string }) {
+  const api = await requireHr();
+  const month = validMonth(q.month);
+  const people = await teamOf(actor, q.branchId);
+  const all = await cached(`perflist:${month}`, null, () => api.listEmployeePerformance({ month }));
+  if (!all) throw notEnabled();
+  const byEmp = new Map(all.value.map((p) => [p.erpEmployeeId, p]));
+  const codes = await branchCodesOf(people.map((u) => u.id));
+  const today = businessDate(now());
+  // The field month only exists up to today; a future month has none.
+  const fos = month <= thisMonth() ? await fosStaffPerformance(actor, { period: 'monthly', date: month, ...(q.branchId ? { branchId: q.branchId } : {}) }) : [];
+  const fosOf = new Map(fos.map((f) => [f.userId, f]));
+  const items = people.map((u) => {
+    const p = u.erpEmployeeId ? byEmp.get(u.erpEmployeeId) : undefined;
+    const f = fosOf.get(u.id);
+    return {
+      user: { id: u.id, name: u.name, employeeCode: u.employeeCode, role: u.role, branchCode: codes.get(u.id) ?? null },
+      linked: !!u.erpEmployeeId,
+      salesTargetPoisha: p?.salesTargetPoisha ?? null,
+      collectionTargetPoisha: p?.collectionTargetPoisha ?? null,
+      salesPoisha: p?.salesPoisha ?? 0,
+      collectionsPoisha: p?.collectionsPoisha ?? 0,
+      salesAchievementPct: p?.salesAchievementPct ?? null,
+      collectionAchievementPct: p?.collectionAchievementPct ?? null,
+      fos: f
+        ? {
+            targetToDatePoisha: f.targetToDatePoisha,
+            collectedPoisha: Object.values(f.collectedPoisha).reduce((a, b) => a + b, 0),
+            amountAchievement: f.amountAchievement,
+            visitAchievement: f.visitAchievement,
+          }
+        : null,
+    };
+  });
+  return {
+    month,
+    branchId: q.branchId ?? null,
+    expectedToDatePct: expectedToDatePct(month, today),
+    erpFetchedAt: iso(all.erpFetchedAt),
+    stale: all.stale,
+    linked: items.filter((i) => i.linked).length,
+    items,
+  };
+}
+
+/**
+ * PUT /hr/targets: up to 200 people's monthly targets in one ERP request (all or nothing in the ERP). A person out of
+ * scope or not linked to an ERP employee is reported per item and left out of the ERP request; an ERP refusal or
+ * outage fails the whole request (nothing was saved). Each saved target is audited like PUT /hr/users/{id}/target.
+ */
+export async function setTargets(
+  actor: AuthUser,
+  input: { month: string; items: { userId: string; salesTargetPoisha: number | null; collectionTargetPoisha: number | null; notes?: string | undefined }[] },
+  meta: RequestMeta,
+) {
+  const api = await requireHr();
+  const month = validMonth(input.month);
+  const results: { userId: string; status: 'saved' | 'not_found' | 'not_linked' }[] = [];
+  const ok: { u: UserView; item: (typeof input.items)[number] }[] = [];
+  for (const item of input.items) {
+    const u = await getUserInScope(actor, item.userId).catch(() => null);
+    if (!u) results.push({ userId: item.userId, status: 'not_found' });
+    else if (!u.erpEmployeeId) results.push({ userId: item.userId, status: 'not_linked' });
+    else ok.push({ u, item });
+  }
+  if (ok.length) {
+    writeOrThrow(
+      await boundedWrite(
+        api.putEmployeeTargets(ok.map(({ u, item }) => ({ erpEmployeeId: u.erpEmployeeId!, month, salesTargetPoisha: item.salesTargetPoisha, collectionTargetPoisha: item.collectionTargetPoisha, notes: item.notes ?? null }))),
+      ),
+    );
+    for (const { u, item } of ok) {
+      const before = (await HrCacheModel.findById(`target:${u.id}:${month}`).lean())?.value ?? null;
+      await audit.record({
+        actor,
+        action: 'hr.target_set',
+        entity: 'user',
+        entityId: u.id,
+        branchId: u.branchIds[0] ?? null,
+        before,
+        after: { month, salesTargetPoisha: item.salesTargetPoisha, collectionTargetPoisha: item.collectionTargetPoisha, bulk: true },
+        meta,
+      });
+      await invalidate(`target:${u.id}:${month}`);
+      await invalidate(`perf:${u.id}:${month}`);
+      await recordChange({ entity: 'hr_performance', entityId: `${u.id}:${month}`, userIds: [u.id], branchId: u.branchIds[0] ?? null });
+      results.push({ userId: u.id, status: 'saved' });
+    }
+    await invalidate(`perflist:${month}`);
+  }
+  const order = new Map(input.items.map((i, n) => [i.userId, n]));
+  results.sort((a, b) => order.get(a.userId)! - order.get(b.userId)!);
+  return { month, saved: results.filter((r) => r.status === 'saved').length, results };
 }
 
 // ---------------- FR-HR-006: ERP webhooks ----------------
@@ -968,6 +1081,8 @@ export async function onErpEvent(ev: ErpChangeEvent): Promise<ErpEventOutcome> {
     return 'applied';
   }
   if (ev.type === 'payroll.changed') {
+    // The event names no month: the team lists of every month are asked again (1.62.0).
+    await invalidate('perflist:');
     for (const u of people) {
       await invalidate(`pay:${u.id}:`);
       await invalidate(`adv:${u.id}`);
