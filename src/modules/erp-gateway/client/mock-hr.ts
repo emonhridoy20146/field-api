@@ -164,7 +164,7 @@ export class MockErpHr implements ErpHrApi {
       if (this.lockedDays.has(key)) return { kind: 'rejected', status: 409, code: 'LOCKED', message: 'payroll month is locked' };
       this.corrections.push(structuredClone(i));
       const d = this.days.get(key);
-      if (d) this.days.set(key, { ...d, source: 'correction', correction: { status: 'auto', reason: i.reason, byName: i.actorName, at: null } });
+      if (d) this.days.set(key, { ...d, source: 'correction', correction: { status: 'auto', reason: i.reason, byName: i.actorName, at: null, channel: 'field_api' } });
       return { kind: 'ok', erpId: key, replay: false };
     });
   }

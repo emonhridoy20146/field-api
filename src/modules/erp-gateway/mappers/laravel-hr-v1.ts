@@ -120,6 +120,17 @@ export function toAttendanceOverrideRequest(i: ErpAttendanceOverrideInput): Reco
   return { status: OVERRIDE_STATUS[i.status], reason: i.status === 'leave' ? `Leave: ${i.reason}` : i.reason, actor_name: i.actorName };
 }
 
+/**
+ * 1.63.0 (FR-ATT-018): an ERP correction status read back as a FOS override, undoing the "Leave: " convention above
+ * (absent + "Leave: …" = leave). Statuses FOS has no override for, and none (times only), give null.
+ */
+const FROM_ERP_STATUS: Record<string, ErpDayOverrideStatus> = { absent: 'absent', present: 'present', half_day: 'half_day', holiday: 'holiday', weekly_off: 'weekly_off' };
+export function fromErpCorrectionStatus(status: string | null, reason: string): { status: ErpDayOverrideStatus | null; reason: string } {
+  const leave = /^leave:\s*/i;
+  if (status === 'absent' && leave.test(reason)) return { status: 'leave', reason: reason.replace(leave, '').trim() };
+  return { status: (status && FROM_ERP_STATUS[status]) || null, reason };
+}
+
 /** PUT /shifts body (E-34): one employee override, or `clear: true` to remove it. */
 export function toEmployeeShiftRequest(erpEmployeeId: string, shift: { start: string; end: string; graceMin: number | null } | null): Record<string, unknown> {
   if (!shift) return { employee_id: erpEmployeeId, clear: true };
@@ -224,7 +235,7 @@ const dayRow = z
     overtime_min: num,
     plan_choice: str,
     source: str,
-    correction: z.object({ status: str, reason: str, by_name: str, at: str }).passthrough().nullable().optional(),
+    correction: z.object({ status: str, first_in: str, last_out: str, reason: str, by_name: str, at: str, channel: str }).passthrough().nullable().optional(),
     locked: bool,
   })
   .passthrough();
@@ -252,7 +263,19 @@ export function mapAttendanceDay(raw: unknown): ErpAttendanceDay | null {
     overtimeMin: toInt(v.overtime_min),
     planChoice: v.plan_choice === 'work' || v.plan_choice === 'off' ? v.plan_choice : null,
     source: v.source ?? null,
-    correction: v.correction ? { status: v.correction.status ?? null, reason: v.correction.reason ?? null, byName: v.correction.by_name ?? null, at: v.correction.at ?? null } : null,
+    correction: v.correction
+      ? {
+          status: v.correction.status ?? null,
+          reason: v.correction.reason ?? null,
+          byName: v.correction.by_name ?? null,
+          at: v.correction.at ?? null,
+          // 1.63.0 (FR-ATT-018): ISO times, or HH:MM from older ERP builds (then only shown, never stored as times).
+          firstIn: v.correction.first_in ?? null,
+          lastOut: v.correction.last_out ?? null,
+          // erp | field_api (ERP 2026-12-04); null from an older ERP.
+          channel: v.correction.channel === 'erp' || v.correction.channel === 'field_api' ? v.correction.channel : null,
+        }
+      : null,
     locked: toBool(v.locked),
   };
 }

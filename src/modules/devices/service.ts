@@ -2,7 +2,7 @@ import { Schema, model } from 'mongoose';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid } from '../../core/db/index.js';
-import { hasAllBranches, type AuthUser } from '../../core/security/types.js';
+import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getUser, type UserView } from '../users/index.js';
@@ -232,4 +232,9 @@ export async function touch(deviceId: string, appVersion?: string | null): Promi
 export async function deviceAllowed(userId: string, deviceId: string): Promise<boolean> {
   const d = await DeviceModel.findOne({ deviceId }, { userId: 1, status: 1 }).lean();
   return !d || (d.userId === userId && d.status === 'active');
+}
+
+/** 1.63.0 (GET /admin/summary): new phones waiting for a manager's approval in the caller's scope. */
+export async function pendingApprovalCount(user: AuthUser, branchId: string | undefined): Promise<number> {
+  return DeviceModel.countDocuments({ ...branchQuery(user, branchId), status: 'pending_approval' });
 }

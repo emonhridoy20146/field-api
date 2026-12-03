@@ -91,6 +91,8 @@ export const manifest: ModuleManifest = {
     // 1.60.0 (FR-ATT-017, ADR-079): admin day overrides go to the ERP; the attendance module asks about locks first.
     bus.on('attendance.overridden', s.onAttendanceOverridden);
     registerOutboxHandler(s.OUTBOX_PUSH_OVERRIDE, s.handlePushOverride, (p, err) => s.onPushGaveUp(p, err, 'override'));
+    // 1.63.0 (FR-ATT-018): giving up only logs; the next attendance.changed or a month read brings the day in again.
+    registerOutboxHandler(s.OUTBOX_IMPORT_CORRECTIONS, s.handleImportCorrections);
     registerAttendanceOverrideErpPort({ check: s.overrideErpCheck });
     registerErpEventHandler(s.onErpEvent);
   },

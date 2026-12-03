@@ -128,6 +128,8 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /reports/staff-activity` · `GET /reports/staff-activity/items` (1.62.0) | `report.view` | FR-REP-012 |
 | `GET /hr/performance` (team ERP month, ETag/304, 1.62.0) | `target.view` | FR-HR-012 |
 | `PUT /hr/targets` (≤ 200 ERP targets in one request, 1.62.0) | `target.manage` | FR-HR-012 |
+| `GET /attendance/overrides` (override changes FOS + ERP, ETag/304, 1.63.0) | `attendance.view` | FR-ATT-018 |
+| `GET /admin/summary` (admin hub counts, ETag/304, 1.63.0) | `report.view` | FR-DSH-004 |
 | `GET /system/health` · `GET /system/erp-status` · `GET /system/sync-health` | public (health) / `settings.manage` | FR-ERP-004, FR-SYNC-005 |
 
 ## 3. Worked examples
@@ -907,6 +909,24 @@ GET /api/v1/reports/staff-activity?period=day&date=2026-11-15  (report.view; ETa
                      "distanceKm": 0, "presentDays": 1, "lateDays": 0 } ] }
 GET /api/v1/reports/staff-activity/items?userId=…&period=day&date=2026-11-15&kind=pins
 → 200 { "kind": "pins", "items": [ { "id": "…", "at": "…", "status": "auto_applied", "customer": { … } } ], "nextCursor": null }
+```
+
+### 3.9x ERP attendance corrections, admin summary (1.63.0, FR-ATT-018, FR-DSH-004)
+```http
+GET /api/v1/attendance/overrides?branchId=…&from=2026-11-01&to=2026-11-30
+→ 200 { "from": "2026-11-01", "to": "2026-11-30",
+        "items": [ { "user": { "id": "…", "name": { "bn": "…", "en": "Sumon Mia" }, "employeeCode": "FS015", "branchCode": "BRL01" },
+                     "businessDate": "2026-11-10", "at": "2026-11-15T04:30:00.000Z", "byName": "HR Officer",
+                     "from": "present", "to": "absent", "reason": "did not come", "source": "erp",
+                     "current": { "status": "absent", "reason": "did not come", "byName": "HR Officer", "at": "…", "source": "erp" } } ] }
+GET /api/v1/admin/summary            If-None-Match: W/"…"   → 304 when nothing changed
+→ 200 { "date": "2026-11-15", "branchId": null,
+        "attendance": { "present": 12, "late": 2, "absent": 1, "onLeave": 1, "halfDay": 0, "onDutyNow": 11 },
+        "approvals": { "pins": 3, "leave": 1, "devices": 0, "deposits": 2, "requests": 4 },
+        "attention": { "open": 7, "byType": { "promise.broken": 5, "cash.over_limit": 2 } },
+        "cash": { "onHandPoisha": 4550000, "overLimitStaff": 2 },
+        "promises": { "dueToday": 9, "keptToday": 3, "brokenYesterday": 2 },
+        "erp": { "mode": "live", "circuit": "closed", "lastSuccessAt": "…", "lagSec": 40 } }
 ```
 `collections` is field money recorded on phones; `erpPosted` is the ERP's own figure as of `erp.erpFetchedAt` — show them apart, never summed.
 

@@ -8,7 +8,7 @@ import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getSetting, isHoliday, resolveShift, type ShiftView } from '../settings/index.js';
-import { getUser, getUsers, listByRole, type UserView } from '../users/index.js';
+import { branchCodesOf, getUser, getUsers, listByRole, type UserView } from '../users/index.js';
 import { effectivePermissions } from '../rbac/index.js';
 import { attendanceRequired } from './domain/required.js';
 import { isUploadedBy, markMediaDeleted, removeDeletedMediaFiles, type RemovalBatch } from '../media/index.js';
@@ -112,7 +112,17 @@ async function withTracking<T extends { userId: string; businessDate: string }>(
 /** FR-ATT-017: the override as clients see it (who by name, not id). */
 function overrideView(o: LooseObject | null | undefined) {
   if (!o?.status) return null;
-  return { status: o.status as OverrideStatus, reason: (o.reason ?? '') as string, byName: (o.byName ?? '') as string, at: new Date(o.at as Date).toISOString() };
+  return { status: o.status as OverrideStatus, reason: (o.reason ?? '') as string, byName: (o.byName ?? '') as string, at: new Date(o.at as Date).toISOString(), source: (o.source === 'erp' ? 'erp' : 'fos') as OverrideSource };
+}
+
+/** 1.63.0 (FR-ATT-018): who set an override: an admin in FOS, or an ERP user in the ERP (imported). */
+export type OverrideSource = 'fos' | 'erp';
+
+/** 1.63.0 (FR-ATT-018): the ERP user's correction of the day, as the ERP shows it. */
+function erpCorrectionView(c: LooseObject | null | undefined) {
+  if (!c?.at) return null;
+  const iso = (x: unknown) => (x ? new Date(x as Date).toISOString() : null);
+  return { status: (c.status ?? null) as string | null, firstIn: iso(c.firstIn), lastOut: iso(c.lastOut), reason: (c.reason ?? '') as string, byName: (c.byName ?? '') as string, at: iso(c.at)! };
 }
 
 function overrideHistoryView(h: LooseObject[] | null | undefined) {
@@ -122,6 +132,7 @@ function overrideHistoryView(h: LooseObject[] | null | undefined) {
     from: (x.from ?? null) as OverrideStatus | null,
     to: x.to as OverrideInput,
     reason: (x.reason ?? '') as string,
+    source: (x.source === 'erp' ? 'erp' : 'fos') as OverrideSource,
   }));
 }
 
@@ -154,6 +165,7 @@ function dayView(userId: string, date: string, d: LooseObject) {
     override: overrideView(d.override),
     overrideHistory: overrideHistoryView(d.overrideHistory),
     erpSync: erpSyncView(d.erpSync),
+    erpCorrection: erpCorrectionView(d.erpCorrection),
   };
 }
 
@@ -171,7 +183,7 @@ export async function recompute(user: Pick<UserView, 'id' | 'branchIds' | 'shift
   const breakWindows = shift.breakWindows.filter((w) => w.weekday === day).map((w) => ({ start: dhakaInstant(date, w.start), end: dhakaInstant(date, w.end) }));
   const overtimeAfterMin = await getSetting<number>('attendance.overtimeAfterMin', branchId);
   // FR-ATT-017: an admin's override (kept on the stored day, never written here) wins over the derived status.
-  const kept = (await AttendanceDayModel.findOne({ userId: user.id, businessDate: date }, { override: 1, overrideHistory: 1, erpSync: 1 }).lean()) as Lean | null;
+  const kept = (await AttendanceDayModel.findOne({ userId: user.id, businessDate: date }, { override: 1, overrideHistory: 1, erpSync: 1, erpCorrection: 1 }).lean()) as Lean | null;
   const ov = (kept?.override?.status ?? null) as OverrideStatus | null;
   const kind = kindWithOverride(await kindOf(user.id, date, shift, branchId), ov);
   const r = deriveDay({ events, shiftStart: dhakaInstant(date, shift.start), shiftEnd, lateGraceMin: shift.lateGraceMin, maxBreakMin: shift.maxBreakMin, breakWindows, overtimeAfterMin, autoClosed, lateRules: await lateRules(), kind, now, closed });
@@ -204,7 +216,7 @@ export async function recompute(user: Pick<UserView, 'id' | 'branchIds' | 'shift
     updatedAt: now,
   };
   await AttendanceDayModel.updateOne({ userId: user.id, businessDate: date }, { $set: doc }, { upsert: true });
-  return dayView(user.id, date, { ...doc, override: kept?.override ?? null, overrideHistory: kept?.overrideHistory ?? [], erpSync: kept?.erpSync ?? null });
+  return dayView(user.id, date, { ...doc, override: kept?.override ?? null, overrideHistory: kept?.overrideHistory ?? [], erpSync: kept?.erpSync ?? null, erpCorrection: kept?.erpCorrection ?? null });
 }
 
 /**
@@ -690,10 +702,10 @@ export async function setOverride(actor: AuthUser, userId: string, date: string,
       { userId: u.id, businessDate: date },
       {
         $set: {
-          override: to === 'auto' ? null : { status: to, reason: input.reason, by: actor.id, byName, at, changeId },
+          override: to === 'auto' ? null : { status: to, reason: input.reason, by: actor.id, byName, at, changeId, source: 'fos' },
           erpSync: erp.forward ? { state: 'pending', changeId, code: null, message: null, at } : null,
         },
-        $push: { overrideHistory: { changeId, at, by: actor.id, byName, from, to, reason: input.reason } },
+        $push: { overrideHistory: { changeId, at, by: actor.id, byName, from, to, reason: input.reason, source: 'fos' } },
         $setOnInsert: { branchId },
       },
       { upsert: true, session },
@@ -736,15 +748,16 @@ export async function setOverride(actor: AuthUser, userId: string, date: string,
 /** FR-ATT-017: the override of a day and every change of it (who, when, from, to, why), newest last. */
 export async function overrideHistory(actor: AuthUser, userId: string, date: string) {
   const u = await overrideTarget(actor, userId, date);
-  const d = (await AttendanceDayModel.findOne({ userId: u.id, businessDate: date }, { override: 1, overrideHistory: 1, erpSync: 1 }).lean()) as Lean | null;
-  return { userId: u.id, businessDate: date, override: overrideView(d?.override), erpSync: erpSyncView(d?.erpSync), items: overrideHistoryView(d?.overrideHistory) };
+  const d = (await AttendanceDayModel.findOne({ userId: u.id, businessDate: date }, { override: 1, overrideHistory: 1, erpSync: 1, erpCorrection: 1 }).lean()) as Lean | null;
+  return { userId: u.id, businessDate: date, override: overrideView(d?.override), erpSync: erpSyncView(d?.erpSync), erpCorrection: erpCorrectionView(d?.erpCorrection), items: overrideHistoryView(d?.overrideHistory) };
 }
 
 /** The override of a day in force, for the hr module when it forwards it (null = none). */
-export async function overrideOf(userId: string, date: string): Promise<{ status: OverrideStatus | null; changeId: string | null } | null> {
+export async function overrideOf(userId: string, date: string): Promise<{ status: OverrideStatus | null; changeId: string | null; source: OverrideSource | null } | null> {
   const d = (await AttendanceDayModel.findOne({ userId, businessDate: date }, { override: 1, erpSync: 1 }).lean()) as Lean | null;
   if (!d) return null;
-  return { status: (d.override?.status ?? null) as OverrideStatus | null, changeId: (d.erpSync?.changeId ?? d.override?.changeId ?? null) as string | null };
+  const source = d.override?.status ? ((d.override.source === 'erp' ? 'erp' : 'fos') as OverrideSource) : null;
+  return { status: (d.override?.status ?? null) as OverrideStatus | null, changeId: (d.erpSync?.changeId ?? d.override?.changeId ?? null) as string | null, source };
 }
 
 /**
@@ -762,6 +775,124 @@ export async function onOverrideErpResult(p: Record<string, unknown>): Promise<v
     { $set: { erpSync: { state, changeId, code: typeof p.code === 'string' ? p.code : null, message: typeof p.message === 'string' ? p.message.slice(0, 300) : null, at: ctx().clock.now() } } },
   );
   if (r.modifiedCount) await recordChange({ entity: 'attendance_day', entityId: `${userId}:${date}`, userIds: [userId], branchId: typeof p.branchId === 'string' ? p.branchId : null });
+}
+
+// ---------------- 1.63.0 (FR-ATT-018): corrections made in the ERP ----------------
+
+/** What the hr module read back from the ERP for one day an ERP user corrected. */
+export interface ErpCorrectionInput {
+  /** The status the ERP user set (override statuses, or `auto` = theirs removed); null = times only. */
+  status: OverrideInput | null;
+  firstIn: Date | null;
+  lastOut: Date | null;
+  reason: string;
+  byName: string;
+  at: Date;
+}
+
+export type ImportOutcome = 'imported' | 'times_only' | 'unchanged' | 'older';
+
+/**
+ * Bring an ERP user's correction of a day into FOS. The ERP's times are kept on the day (`erpCorrection`); a status
+ * becomes the day's override with `source: erp`, unless FOS has a newer override (newest `at` wins), or it is already
+ * there. It wins every count like an admin's override, is audited (`attendance.override_imported`), the staff member
+ * is told (`attendance.overridden`, not forwarded back to the ERP) and their phone reloads the day.
+ */
+export async function importErpCorrection(u: Pick<UserView, 'id' | 'branchIds'>, date: string, c: ErpCorrectionInput): Promise<ImportOutcome> {
+  const before = (await AttendanceDayModel.findOne({ userId: u.id, businessDate: date }).lean()) as Lean | null;
+  const branchId = u.branchIds[0] ?? null;
+  const seen = before?.erpCorrection?.at ? new Date(before.erpCorrection.at as Date).getTime() : 0;
+  const correction = { status: c.status, firstIn: c.firstIn, lastOut: c.lastOut, reason: c.reason, byName: c.byName, at: c.at };
+  let outcome: ImportOutcome = 'unchanged';
+  if (c.at.getTime() > seen) {
+    await AttendanceDayModel.updateOne({ userId: u.id, businessDate: date }, { $set: { erpCorrection: correction }, $setOnInsert: { branchId } }, { upsert: true });
+    outcome = 'times_only';
+  }
+  const from = (before?.override?.status ?? null) as OverrideStatus | null;
+  const fosAt = before?.override?.at ? new Date(before.override.at as Date).getTime() : 0;
+  const lastChange = (before?.overrideHistory as LooseObject[] | undefined)?.at(-1);
+  const lastAt = lastChange?.at ? new Date(lastChange.at as Date).getTime() : 0;
+  const to = c.status;
+  const same = to === 'auto' ? !from : to === from && before?.override?.reason === c.reason;
+  if (!to || same) {
+    if (outcome === 'times_only') await recordChange({ entity: 'attendance_day', entityId: `${u.id}:${date}`, userIds: [u.id], branchId });
+    return outcome;
+  }
+  // FOS changed the day after the ERP user did: FOS's change is newer and stays.
+  if (Math.max(fosAt, lastAt) >= c.at.getTime()) return outcome === 'times_only' ? outcome : 'older';
+  const changeId = newId();
+  await withTransaction(async (session) => {
+    await AttendanceDayModel.updateOne(
+      { userId: u.id, businessDate: date },
+      {
+        $set: { override: to === 'auto' ? null : { status: to, reason: c.reason, by: null, byName: c.byName, at: c.at, changeId, source: 'erp' }, erpSync: null },
+        $push: { overrideHistory: { changeId, at: c.at, by: null, byName: c.byName, from, to, reason: c.reason, source: 'erp' } },
+        $setOnInsert: { branchId },
+      },
+      { upsert: true, session },
+    );
+    await audit.record(
+      {
+        actor: { id: null, role: 'system', name: `ERP: ${c.byName}` },
+        action: 'attendance.override_imported',
+        entity: 'attendance_day',
+        entityId: `${u.id}:${date}`,
+        branchId,
+        before: { status: before?.status ?? null, override: from },
+        after: { override: to === 'auto' ? null : to, source: 'erp', byName: c.byName, correctedAt: c.at.toISOString() },
+        reason: c.reason,
+      },
+      session,
+    );
+  });
+  await dayOf(u, date);
+  await recordChange({ entity: 'attendance_day', entityId: `${u.id}:${date}`, userIds: [u.id], branchId });
+  await ctx().bus.emit('attendance.overridden', {
+    userId: u.id,
+    branchId,
+    businessDate: date,
+    status: to,
+    statusLabelBn: OVERRIDE_LABEL[to].bn,
+    statusLabelEn: OVERRIDE_LABEL[to].en,
+    previous: from,
+    reason: c.reason,
+    by: null,
+    byName: c.byName,
+    changeId,
+    source: 'erp',
+    // It came from the ERP: never sent back there.
+    forward: false,
+  });
+  return 'imported';
+}
+
+export const overridesQuery = z
+  .object({ branchId: z.string().max(64).optional(), userId: z.string().max(64).optional(), from: z.string().max(10), to: z.string().max(10), source: z.enum(['fos', 'erp']).optional() })
+  .strict();
+
+/**
+ * GET /attendance/overrides: every override change (FOS admins and ERP users) of staff in scope whose day is in
+ * [from, to] (≤ 92 days), newest change first, with the override in force on that day.
+ */
+export async function overrideLog(actor: AuthUser, q: z.infer<typeof overridesQuery>) {
+  if (!isIsoDate(q.from) || !isIsoDate(q.to) || q.to < q.from || q.to > addDays(q.from, 92))
+    throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'to', message: 'from..to must be at most 92 days' }] });
+  if (q.branchId && (!isOid(q.branchId) || !canSeeBranch(actor, q.branchId))) throw notFound('branch');
+  const staff = await staffInScope(actor, q.branchId, q.userId);
+  if (q.userId && !staff.length) throw notFound('user');
+  const byId = new Map(staff.map((u) => [u.id, u]));
+  const rows = (await AttendanceDayModel.find({ userId: { $in: [...byId.keys()] }, businessDate: { $gte: q.from, $lte: q.to }, 'overrideHistory.0': { $exists: true } }, { userId: 1, businessDate: 1, override: 1, overrideHistory: 1 }).lean()) as Lean[];
+  const codes = await branchCodesOf([...new Set(rows.map((r) => r.userId as string))]);
+  const items = rows.flatMap((d) => {
+    const u = byId.get(d.userId as string)!;
+    const user = { id: u.id, name: u.name, employeeCode: u.employeeCode, branchCode: codes.get(u.id) ?? null };
+    const current = overrideView(d.override);
+    return overrideHistoryView(d.overrideHistory)
+      .filter((h) => !q.source || h.source === q.source)
+      .map((h) => ({ user, businessDate: d.businessDate as string, ...h, current }));
+  });
+  items.sort((a, b) => b.at.localeCompare(a.at) || b.businessDate.localeCompare(a.businessDate));
+  return { from: q.from, to: q.to, items };
 }
 
 // ---------------- jobs ----------------
@@ -888,6 +1019,11 @@ export const leaveListSchema = z
     to: z.string().refine(isIsoDate).optional(),
   })
   .refine((q) => !q.from || !q.to || q.to >= q.from, { message: 'to before from', path: ['to'] });
+
+/** 1.63.0 (GET /admin/summary): leave requests waiting for a decision in the caller's scope. */
+export async function pendingLeaveCount(user: AuthUser, branchId: string | undefined): Promise<number> {
+  return LeaveModel.countDocuments({ ...branchQuery(user, branchId), status: 'pending' });
+}
 
 export async function listLeave(user: AuthUser, canManage: boolean, q: z.infer<typeof leaveListSchema>) {
   const f: Record<string, unknown> = canManage ? branchQuery(user, q.branchId) : { userId: user.id };

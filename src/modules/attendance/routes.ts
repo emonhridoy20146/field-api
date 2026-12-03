@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineRoutes, hasPermission, perm, requestMeta, requireUser } from '../../core/http/router.js';
 import { parse } from '../../core/http/index.js';
 import * as s from './service.js';
+import { conditional } from '../../core/http/conditional.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const branchId = z.string().max(64).optional();
@@ -17,9 +18,12 @@ export const attendanceRoutes = defineRoutes((r) => {
   r.get('/attendance/me/today', { access: perm('attendance.record') }, async (req) => s.myToday(requireUser(req)));
   r.get('/attendance/me/month', { access: perm('attendance.record') }, async (req) => s.myMonth(requireUser(req), parse(z.object({ month: z.string().max(7) }), req.query).month));
   r.get('/attendance/me/shift', { access: perm('attendance.record') }, async (req) => s.myShift(requireUser(req)));
-  r.get('/attendance/days', { access: perm('attendance.view') }, async (req) =>
-    s.days(requireUser(req), parse(z.object({ branchId, userId: z.string().max(64).optional(), from: date, to: date }), req.query)),
+  // 1.63.0 (NFR-PERF-005): weak ETag / 304.
+  r.get('/attendance/days', { access: perm('attendance.view') }, async (req, reply) =>
+    conditional(req, reply, await s.days(requireUser(req), parse(z.object({ branchId, userId: z.string().max(64).optional(), from: date, to: date }), req.query))),
   );
+  // 1.63.0 (FR-ATT-018): every override change (FOS and ERP) of staff in scope in a date range.
+  r.get('/attendance/overrides', { access: perm('attendance.view') }, async (req, reply) => conditional(req, reply, await s.overrideLog(requireUser(req), parse(s.overridesQuery, req.query))));
   r.get('/attendance/summary', { access: perm('attendance.view') }, async (req) => s.summary(requireUser(req), parse(z.object({ branchId, month: z.string().max(7) }), req.query)));
   r.post('/attendance/corrections', { access: perm('attendance.manage') }, async (req, reply) => {
     reply.code(201);

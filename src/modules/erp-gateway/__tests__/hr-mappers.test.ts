@@ -146,6 +146,32 @@ describe('HR mappers: reads', () => {
   });
 });
 
+describe('1.63.0 (FR-ATT-018): ERP corrections read back', () => {
+  it('correction times and channel; HH:MM times and unknown channels kept raw / null', () => {
+    const days = m.mapAttendanceDays(fx('hr.attendance-days.corrections.ok.json'));
+    expect(days).toHaveLength(4);
+    expect(days[0]!.correction).toMatchObject({ status: 'absent', reason: 'Leave: family wedding', byName: 'HR Officer', channel: 'erp', firstIn: null, lastOut: null });
+    expect(days[1]!.correction?.channel).toBe('field_api');
+    expect(days[2]!.correction).toMatchObject({ channel: null, firstIn: '2026-11-12T09:58:00+06:00', lastOut: '2026-11-12T18:05:00+06:00' });
+    expect(days[3]!.correction).toMatchObject({ status: null, channel: 'erp' });
+    const old = m.mapAttendanceDays(fx('hr.attendance-days.ok.json')).find((d) => d.date === '2026-11-14')!;
+    expect(old.correction).toMatchObject({ status: 'present', firstIn: '10:00', channel: null });
+  });
+
+  it('fromErpCorrectionStatus: absent + "Leave: " is leave without the prefix; unknown statuses are null', () => {
+    expect(m.fromErpCorrectionStatus('absent', 'Leave: family wedding')).toEqual({ status: 'leave', reason: 'family wedding' });
+    expect(m.fromErpCorrectionStatus('absent', 'leave:sick')).toEqual({ status: 'leave', reason: 'sick' });
+    expect(m.fromErpCorrectionStatus('absent', 'did not come')).toEqual({ status: 'absent', reason: 'did not come' });
+    for (const st of ['present', 'half_day', 'holiday', 'weekly_off']) expect(m.fromErpCorrectionStatus(st, 'x').status).toBe(st);
+    expect(m.fromErpCorrectionStatus('auto', 'x').status).toBeNull();
+    expect(m.fromErpCorrectionStatus('off_day_duty', 'x').status).toBeNull();
+    expect(m.fromErpCorrectionStatus(null, 'times fixed')).toEqual({ status: null, reason: 'times fixed' });
+    // round trip with what FOS sends
+    const sent = m.toAttendanceOverrideRequest({ erpEmployeeId: '8', date: '2026-11-10', status: 'leave', reason: 'family wedding', actorName: 'Owner' });
+    expect(m.fromErpCorrectionStatus(sent.status as string, sent.reason as string)).toEqual({ status: 'leave', reason: 'family wedding' });
+  });
+});
+
 describe('HR mappers: writes', () => {
   it('attendance events: a batch, in/out, Dhaka offset, place, selfie reference as a note', () => {
     const body = m.toAttendanceEventsRequest([
@@ -230,6 +256,13 @@ describe('HR change events', () => {
     expect(mapChangeEvent({ id: 3, type: 'hr_settings.changed', branchId: 3 })).toMatchObject({ erpEmployeeId: null, erpBranchId: '3' });
     expect(mapChangeEvent({ id: 4, type: 'payroll.changed', year: 2026, month: 13 })).not.toHaveProperty('month');
     expect(mapChangeEvent({ id: 5, type: 'attendance.changed', date: '2026-11-14' })).toMatchObject({ date: '2026-11-14' });
+  });
+
+  it('1.63.0 (FR-ATT-018): channel erp | field_api only; older ERPs send none', () => {
+    expect(mapChangeEvent({ id: 6, type: 'attendance.changed', employeeId: 8, date: '2026-11-10', channel: 'erp' })).toMatchObject({ channel: 'erp', date: '2026-11-10' });
+    expect(mapChangeEvent({ id: 7, type: 'attendance.changed', employeeId: 8, channel: 'field_api' })).toMatchObject({ channel: 'field_api' });
+    expect(mapChangeEvent({ id: 8, type: 'attendance.changed', employeeId: 8, channel: 'console' })).not.toHaveProperty('channel');
+    expect(mapChangeEvent({ id: 9, type: 'attendance.changed', employeeId: 8 })).not.toHaveProperty('channel');
   });
 
   it('HR types go to the hr module', () => {

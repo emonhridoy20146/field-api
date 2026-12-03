@@ -26,6 +26,7 @@ export {
   type SyncTarget,
   type SyncTargetResolver,
 } from './freshness.js';
+export { fromErpCorrectionStatus } from './mappers/laravel-hr-v1.js';
 export { signWebhook } from './domain/webhook-signature.js';
 export { MockErpClient } from './client/mock-client.js';
 export { MockErpHr } from './client/mock-hr.js';
