@@ -307,3 +307,20 @@ describe('rules of the real ERP (1.13.0, ADR-033)', () => {
     t.erp.unavailable = false;
   });
 });
+
+// Last: it adds collections in branch B, which the scope tests above expect to be empty.
+describe('receipt prefix of a multi-branch collector', () => {
+  it('owner report 2026-12-03: a super admin collecting from another branch uses their own block prefix', async () => {
+    const sa = await as(t, '01700000001');
+    // Blocks come from the collector's first branch (BRL01), the customer is in PTK01.
+    const block = await sa.post('/receipts/blocks', { deviceId: 'sa-phone', businessDate: '2026-11-15', size: 10 });
+    expect(block.body.prefix).toBe('BRL01-SA001');
+    const own = await sa.post('/collections', body({ customerId: ids['200301'], receiptNo: `BRL01-SA001-261115-${String(block.body.from).padStart(4, '0')}` }), { 'idempotency-key': randomUUID() });
+    expect(own.status).toBe(201);
+    // The customer's branch prefix is still accepted (older phones), a stranger's is not.
+    expect((await sa.post('/collections', body({ customerId: ids['200301'], receiptNo: 'PTK01-SA001-261115-0901' }), { 'idempotency-key': randomUUID() })).status).toBe(201);
+    expect((await sa.post('/collections', body({ customerId: ids['200301'], receiptNo: 'PTK01-FS101-261115-0902' }), { 'idempotency-key': randomUUID() })).status).toBe(400);
+    // The phone's offline series (no block left) is accepted, not refused.
+    expect((await sa.post('/collections', body({ customerId: ids['200301'], receiptNo: 'BRL01-SA001-261115-OFF001' }), { 'idempotency-key': randomUUID() })).status).toBe(201);
+  });
+});
