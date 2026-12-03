@@ -14,6 +14,8 @@ export interface CyclePromise {
   promisedAmountPoisha: number;
   paidTowardsPoisha: number;
   createdBy: string;
+  /** 1.64.0: the customer's assignee when the promise was made (Promise.ownerId); absent on hand-made test rows. */
+  ownerId?: string;
   createdAt: Date;
 }
 

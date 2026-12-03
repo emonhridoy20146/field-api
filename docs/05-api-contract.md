@@ -125,6 +125,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /settings/catalog` (readable settings, 1.61.0) | auth (settings.manage: all; else the app subset) | FR-SET-004 |
 | `GET /users/directory` (names + branch codes, ETag/304, 1.61.0) | `user.view` | FR-USER-004 |
 | `GET /reports/broken-promises` (by customer or staff, ETag/304, 1.62.0) | `report.view` | FR-PRM-008 |
+| `GET /customers/{id}/promise-history` (who made, owner, who collected, ERP employee, months; 1.64.0) | `promise.view` (customer scope → 404) | FR-PRM-009 |
 | `GET /reports/staff-activity` · `GET /reports/staff-activity/items` (1.62.0) | `report.view` | FR-REP-012 |
 | `GET /hr/performance` (team ERP month, ETag/304, 1.62.0) | `target.view` | FR-HR-012 |
 | `PUT /hr/targets` (≤ 200 ERP targets in one request, 1.62.0) | `target.manage` | FR-HR-012 |

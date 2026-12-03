@@ -11,12 +11,13 @@ import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/
 import * as audit from '../audit/index.js';
 import { raiseInboxItem, resolveInboxItem } from '../inbox/index.js';
 import { getSetting } from '../settings/index.js';
-import { branchCodesOf, getUsers } from '../users/index.js';
+import { branchCodesOf, findByErpEmployeeId, getUsers } from '../users/index.js';
 import { countedErpPayments, erpPaidBetween, getCustomerRef, getCustomerRefs, inScope, setOpenPromiseDates, setPromiseCycle, type ActivityPerson, type PromiseCycleOverlay, type TimelineItem } from '../customers/index.js';
-import { pendingFieldPayments } from '../collections/index.js';
+import { collectionsOfCustomer, pendingFieldPayments } from '../collections/index.js';
 import { BAD_ENDINGS, cycleOf, monthCounters, type CyclePromise } from './domain/cycle.js';
 import { dateInRange, isDue, promiseFor, verdict } from './domain/evaluate.js';
 import { FOLLOW_UP_STATUSES, attemptOf, chainRootOf, followUpOverdue, followUpProblem, newestFollowUp, nextInChain } from './domain/follow-up.js';
+import { belongsTo, monthsOf } from './domain/history.js';
 import { PromiseModel } from './models/promise.model.js';
 
 type Lean = LeanDoc;
@@ -74,14 +75,32 @@ function view(p: Lean) {
   };
 }
 
-/** The promise with the display names of its owner (the customer's assignee) and of who made it (contract 1.31.0). */
-async function namedAll(rows: Lean[]) {
-  const users = await getUsers(rows.flatMap((r) => [r.ownerId, r.createdBy ?? r.ownerId]));
-  const nameOf = (id: string) => {
+export interface PersonRef {
+  id: string;
+  name: string;
+  branchCode: string | null;
+}
+
+/** 1.64.0 (FR-PRM-009): display refs "name · branch code" of users, by id. */
+async function personRefs(ids: string[]): Promise<(id: string) => PersonRef> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const [users, codes] = await Promise.all([getUsers(unique), branchCodesOf(unique)]);
+  return (id: string) => {
     const u = users.get(id);
-    return u ? u.name.en || u.name.bn : '';
+    return { id, name: u ? u.name.en || u.name.bn : '', branchCode: codes.get(id) ?? null };
   };
-  return rows.map((p) => ({ ...view(p), ownerName: nameOf(p.ownerId), createdByName: nameOf(p.createdBy ?? p.ownerId) }));
+}
+
+/**
+ * The promise with the display names of its owner (the customer's assignee) and of who made it (contract 1.31.0),
+ * and since 1.64.0 `maker` (who made it, with branch code).
+ */
+async function namedAll(rows: Lean[]) {
+  const refOf = await personRefs(rows.flatMap((r) => [r.ownerId, r.createdBy ?? r.ownerId]));
+  return rows.map((p) => {
+    const by = refOf(p.createdBy ?? p.ownerId);
+    return { ...view(p), ownerName: refOf(p.ownerId).name, createdByName: by.name, maker: by };
+  });
 }
 const named = async (p: Lean) => (await namedAll([p]))[0]!;
 
@@ -117,6 +136,7 @@ const asCyclePromise = (p: Lean): CyclePromise => ({
   promisedAmountPoisha: p.promisedAmountPoisha as number,
   paidTowardsPoisha: (p.paidTowardsPoisha as number | undefined) ?? 0,
   createdBy: (p.createdBy as string | undefined) ?? (p.ownerId as string),
+  ownerId: p.ownerId as string,
   createdAt: p.createdAt as Date,
 });
 
@@ -153,6 +173,8 @@ export async function recomputeCycle(customerId: string): Promise<boolean> {
             promisedAmountPoisha: c.latest.promisedAmountPoisha,
             paidTowardsPoisha: c.latest.paidTowardsPoisha,
             createdBy: c.latest.createdBy,
+            // 1.64.0 (FR-PRM-009): the owner is shown next to who made it when they differ.
+            ...(c.latest.ownerId ? { ownerId: c.latest.ownerId } : {}),
           },
         };
   return setPromiseCycle(customerId, overlay);
@@ -201,7 +223,11 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
   if (!erpPlanId && active.length > 1) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'erpPlanId', message: 'required when the customer has more than one active plan' }] });
   const now = ctx().clock.now();
   try {
-    const old = (await PromiseModel.find({ customerId: c.id, erpPlanId, status: 'open' }).lean()) as Lean[];
+    // 1.64.0 (FR-PRM-001, FR-PRM-009): a promise without an invoice covers every invoice (as in evaluation), so it
+    // replaces, and is replaced by, any open promise of the customer. Before 1.64.0 only an exact invoice match was
+    // superseded: a promise made while the invoice was active (with its id) and one made after it was defaulted
+    // (without) both stayed open, and the older one went on naming who promised.
+    const old = (await PromiseModel.find({ customerId: c.id, status: 'open', ...(erpPlanId ? { erpPlanId: { $in: [erpPlanId, null] } } : {}) }).lean()) as Lean[];
     const id = newId();
     const doc = await PromiseModel.create({
       _id: id,
@@ -268,7 +294,7 @@ async function withRefs(rows: Lean[]) {
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
   const users = await getUsers(rows.flatMap((r) => [r.ownerId, r.createdBy ?? r.ownerId]));
   // 1.62.0 (FR-PRM-008): the customer's break count and the owner's branch code, so lists read "Karim · BRL01".
-  const [breaks, codes] = await Promise.all([breakCounts(rows.map((r) => r.customerId)), branchCodesOf(rows.map((r) => r.ownerId))]);
+  const [breaks, codes] = await Promise.all([breakCounts(rows.map((r) => r.customerId)), branchCodesOf(rows.flatMap((r) => [r.ownerId, r.createdBy ?? r.ownerId]))]);
   return rows.map((p) => {
     const ref = refs.get(p.customerId);
     const u = users.get(p.ownerId);
@@ -279,6 +305,8 @@ async function withRefs(rows: Lean[]) {
       createdByName: by ? by.name.en || by.name.bn : '',
       customer: { id: p.customerId, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '', breakCount: breaks.get(p.customerId) ?? 0 },
       owner: { id: p.ownerId, name: u ? u.name.en || u.name.bn : '', branchCode: codes.get(p.ownerId) ?? null },
+      // 1.64.0 (FR-PRM-009): who made it, with branch code ("Karim · BRL01").
+      maker: { id: (p.createdBy ?? p.ownerId) as string, name: by ? by.name.en || by.name.bn : '', branchCode: codes.get((p.createdBy ?? p.ownerId) as string) ?? null },
     };
   });
 }
@@ -645,4 +673,82 @@ export async function activityBy(userIds: string[], from: string, to: string): P
     else a.partiallyKept += r.n;
   }
   return out;
+}
+
+/**
+ * 1.64.0 (FR-PRM-009): GET /customers/{id}/promise-history. Every promise of the customer (all statuses, all months),
+ * newest made first, paged, with who made it and who owns it ("name · branch code") and its outcome: the field
+ * collections and the ERP payments of its window (the day it was made to the day it closed, today while open; same
+ * invoice rule as evaluation) with who collected them and the ERP employee on the payment. `months` = counters of every
+ * month of the whole history. ERP payments come from the cached recent payments (`erpFetchedAt`), so a promise older
+ * than those shows only its field collections. Display only, never a balance (CLAUDE.md §2.1).
+ */
+export async function history(user: AuthUser, customerId: string, q: { createdBy?: string | undefined; from?: string | undefined; to?: string | undefined; limit: number; cursor?: string | undefined }) {
+  if (!(await inScope(user, customerId))) throw notFound('customer');
+  const f = { ...readScope(user), customerId };
+  // Filters narrow the page only; `months` always counts the whole history.
+  const narrow: Record<string, unknown> = { ...(q.createdBy ? { createdBy: q.createdBy } : {}), ...(q.from || q.to ? { promisedDate: { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) } } : {}) };
+  const cur = decodeCursor<{ id: string }>(q.cursor);
+  const rows = (await PromiseModel.find({ ...f, ...narrow, ...(cur ? { _id: { $lt: cur.id } } : {}) }).sort({ _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
+  const page = rows.slice(0, q.limit);
+  const all = (await PromiseModel.find(f).select({ status: 1, createdDate: 1, promisedDate: 1 }).lean()) as Lean[];
+  const [items, erp, collections] = await Promise.all([withRefs(page), countedErpPayments(customerId), collectionsOfCustomer(customerId)]);
+  const date = today();
+
+  // Who collected each field collection, and the FOS user behind each ERP employee on a payment.
+  const employeeIds = [...new Set(erp.payments.map((p) => p.referrerEmployeeId).filter((x): x is string => !!x))];
+  const byEmployee = new Map<string, { id: string; code: string }>();
+  for (const e of employeeIds) {
+    const u = (await findByErpEmployeeId(e))[0];
+    if (u) byEmployee.set(e, { id: u.id, code: u.employeeCode });
+  }
+  const refOf = await personRefs([...collections.map((c) => c.collectorId), ...[...byEmployee.values()].map((u) => u.id)]);
+  const collectionOfPayment = (p: (typeof erp.payments)[number]) =>
+    collections.find((c) => (p.erpPaymentId && c.erpPaymentId === p.erpPaymentId) || (p.idempotencyKey && c.keys.includes(p.idempotencyKey))) ?? null;
+
+  const collectionRows = collections.map((c) => ({ ...c, date: c.businessDate }));
+  const out = items.map((item, i) => {
+    const raw = page[i]!;
+    const h = { erpPlanId: (raw.erpPlanId as string | null | undefined) ?? null, status: raw.status as string, createdDate: raw.createdDate as string, promisedDate: raw.promisedDate as string, closedDate: raw.closedAt ? businessDate(raw.closedAt as Date) : null };
+    const own = belongsTo(h, collectionRows, date);
+    const pays = belongsTo(h, erp.payments, date);
+    return {
+      ...item,
+      outcome: {
+        collections: own.map((c) => ({
+          id: c.id,
+          amountPoisha: c.amountPoisha,
+          at: c.recordedAt,
+          date: c.businessDate,
+          status: c.status,
+          inErp: c.inErp,
+          collector: refOf(c.collectorId),
+        })),
+        erpPayments: pays.map((p) => {
+          const col = collectionOfPayment(p);
+          const fos = p.referrerEmployeeId ? byEmployee.get(p.referrerEmployeeId) : undefined;
+          return {
+            id: p.erpPaymentId,
+            amountPoisha: p.amountPoisha,
+            date: p.date,
+            receiptNo: p.receiptNo,
+            source: p.source,
+            fieldCollectionId: col?.id ?? null,
+            collector: col ? refOf(col.collectorId) : null,
+            // ASSUMPTION E-42: the ERP field API names the payment's referrer employee, not the ERP user who entered it.
+            registeredBy:
+              p.referrerEmployeeId || p.referrerName
+                ? { name: p.referrerName ?? (fos ? refOf(fos.id).name : ''), employeeCode: fos?.code ?? null, erpEmployeeId: p.referrerEmployeeId, userId: fos?.id ?? null, branchCode: fos ? refOf(fos.id).branchCode : null }
+                : null,
+          };
+        }),
+      },
+    };
+  });
+  return {
+    items: out,
+    nextCursor: rows.length > q.limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null,
+    months: monthsOf(all.map((r) => ({ status: r.status as string, createdDate: r.createdDate as string, promisedDate: r.promisedDate as string }))),
+    erpFetchedAt: erp.erpFetchedAt ? erp.erpFetchedAt.toISOString() : null,
+  };
 }

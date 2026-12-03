@@ -11,7 +11,7 @@ import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getBranch, getBranches, getByErpBranchId } from '../branches/index.js';
-import { getUsers } from '../users/index.js';
+import { branchCodesOf, getUsers } from '../users/index.js';
 import { getSetting } from '../settings/index.js';
 import { fetchCustomerFresh, refreshCustomer as erpRefresh, ErpUnavailableError, type ErpCustomer, type SyncTargetResolver } from '../erp-gateway/index.js';
 import { badges, deriveCustomer, isBadTag, payState, worstPayState, worstStatus, type CustomerStatus, type PayState } from './domain/status.js';
@@ -546,6 +546,8 @@ export interface PromiseCycleOverlay {
     promisedAmountPoisha: number;
     paidTowardsPoisha: number;
     createdBy: string;
+    /** 1.64.0: the promise's owner (the customer's assignee then); absent on cycles stored before 1.64.0. */
+    ownerId?: string;
   };
 }
 
@@ -564,14 +566,38 @@ export async function setPromiseCycle(customerId: string, cycle: PromiseCycleOve
  * 1.54.0 (FR-PRM-007): the customer's cached ERP payments that count (not removed, not paid to a returned invoice,
  * FR-CUS-024) and the ids of its returned invoices (so field collections on them can be left out too).
  */
-export async function countedErpPayments(customerId: string): Promise<{ payments: { date: string; amountPoisha: number; erpPlanId: string | null }[]; returnedPlanIds: string[] }> {
-  if (!isOid(customerId)) return { payments: [], returnedPlanIds: [] };
-  const c = (await CustomerModel.findById(customerId).select({ recentPayments: 1, 'returnedPlans.erpPlanId': 1 }).lean()) as Doc | null;
+export interface CountedErpPayment {
+  date: string;
+  amountPoisha: number;
+  erpPlanId: string | null;
+  // 1.64.0 (FR-PRM-009): what the promise history shows next to each payment.
+  erpPaymentId: string;
+  receiptNo: string | null;
+  source: 'office' | 'field';
+  idempotencyKey: string | null;
+  /** The ERP referrer employee (collector_employee_id) and its name; null when the payment has none (ADR-049). */
+  referrerEmployeeId: string | null;
+  referrerName: string | null;
+}
+
+export async function countedErpPayments(customerId: string): Promise<{ payments: CountedErpPayment[]; returnedPlanIds: string[]; erpFetchedAt: Date | null }> {
+  if (!isOid(customerId)) return { payments: [], returnedPlanIds: [], erpFetchedAt: null };
+  const c = (await CustomerModel.findById(customerId).select({ recentPayments: 1, 'returnedPlans.erpPlanId': 1, erpFetchedAt: 1 }).lean()) as Doc | null;
   const returned = returnedIdSet(c?.returnedPlans);
   const payments = ((c?.recentPayments ?? []) as LooseObject[])
     .filter((p) => !p.reversed && !isReturnedPayment(p, returned) && typeof p.date === 'string')
-    .map((p) => ({ date: p.date as string, amountPoisha: (p.amountPoisha as number) ?? 0, erpPlanId: (p.erpPlanId as string | undefined) ?? null }));
-  return { payments, returnedPlanIds: [...returned] };
+    .map((p) => ({
+      date: p.date as string,
+      amountPoisha: (p.amountPoisha as number) ?? 0,
+      erpPlanId: (p.erpPlanId as string | undefined) ?? null,
+      erpPaymentId: String(p.erpPaymentId ?? ''),
+      receiptNo: (p.receiptNo as string | undefined) || null,
+      source: p.source === 'field' ? ('field' as const) : ('office' as const),
+      idempotencyKey: (p.idempotencyKey as string | undefined) ?? null,
+      referrerEmployeeId: (p.collectorEmployeeId as string | undefined) ?? null,
+      referrerName: p.collectorEmployeeId ? ((p.referrerName as string | undefined) ?? (p.collectorName as string | undefined) ?? null) : null,
+    }));
+  return { payments, returnedPlanIds: [...returned], erpFetchedAt: (c?.erpFetchedAt as Date | undefined) ?? null };
 }
 
 export async function setOpenPromiseDates(customerId: string, dates: string[]): Promise<void> {
@@ -725,7 +751,7 @@ function phonesView(c: Doc) {
 }
 
 /** 1.54.0 (FR-PRM-007): the stored cycle as the API shows it, with today's days since the break and this month's counters. */
-function promiseCycleView(c: Doc, x: ListExtras, date: string, nameOf: (id: string) => string) {
+function promiseCycleView(c: Doc, x: ListExtras, date: string, nameOf: (id: string) => string, codeOf: (id: string) => string | null) {
   const cy = c.fos?.promiseCycle as PromiseCycleOverlay | null | undefined;
   const m = x.monthPromises;
   const month = { month: date.slice(0, 7), made: m?.made ?? 0, kept: m?.keptFull ?? 0, partial: m?.partial ?? 0, broken: m?.broken ?? 0 };
@@ -737,7 +763,16 @@ function promiseCycleView(c: Doc, x: ListExtras, date: string, nameOf: (id: stri
     daysSinceBroken: cy.brokenDate ? Math.max(0, diffDays(cy.brokenDate, date)) : null,
     breakCount: cy.breakCount ?? 0,
     paidAfterLatestPromise: !!cy.paidAfterLatestPromise,
-    latest: cy.latest ? { ...cy.latest, createdByName: nameOf(cy.latest.createdBy) } : null,
+    // 1.64.0 (FR-PRM-009): who made the latest promise with their branch code, and its owner (the assignee then;
+    // null on cycles stored before 1.64.0 until they are recomputed). This, not `openPromise`, names who promised.
+    latest: cy.latest
+      ? {
+          ...cy.latest,
+          createdByName: nameOf(cy.latest.createdBy),
+          maker: { id: cy.latest.createdBy, name: nameOf(cy.latest.createdBy), branchCode: codeOf(cy.latest.createdBy) },
+          owner: cy.latest.ownerId ? { id: cy.latest.ownerId, name: nameOf(cy.latest.ownerId), branchCode: codeOf(cy.latest.ownerId) } : null,
+        }
+      : null,
     month,
   };
 }
@@ -745,12 +780,14 @@ function promiseCycleView(c: Doc, x: ListExtras, date: string, nameOf: (id: stri
 async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
   const ids = rows.map((r) => r._id.toHexString());
   const date = today();
-  const cycleBy = rows.map((r) => (r.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.latest?.createdBy).filter(Boolean);
-  const assignees = await getUsers([...rows.map((r) => r.fos?.assigneeId).filter(Boolean), ...cycleBy]);
+  const cycles = rows.map((r) => (r.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.latest);
+  const cycleBy = cycles.flatMap((l) => (l ? [l.createdBy, l.ownerId] : [])).filter((v): v is string => !!v);
+  const [assignees, cycleCodes] = await Promise.all([getUsers([...rows.map((r) => r.fos?.assigneeId).filter(Boolean), ...cycleBy]), branchCodesOf(cycleBy)]);
   const nameOf = (id: string) => {
     const u = assignees.get(id);
     return u ? u.name.en || u.name.bn : '';
   };
+  const codeOf = (id: string) => cycleCodes.get(id) ?? null;
   const branches = await getBranches([...new Set(rows.map((r) => r.branchId).filter(Boolean) as string[])]);
   const extras = new Map<string, ListExtras>();
   for (const e of enrichers) {
@@ -784,7 +821,7 @@ async function listItems(rows: Doc[], user: AuthUser, near: LatLng | null) {
       ...returnedMarkerOf(c),
       activity: monthActivity(c, x, date),
       // 1.54.0 (FR-PRM-007, ADR-072)
-      promiseCycle: promiseCycleView(c, x, date, nameOf),
+      promiseCycle: promiseCycleView(c, x, date, nameOf, codeOf),
       tag: tagView(c),
       openPromise: x.openPromise ?? null,
       lastVisitAt: x.lastVisitAt ?? null,

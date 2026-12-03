@@ -1,11 +1,20 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.63.0
+  version: 1.64.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.64.0 (additive; FR-PRM-009, FR-PRM-001, owner complaint 2026-12-03): who promised, and promise history with who
+    paid. `CustomerPromiseCycle.latest` adds `maker` and `owner` (`PersonRef` = id, name, branchCode); clients name
+    "promised by" from `promiseCycle.latest.maker`, not from `openPromise` (the earliest-dated open promise, which can
+    be an older promise on another invoice). `Promise` (so the sync `promise` item, `openPromise`, `recentPromises`)
+    and `PromiseListItem` add `maker`. New GET /customers/{id}/promise-history: every promise of the customer, newest
+    first, paged, with `maker`, `owner` and `outcome` (`collections` with their `collector`, `erpPayments` with the
+    FOS `collector` and the ERP `registeredBy` employee) and `months` (counters of every month). Behaviour fix: a new
+    promise without an invoice supersedes every open promise of the customer, and one with an invoice also supersedes
+    open promises without one (before: exact invoice match only).
     1.62.0 (additive; FR-INB-004, FR-PRM-008, FR-HR-012, FR-REP-012; staff-app admin tab overhaul): attention, targets
     and staff activity. InboxItem adds `typeLabel` (bn/en) and `context` (customer, staff with branch code, amount,
     date, breakCount); a broken promise's summary names the customer, amount, date and how often they broke.
@@ -1963,10 +1972,48 @@ paths:
         The broken promise keeps its status; the new one is an ordinary promise with `attempt` = previous attempt + 1.
         422 BUSINESS_RULE `PROMISE_FOLLOW_UP_INVALID` (details.reason NOT_FOUND | OTHER_CUSTOMER | NOT_BROKEN) when it
         cannot be linked. A promise made from admin-web (web client) is audited (`promise.created`).
+        Supersede (FR-PRM-001): the new promise supersedes the customer's open promises on the same invoice. Since 1.64.0
+        a promise without an invoice (`erpPlanId` absent and the customer has no single active invoice) covers every
+        invoice, as in evaluation: it supersedes every open promise of the customer, and a promise on an invoice also
+        supersedes open promises without one.
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PromiseCreate' } } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Promise' } } } }
         '422': { $ref: '#/components/responses/Problem' }
+  /customers/{id}/promise-history:
+    get:
+      tags: [promises]
+      operationId: customerPromiseHistory
+      description: |
+        Added in 1.64.0 (FR-PRM-009). Permission promise.view. Every promise of one customer (all statuses, all months),
+        newest made first, paged with `limit` (default 25, max 100) / `cursor`. 404 NOT_FOUND when the customer is not in
+        the caller's customer scope (as GET /customers/{id}); the promise read scope also applies.
+        Each item is a `PromiseListItem` (with `maker` and `owner`, each "name · branch code") plus `outcome`: the field
+        collections and the counted ERP payments of the promise's window — from the day it was made to the day it was
+        closed (kept, broken, superseded, cancelled; today while open), on its invoice (a promise or payment without an
+        invoice matches any, as in evaluation). Voided / refunded collections and removed or returned-invoice ERP payments
+        are left out. ERP payments come from the customer's cached recent payments (`erpFetchedAt`; the ERP sends the
+        latest 20), so an old promise may show only its field collections. `outcome` is shown, never summed into a
+        balance; `paidTowardsPoisha` stays the figure the promise was judged on.
+        `months`: counters of every Dhaka month a promise of the customer was made or fell due in, newest first (same
+        rules as `promiseCycle.month`). Filters `createdBy` (who made it) and `from` / `to` (promised date, inclusive)
+        narrow `items` only; `months` always covers the whole history.
+      parameters: [ { $ref: '#/components/parameters/Id' }, { name: createdBy, in: query, schema: { type: string } }, { name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor, months, erpFetchedAt]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/PromiseHistoryItem' } }
+                  nextCursor: { type: [string, 'null'] }
+                  months: { type: array, items: { $ref: '#/components/schemas/PromiseMonthCounters' } }
+                  erpFetchedAt: { type: [string, 'null'], format: date-time, description: 'When the ERP payments shown were read from the ERP' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /promises/{id}/cancel:
     post:
       tags: [promises]
@@ -3808,6 +3855,14 @@ components:
             circuit: { type: string, enum: [closed, open, half_open] }
             lastSuccessAt: { type: [string, 'null'] }
             lagSec: { type: [number, 'null'] }
+    PersonRef:
+      type: object
+      description: 'Added in 1.64.0 (FR-PRM-009). A user as one line, "Karim · BRL01": display name (en, else bn; empty when the user is gone) and home branch code'
+      required: [id, name, branchCode]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        branchCode: { type: [string, 'null'] }
     StaffRef:
       type: object
       description: 'A staff member as lists show them, "Karim · BRL01" (1.62.0)'
@@ -4280,7 +4335,7 @@ components:
         daysOverdue: { type: integer }
         badges: { type: array, items: { $ref: '#/components/schemas/CustomerStatus' } }
         tag: { $ref: '#/components/schemas/Tag' }
-        openPromise: { oneOf: [ { $ref: '#/components/schemas/Promise' }, { type: 'null' } ], description: 'The open promise with the earliest date. Since 1.44.0 it carries `createdByName` / `ownerName` here too, so the home list can say "promised by <name>"' }
+        openPromise: { oneOf: [ { $ref: '#/components/schemas/Promise' }, { type: 'null' } ], description: 'The open promise with the earliest date. Since 1.44.0 it carries `createdByName` / `ownerName` here too. Since 1.64.0: to say "promised by", use `promiseCycle.latest.maker` (the newest promise); this one can be an older promise on another invoice' }
         lastVisitAt: { type: [string, 'null'], format: date-time }
         lastVisitByName: { type: [string, 'null'], description: 'Added in 1.44.0 (FR-CUS-021). Display name of who made the visit at `lastVisitAt` (any month); null when there is none' }
         pendingFieldPoisha: { type: integer, description: 'Field collections not yet posted to ERP' }
@@ -4359,6 +4414,8 @@ components:
                 paidTowardsPoisha: { type: integer, description: 'ERP money counted towards it (as on Promise)' }
                 createdBy: { type: string }
                 createdByName: { type: string }
+                maker: { $ref: '#/components/schemas/PersonRef', description: 'Added in 1.64.0 (FR-PRM-009). Who made the latest promise, with branch code. This is "promised by" for the customer (the newest promise, whoever made it: staff or office)' }
+                owner: { oneOf: [ { $ref: '#/components/schemas/PersonRef' }, { type: 'null' } ], description: 'Added in 1.64.0. The promise''s owner (the customer''s assignee when it was made); show it when it differs from `maker`. null on a cycle stored before 1.64.0 (until the 1.64.0 migration recomputed it)' }
         month:
           type: object
           description: Promises of the current Asia/Dhaka month. Unlike `activity.promisesKept`, fully kept and partially kept are apart
@@ -5014,6 +5071,7 @@ components:
             ownerName: { type: string, description: 'Display name of ownerId, the customer''s assignee (1.31.0)' }
             createdBy: { type: string, description: 'The staff member who made the promise (1.31.0); equals ownerId on promises older than 1.31.0' }
             createdByName: { type: string, description: 'Display name of createdBy (1.31.0, FR-ACT-002)' }
+            maker: { $ref: '#/components/schemas/PersonRef', description: 'Added in 1.64.0 (FR-PRM-009). Who made the promise (createdBy) with name and home branch code' }
             status: { $ref: '#/components/schemas/PromiseStatus' }
             paidTowardsPoisha: { type: integer }
             createdAt: { type: string }
@@ -5040,6 +5098,71 @@ components:
         - $ref: '#/components/schemas/Promise'
         - type: object
           properties: { customer: { type: object, properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string }, breakCount: { type: integer, description: 'The customer''s broken or partly kept promises, all time (1.62.0)' } } }, owner: { type: object, properties: { id: { type: string }, name: { type: string }, branchCode: { type: [string, 'null'], description: 'Home branch code (1.62.0)' } } } }
+    PromiseMonthCounters:
+      type: object
+      description: 'Added in 1.64.0 (FR-PRM-009). One Dhaka month of a customer''s promises: `made` = created in it (cancelled not counted); `kept` / `partial` / `broken` = due in it and ended that way'
+      required: [month, made, kept, partial, broken]
+      properties:
+        month: { type: string, example: '2026-11' }
+        made: { type: integer }
+        kept: { type: integer }
+        partial: { type: integer }
+        broken: { type: integer }
+    PromiseHistoryItem:
+      description: 'Added in 1.64.0 (FR-PRM-009). A promise of GET /customers/{id}/promise-history: the list item plus who paid towards it'
+      allOf:
+        - $ref: '#/components/schemas/PromiseListItem'
+        - type: object
+          required: [outcome]
+          properties:
+            outcome:
+              type: object
+              required: [collections, erpPayments]
+              properties:
+                collections:
+                  type: array
+                  description: Field collections of the window, oldest first
+                  items:
+                    type: object
+                    required: [id, amountPoisha, at, date, status, inErp, collector]
+                    properties:
+                      id: { type: string }
+                      amountPoisha: { type: integer }
+                      at: { type: string, format: date-time, description: recordedAt }
+                      date: { type: string, format: date, description: Dhaka business date }
+                      status: { $ref: '#/components/schemas/CollectionStatus' }
+                      inErp: { type: boolean, description: 'posted or resolved_posted; otherwise show "pending in ERP"' }
+                      collector: { $ref: '#/components/schemas/PersonRef' }
+                erpPayments:
+                  type: array
+                  description: Counted ERP payments of the window (from the cached recent payments)
+                  items:
+                    type: object
+                    required: [id, amountPoisha, date, source, fieldCollectionId, collector, registeredBy]
+                    properties:
+                      id: { type: string, description: ERP payment id }
+                      amountPoisha: { type: integer }
+                      date: { type: string, format: date }
+                      receiptNo: { type: [string, 'null'] }
+                      source: { type: string, enum: [field, office] }
+                      fieldCollectionId: { type: [string, 'null'], description: 'The FOS field collection this payment posted (matched by ERP payment id or idempotency key); null for an office payment' }
+                      collector: { oneOf: [ { $ref: '#/components/schemas/PersonRef' }, { type: 'null' } ], description: 'Who collected it in the field (the matched collection''s collector); null for an office payment' }
+                      registeredBy:
+                        description: |
+                          The ERP employee on the payment: the ERP field API sends the payment's referrer employee
+                          (`collector_employee_id` / `collector_name`), not the ERP user who entered it (ASSUMPTION E-42,
+                          erp-integration-spec §9). `userId`, `employeeCode` and `branchCode` are filled when a FOS user is
+                          linked to that ERP employee. null when the payment names no employee (field payment posted by name, ADR-049).
+                        oneOf:
+                          - type: 'null'
+                          - type: object
+                            required: [name, employeeCode, erpEmployeeId, userId, branchCode]
+                            properties:
+                              name: { type: string }
+                              employeeCode: { type: [string, 'null'] }
+                              erpEmployeeId: { type: [string, 'null'] }
+                              userId: { type: [string, 'null'] }
+                              branchCode: { type: [string, 'null'] }
     OwnLocationProposal:
       type: object
       description: A pin proposal as seen by the staff member who made it (1.7.0)

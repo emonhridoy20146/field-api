@@ -12,7 +12,7 @@ import * as s from './service.js';
 export const manifest: ModuleManifest = {
   name: 'promises',
   version: '1.0.0',
-  description: 'Promise-to-pay with supersede, reminders, nightly evaluation and customer promise cycles (FR-PRM-001..003, FR-PRM-007)',
+  description: 'Promise-to-pay with supersede, reminders, nightly evaluation and customer promise cycles and history (FR-PRM-001..003, FR-PRM-007, FR-PRM-009)',
   featureFlag: { key: 'module.promises', default: false, description: 'Promises to pay', owner: 'field-api' },
   dependsOn: ['settings', 'users', 'customers', 'collections', 'handovers', 'audit', 'inbox'],
   // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
@@ -80,6 +80,9 @@ export const manifest: ModuleManifest = {
     // 1.54.0 (FR-PRM-007, ADR-072): every customer with a promise gets its cycle once; changed customers go through
     // the change feed so phones receive `promiseCycle` as ordinary deltas (no resync floor).
     { id: '20261130-0003-promise-cycle-backfill', up: async () => void (await s.recomputeAllCycles()) },
+    // 1.64.0 (FR-PRM-009): stored cycles get the latest promise's owner (`promiseCycle.latest.owner`); changed
+    // customers reach phones through the change feed as ordinary deltas.
+    { id: '20261203-0002-promise-cycle-owner', up: async () => void (await s.recomputeAllCycles()) },
   ],
   init() {
     const bus = ctx().bus;

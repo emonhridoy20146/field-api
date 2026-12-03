@@ -17,5 +17,9 @@ export const promiseRoutes = defineRoutes((r) => {
     reply.code(res.statusCode);
     return res.body;
   });
+  // 1.64.0 (FR-PRM-009): a customer's whole promise history with who made each promise and who paid towards it.
+  r.get('/customers/:id/promise-history', { access: perm('promise.view') }, async (req) =>
+    s.history(requireUser(req), (req.params as { id: string }).id, parse(z.object({ createdBy: z.string().max(64).optional(), from: day.optional(), to: day.optional(), limit: z.coerce.number().int().min(1).max(100).default(25), cursor: z.string().max(200).optional() }), req.query)),
+  );
   r.post('/promises/:id/cancel', { access: perm('promise.create') }, async (req) => s.cancel(requireUser(req), (req.params as { id: string }).id, parse(z.object({ reason: z.string().trim().min(5).max(500) }), req.body).reason));
 });
