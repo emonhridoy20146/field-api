@@ -13,6 +13,10 @@ export const manifest: ModuleManifest = {
   description: 'Cash on hand, limits, final deposits that send collections to the ERP, end-of-day closing (FR-CASH-*)',
   featureFlag: { key: 'module.cash', default: false, description: 'Cash on hand and deposits', owner: 'field-api' },
   dependsOn: ['audit', 'settings', 'users', 'collections', 'handovers', 'promises'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'cash.deposit.recorded', entity: 'deposit', group: 'money', label: { en: 'Cash deposited', bn: 'নগদ জমা' } },
+  ],
   permissions: [
     { key: 'cash.view', description: { en: 'View cash positions (own only for FS)', bn: 'হাতে নগদ দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     { key: 'cash.deposit.record', description: { en: 'Record a deposit', bn: 'জমা রেকর্ড' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
@@ -23,8 +27,8 @@ export const manifest: ModuleManifest = {
   routes: cashRoutes,
   events: { emits: ['cash.deposit.recorded', 'cash.deposit.verified', 'cash.deposit.rejected', 'cash.deposit.deleted', 'cash.limit_reached'], consumes: ['collection.received'] },
   settings: [
-    { key: 'cash.limitPoisha', type: 'int', default: 5_000_000, branchOverridable: true, exposeToApp: true, description: 'FR-CASH-002 default limit (50,000 BDT); OD confirmation pending' },
-    { key: 'cash.limitMode', type: 'enum', enum: ['warn', 'block'], default: 'warn', branchOverridable: true, exposeToApp: true, description: 'App behaviour at 100 % (server never rejects collections)' },
+    { key: 'cash.limitPoisha', label: { en: 'Cash in hand limit', bn: 'হাতে নগদের সীমা' }, help: { en: 'Most cash a staff member should hold before depositing.', bn: 'জমা দেওয়ার আগে একজন স্টাফ সর্বোচ্চ কত নগদ রাখতে পারে।' }, group: 'collections', unit: 'poisha', min: 0, type: 'int', default: 5_000_000, branchOverridable: true, exposeToApp: true, description: 'FR-CASH-002 default limit (50,000 BDT); OD confirmation pending' },
+    { key: 'cash.limitMode', label: { en: 'At the cash limit', bn: 'নগদ সীমায় পৌঁছালে' }, help: { en: 'Warn the staff member, or block new cash collections in the app.', bn: 'স্টাফকে সতর্ক করা, নাকি অ্যাপে নতুন নগদ কালেকশন বন্ধ।' }, group: 'collections', optionLabels: { warn: { en: 'Warn', bn: 'সতর্ক' }, block: { en: 'Block', bn: 'বন্ধ' } }, type: 'enum', enum: ['warn', 'block'], default: 'warn', branchOverridable: true, exposeToApp: true, description: 'App behaviour at 100 % (server never rejects collections)' },
   ],
   inboxTypes: [{ type: 'cash.over_limit', severity: 'high' }, { type: 'cash.deposit.pending', severity: 'medium' }],
   notificationTypes: [{ type: 'cash.limit_reached' }, { type: 'cash.deposit.decided' }, { type: 'cash.deposit.deleted' }],

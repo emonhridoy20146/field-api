@@ -1,11 +1,19 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.60.1
+  version: 1.61.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.61.0 (additive; FR-SET-004, FR-AUD-005, FR-USER-004, NFR-PERF-005; staff-app admin tab overhaul): readable admin
+    catalogs and staff directory. GET /settings/catalog (every setting the caller may read with bn/en label and help,
+    group, unit, bounds, option labels, value in force and that value in words). GET /audit/catalog (bn/en label and
+    group of every audit action code); GET /audit takes `group`; AuditEntry adds `label`, `group`, `target {type, id,
+    name, code}`, `actor.branchCode` and a one-line `summary`. GET /users/directory (user.view, scoped, `since`, ETag /
+    304): everyone in scope with home branch code. User adds `homeBranch {id, code, name}` (GET/POST/PATCH /users);
+    LatestLocation and TrackingStatusRow add `branchCode`. Responses with an ETag answer 304 to a matching
+    If-None-Match.
     1.59.0 (additive; FR-HR-001..006, ADR-077, owner request 2026-11-30): ERP HR attendance v2 + payroll v2, all behind
     the new setting `erp.hrSync` (default off: nothing changes). New tag `hr`: GET /hr/me/attendance and
     GET /hr/users/{id}/attendance (ERP day results and month summary, `source` erp | local fallback), GET
@@ -409,6 +417,30 @@ paths:
         '201': { description: Created, content: { application/json: { schema: { type: object, properties: { user: { $ref: '#/components/schemas/User' }, temporaryPassword: { type: string } } } } } }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /users/directory:
+    get:
+      tags: [users]
+      operationId: userDirectory
+      description: |
+        Added in 1.61.0 (FR-USER-004). user.view; branch scope like GET /users (super admin and area manager: every
+        branch). Everyone in scope, active or not, in one answer (no paging; up to 5000), for showing names as
+        "Karim · B-03" without paging through /users. `since` (date-time) = only users changed after it (use the
+        previous `serverTime`); a deactivated user comes back with `active: false`. Sends an ETag; a matching
+        If-None-Match is answered 304 with no body. A `branchId` outside the caller's scope is 404.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/UserDirectory' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /users/{id}:
     parameters: [ { $ref: '#/components/parameters/Id' } ]
     get:
@@ -630,6 +662,24 @@ paths:
                 reason: { type: string }
       responses:
         '200': { description: OK }
+  /settings/catalog:
+    get:
+      tags: [system]
+      operationId: getSettingsCatalog
+      description: |
+        Added in 1.61.0 (FR-SET-004). Same caller rules as GET /settings: with settings.manage every setting, else only the
+        ones sent to the app. Each item has what an admin reads instead of the raw key: bn/en `label` and `help`, `group`
+        (ordered `groups` list), `unit`, shown bounds, option labels, the value in force for the branch (`branchId`, else
+        the caller's home branch; super admin / area manager without one: global) and `formatted` (that value in words,
+        e.g. "৳50,000", "30 min", "On"). `source`: default | global | branch. A `sensitive` value is hidden (null,
+        formatted "Hidden") from callers without settings.manage. Read-only; changes still go through PATCH /settings.
+        A `branchId` outside the caller's scope is 404.
+      parameters: [ { $ref: '#/components/parameters/BranchId' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SettingsCatalog' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /feature-flags/effective:
     get:
       tags: [flags]
@@ -2922,6 +2972,7 @@ paths:
         - { $ref: '#/components/parameters/BranchId' }
         - { name: actorId, in: query, schema: { type: string } }
         - { name: action, in: query, schema: { type: string } }
+        - { name: group, in: query, schema: { type: string, maxLength: 40 }, description: 'Added in 1.61.0. A group key of GET /audit/catalog; `other` = codes the catalog does not name' }
         - { name: entity, in: query, schema: { type: string } }
         - { name: entityId, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { anyOf: [ { type: string, format: date-time }, { type: string, format: date } ] }, description: 'Inclusive. A date-time, or (1.48.0) an Asia/Dhaka business date = from 00:00 Dhaka' }
@@ -2931,6 +2982,18 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }, nextCursor: { type: [string, 'null'] } } } } } }
         '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /audit/catalog:
+    get:
+      tags: [audit]
+      operationId: getAuditCatalog
+      description: |
+        Added in 1.61.0 (FR-AUD-005). audit.view. Every audit action code the modules write, with bn/en `label`, `group`,
+        `entity` and owning `module`, and the ordered `groups`. A code missing here (older entries) is shown by GET /audit
+        with a label made from the code and group `other`; clients never need to show a raw code.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/AuditCatalog' } } } }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
 
@@ -3561,6 +3624,34 @@ components:
         locale: { type: string, enum: [bn, en] }
         lastLoginAt: { type: [string, 'null'], format: date-time }
         version: { type: integer }
+        homeBranch: { oneOf: [ { $ref: '#/components/schemas/HomeBranch' }, { type: 'null' } ], description: 'Added in 1.61.0 on GET /users, GET/PATCH /users/{id} and POST /users: the first branch (attendance, cash, targets)' }
+    HomeBranch:
+      type: object
+      description: 'Added in 1.61.0 (FR-USER-004)'
+      required: [id, code, name]
+      properties:
+        id: { type: string }
+        code: { type: string, example: B-03 }
+        name: { $ref: '#/components/schemas/I18nText' }
+    UserDirectory:
+      type: object
+      description: 'Added in 1.61.0 (FR-USER-004)'
+      required: [items, serverTime]
+      properties:
+        serverTime: { type: string, format: date-time, description: 'Send as `since` next time' }
+        items: { type: array, items: { $ref: '#/components/schemas/UserDirectoryRow' } }
+    UserDirectoryRow:
+      type: object
+      required: [id, name, employeeCode, role, active, homeBranch, branchCodes, updatedAt]
+      properties:
+        id: { type: string }
+        name: { $ref: '#/components/schemas/I18nText' }
+        employeeCode: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        active: { type: boolean }
+        homeBranch: { oneOf: [ { $ref: '#/components/schemas/HomeBranch' }, { type: 'null' } ] }
+        branchCodes: { type: array, items: { type: string }, description: 'Codes of every branch, home first' }
+        updatedAt: { type: string, format: date-time }
     UserCreate:
       type: object
       required: [name, phone, role, branchIds, employeeCode]
@@ -4912,6 +5003,7 @@ components:
         userId: { type: string }
         name: { type: string }
         branchId: { type: [string, 'null'] }
+        branchCode: { type: [string, 'null'], description: 'Added in 1.61.0: home branch code' }
         state: { $ref: '#/components/schemas/TrackingState' }
         onBreak: { type: boolean }
         lastPointAt: { type: [string, 'null'], format: date-time }
@@ -5058,7 +5150,7 @@ components:
       properties: { fastSec: { type: integer, default: 15 }, slowSec: { type: integer, default: 45 }, stillSec: { type: integer, default: 180 }, distanceFilterM: { type: integer, default: 25 }, maxAccuracyM: { type: integer, default: 50 } }
     LatestLocation:
       type: object
-      properties: { userId: { type: string }, name: { type: string }, lat: { type: number }, lng: { type: number }, accuracyM: { type: number }, recordedAt: { type: string }, freshness: { type: string, enum: [fresh, stale, lost] }, battery: { type: number }, onBreak: { type: boolean }, mock: { type: boolean }, activity: { type: string }, todayVisits: { type: integer }, todayCollectedPoisha: { type: integer }, trackingProvider: { type: string, enum: [free, paid], description: 'From the last heartbeat (1.5.0)' }, trackingProviderFallback: { type: boolean }, source: { type: string, enum: [track, attendance], description: 'Added in 1.22.0. attendance = no tracked point yet today: the position of the last attendance event (work-in), ADR-041' }, lowAccuracy: { type: boolean, description: 'Added in 1.22.0. Less accurate than location.maxAccuracyM (indoors); draw as approximate' } }
+      properties: { userId: { type: string }, name: { type: string }, branchCode: { type: [string, 'null'], description: 'Added in 1.61.0: home branch code, shown as "Karim · B-03"' }, lat: { type: number }, lng: { type: number }, accuracyM: { type: number }, recordedAt: { type: string }, freshness: { type: string, enum: [fresh, stale, lost] }, battery: { type: number }, onBreak: { type: boolean }, mock: { type: boolean }, activity: { type: string }, todayVisits: { type: integer }, todayCollectedPoisha: { type: integer }, trackingProvider: { type: string, enum: [free, paid], description: 'From the last heartbeat (1.5.0)' }, trackingProviderFallback: { type: boolean }, source: { type: string, enum: [track, attendance], description: 'Added in 1.22.0. attendance = no tracked point yet today: the position of the last attendance event (work-in), ADR-041' }, lowAccuracy: { type: boolean, description: 'Added in 1.22.0. Less accurate than location.maxAccuracyM (indoors); draw as approximate' } }
     Stop:
       type: object
       properties: { start: { type: string }, end: { type: string }, dwellMin: { type: integer }, lat: { type: number }, lng: { type: number }, customerId: { type: [string, 'null'] }, customerName: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'] }, visitId: { type: [string, 'null'] } }
@@ -5729,4 +5821,85 @@ components:
               collector: { type: [object, 'null'], properties: { id: { type: string }, name: { type: string } } }
     AuditEntry:
       type: object
-      properties: { id: { type: string }, at: { type: string }, actor: { type: object, properties: { id: { type: string }, name: { type: string }, role: { type: string } } }, action: { type: string, example: rbac.override.set }, entity: { type: string }, entityId: { type: string }, branchId: { type: string }, before: { type: object, additionalProperties: true }, after: { type: object, additionalProperties: true }, reason: { type: string }, ip: { type: string }, deviceId: { type: string }, requestId: { type: string } }
+      properties:
+        id: { type: string }
+        at: { type: string }
+        actor: { type: object, properties: { id: { type: string }, name: { type: string }, role: { type: string }, branchCode: { type: [string, 'null'], description: 'Added in 1.61.0: the actor''s home branch code' } } }
+        action: { type: string, example: rbac.override.set }
+        label: { allOf: [ { $ref: '#/components/schemas/I18nText' } ], description: 'Added in 1.61.0: the action in words (GET /audit/catalog; made from the code when not listed)' }
+        group: { type: string, description: 'Added in 1.61.0: catalog group key; `other` when not listed' }
+        entity: { type: string }
+        entityId: { type: string }
+        target: { $ref: '#/components/schemas/AuditTarget' }
+        summary: { allOf: [ { $ref: '#/components/schemas/I18nText' } ], description: 'Added in 1.61.0: one line, e.g. "Setting changed: Cash in hand limit: ৳50,000 → ৳60,000" or "Staff changed: Karim (FS014)"' }
+        branchId: { type: string }
+        before: { type: object, additionalProperties: true }
+        after: { type: object, additionalProperties: true }
+        reason: { type: string }
+        ip: { type: string }
+        deviceId: { type: string }
+        requestId: { type: string }
+    AuditTarget:
+      type: object
+      description: 'Added in 1.61.0 (FR-AUD-005). What the entry is about. `name` / `code` are filled for users (employee code), customers, branches and settings (the label; code = key), null otherwise or when the record is gone.'
+      required: [type, id, name, code]
+      properties:
+        type: { type: string, description: 'Same as entity' }
+        id: { type: string }
+        name: { oneOf: [ { $ref: '#/components/schemas/I18nText' }, { type: 'null' } ] }
+        code: { type: [string, 'null'] }
+    AuditCatalog:
+      type: object
+      description: 'Added in 1.61.0 (FR-AUD-005)'
+      required: [groups, actions]
+      properties:
+        groups: { type: array, items: { $ref: '#/components/schemas/CatalogGroup' } }
+        actions:
+          type: array
+          items:
+            type: object
+            required: [action, label, group, entity, module]
+            properties:
+              action: { type: string, example: settings.changed }
+              label: { $ref: '#/components/schemas/I18nText' }
+              group: { type: string }
+              entity: { type: string }
+              module: { type: string }
+    CatalogGroup:
+      type: object
+      required: [key, label]
+      properties:
+        key: { type: string }
+        label: { $ref: '#/components/schemas/I18nText' }
+    SettingsCatalog:
+      type: object
+      description: 'Added in 1.61.0 (FR-SET-004)'
+      required: [branchId, groups, items]
+      properties:
+        branchId: { type: [string, 'null'], description: 'The branch whose values are shown; null = global' }
+        groups: { type: array, items: { $ref: '#/components/schemas/CatalogGroup' }, description: 'Groups in display order (only those with items)' }
+        items: { type: array, items: { $ref: '#/components/schemas/SettingsCatalogItem' } }
+    SettingsCatalogItem:
+      type: object
+      required: [key, module, group, label, help, type, unit, min, max, options, branchOverridable, exposeToApp, sensitive, deprecated, value, formatted, default, defaultFormatted, source, updatedAt]
+      properties:
+        key: { type: string, example: cash.limitPoisha }
+        module: { type: string }
+        group: { type: string }
+        label: { $ref: '#/components/schemas/I18nText' }
+        help: { $ref: '#/components/schemas/I18nText' }
+        type: { type: string, enum: [int, number, string, bool, enum, json] }
+        unit: { type: [string, 'null'], enum: [min, h, d, s, m, km, km/h, poisha, count, fraction, null] }
+        min: { type: [number, 'null'] }
+        max: { type: [number, 'null'] }
+        options: { type: array, items: { type: object, required: [value, label], properties: { value: { type: string }, label: { $ref: '#/components/schemas/I18nText' } } } }
+        branchOverridable: { type: boolean }
+        exposeToApp: { type: boolean }
+        sensitive: { type: boolean }
+        deprecated: { type: boolean, description: 'No longer read; kept for old clients. Show greyed out or hide.' }
+        value: { description: 'Value in force (any JSON); null when sensitive and hidden' }
+        formatted: { $ref: '#/components/schemas/I18nText' }
+        default: { description: 'Manifest default (any JSON)' }
+        defaultFormatted: { $ref: '#/components/schemas/I18nText' }
+        source: { type: string, enum: [default, global, branch] }
+        updatedAt: { type: [string, 'null'], format: date-time }

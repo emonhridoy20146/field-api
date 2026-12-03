@@ -92,7 +92,8 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
     origin: opts.config.ADMIN_WEB_ORIGIN.split(','),
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposedHeaders: ['X-Request-Id', 'X-Server-Time', 'Retry-After'],
+    // ETag (1.61.0): admin-web may keep a copy and ask with If-None-Match.
+    exposedHeaders: ['X-Request-Id', 'X-Server-Time', 'Retry-After', 'ETag'],
     maxAge: 600,
   });
   await app.register(cookie);

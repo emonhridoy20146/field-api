@@ -4,6 +4,8 @@ import { ctx } from '../../core/context/index.js';
 import { canonicalJson } from '../../core/idempotency/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
+import { AUDIT_GROUPS, humanizeCode } from '../../core/module/catalog.js';
+import type { AuditActionDef, I18n } from '../../core/module/types.js';
 import { AuditLogModel } from './models/audit-log.model.js';
 
 const headSchema = new Schema({ _id: String, seq: Number, hash: String }, { collection: 'audit_head', versionKey: false });
@@ -102,6 +104,8 @@ export interface AuditQuery {
   branchId?: string;
   actorId?: string;
   action?: string;
+  /** 1.61.0: one of the catalog groups (`other` = codes the catalog does not name). */
+  group?: string;
   entity?: string;
   entityId?: string;
   from?: string;
@@ -110,12 +114,130 @@ export interface AuditQuery {
   cursor?: string;
 }
 
+// ---------------- 1.61.0 (FR-AUD-005): readable entries ----------------
+
+/** What an entry's target is called, from the module that owns that kind of record. */
+export interface AuditTargetInfo {
+  name: I18n | null;
+  code: string | null;
+}
+type TargetResolver = (ids: string[]) => Promise<Map<string, AuditTargetInfo>>;
+type ActorResolver = (ids: string[]) => Promise<Map<string, { branchCode: string | null }>>;
+type Summarizer = (e: { entityId: string; before: unknown; after: unknown }, target: AuditTargetInfo | null) => I18n | null;
+
+const targetResolvers = new Map<string, TargetResolver>();
+const summarizers = new Map<string, Summarizer>();
+let actorResolver: ActorResolver | null = null;
+
+/** Modules that own a kind of record (`entity`) say how it is named (users, branches, customers, settings). */
+export function registerAuditTargets(entity: string, resolve: TargetResolver): void {
+  targetResolvers.set(entity, resolve);
+}
+/** The users module tells the actor's home branch code. */
+export function registerAuditActors(resolve: ActorResolver): void {
+  actorResolver = resolve;
+}
+/** A module may phrase the summary of one of its actions (e.g. settings.changed: "Cash limit: ৳50,000 → ৳60,000"). */
+export function registerAuditSummary(action: string, summarize: Summarizer): void {
+  summarizers.set(action, summarize);
+}
+
+export interface AuditCatalogAction extends AuditActionDef {
+  module: string;
+}
+
+/** Every audit action the modules declare, and the groups (GET /audit/catalog). */
+export function catalog(): { groups: { key: string; label: I18n }[]; actions: AuditCatalogAction[] } {
+  const actions = ctx().manifests.flatMap((m) => (m.auditActions ?? []).map((a) => ({ ...a, module: m.name })));
+  actions.sort((a, b) => a.action.localeCompare(b.action));
+  return { groups: AUDIT_GROUPS, actions };
+}
+
+function actionIndex(): Map<string, AuditCatalogAction> {
+  return new Map(catalog().actions.map((a) => [a.action, a]));
+}
+
+/** A code nobody declared (older entries, tests) still reads as words, in the group `other`. */
+export function labelOf(action: string, index = actionIndex()): { label: I18n; group: string } {
+  const a = index.get(action);
+  if (a) return { label: a.label, group: a.group };
+  const h = humanizeCode(action);
+  return { label: { en: h, bn: h }, group: 'other' };
+}
+
+async function safely<T>(f: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await f();
+  } catch {
+    return fallback; // a name lookup never breaks the audit log
+  }
+}
+
+const nameText = (n: I18n | null, lang: 'en' | 'bn') => (n ? n[lang] || n.en || n.bn : '');
+
+type Row = { _id: { toHexString(): string }; at: Date; actorId?: string | null; actorName?: string | null; actorRole?: string | null; action: string; entity: string; entityId?: string | null; branchId?: string | null; before?: unknown; after?: unknown; reason?: string | null; ip?: string | null; deviceId?: string | null; requestId?: string | null };
+
+function phrase(r: Row, t: AuditTargetInfo | null): I18n | null {
+  const custom = summarizers.get(r.action);
+  if (!custom) return null;
+  try {
+    return custom({ entityId: r.entityId ?? '', before: r.before, after: r.after }, t);
+  } catch {
+    return null;
+  }
+}
+
+/** The API shape of entries, with label, group, target, actor branch code and a one-line summary. */
+export async function present(rows: Row[]) {
+  const index = actionIndex();
+  const byEntity = new Map<string, Set<string>>();
+  for (const r of rows) if (r.entityId) (byEntity.get(r.entity) ?? byEntity.set(r.entity, new Set()).get(r.entity)!).add(r.entityId);
+  const targets = new Map<string, Map<string, AuditTargetInfo>>();
+  for (const [entity, ids] of byEntity) {
+    const resolve = targetResolvers.get(entity);
+    if (resolve) targets.set(entity, await safely(() => resolve([...ids]), new Map()));
+  }
+  const actorIds = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
+  const actors = actorResolver && actorIds.length ? await safely(() => actorResolver!(actorIds), new Map()) : new Map<string, { branchCode: string | null }>();
+  return rows.map((r) => {
+    const { label, group } = labelOf(r.action, index);
+    const t = r.entityId ? (targets.get(r.entity)?.get(r.entityId) ?? null) : null;
+    const target = { type: r.entity, id: r.entityId ?? '', name: t?.name ?? null, code: t?.code ?? null };
+    const phrased = phrase(r, t);
+    const what = (lang: 'en' | 'bn') => [nameText(t?.name ?? null, lang), t?.code ? `(${t.code})` : ''].filter(Boolean).join(' ');
+    const summary = phrased ?? { en: [label.en, what('en')].filter(Boolean).join(': '), bn: [label.bn, what('bn')].filter(Boolean).join(': ') };
+    return {
+      id: r._id.toHexString(),
+      at: r.at.toISOString(),
+      actor: { id: r.actorId ?? '', name: r.actorName ?? '', role: r.actorRole ?? '', branchCode: r.actorId ? (actors.get(r.actorId)?.branchCode ?? null) : null },
+      action: r.action,
+      label,
+      group,
+      entity: r.entity,
+      entityId: r.entityId ?? '',
+      target,
+      summary,
+      branchId: r.branchId ?? '',
+      before: (r.before as Record<string, unknown> | null) ?? {},
+      after: (r.after as Record<string, unknown> | null) ?? {},
+      reason: r.reason ?? '',
+      ip: r.ip ?? '',
+      deviceId: r.deviceId ?? '',
+      requestId: r.requestId ?? '',
+    };
+  });
+}
+
 export async function list(user: AuthUser, q: AuditQuery) {
   const filter: Record<string, unknown> = {};
   if (!hasAllBranches(user)) Object.assign(filter, branchQuery(user, q.branchId));
   else if (q.branchId) filter.branchId = q.branchId;
   if (q.actorId) filter.actorId = q.actorId;
   if (q.action) filter.action = q.action.endsWith('*') ? { $regex: `^${q.action.slice(0, -1).replace(/[.]/g, '\\.')}` } : q.action;
+  if (q.group) {
+    const inGroup = catalog().actions.filter((a) => a.group === q.group).map((a) => a.action);
+    filter.$and = [...((filter.$and as unknown[]) ?? []), { action: q.group === 'other' ? { $nin: catalog().actions.map((a) => a.action) } : { $in: inGroup } }];
+  }
   if (q.entity) filter.entity = q.entity;
   if (q.entityId) filter.entityId = q.entityId;
   if (q.from || q.to) filter.at = { ...(q.from ? { $gte: new Date(q.from) } : {}), ...(q.to ? { $lte: new Date(q.to) } : {}) };
@@ -124,21 +246,7 @@ export async function list(user: AuthUser, q: AuditQuery) {
   const rows = await AuditLogModel.find(filter).sort({ seq: -1 }).limit(q.limit + 1).lean();
   const page = rows.slice(0, q.limit);
   return {
-    items: page.map((r) => ({
-      id: r._id.toHexString(),
-      at: r.at.toISOString(),
-      actor: { id: r.actorId ?? '', name: r.actorName ?? '', role: r.actorRole ?? '' },
-      action: r.action,
-      entity: r.entity,
-      entityId: r.entityId ?? '',
-      branchId: r.branchId ?? '',
-      before: (r.before as Record<string, unknown> | null) ?? {},
-      after: (r.after as Record<string, unknown> | null) ?? {},
-      reason: r.reason ?? '',
-      ip: r.ip ?? '',
-      deviceId: r.deviceId ?? '',
-      requestId: r.requestId ?? '',
-    })),
+    items: await present(page as unknown as Row[]),
     nextCursor: rows.length > q.limit ? encodeCursor({ seq: page[page.length - 1]!.seq }) : null,
   };
 }

@@ -9,6 +9,12 @@ export const manifest: ModuleManifest = {
   // New modules start OFF (CLAUDE.md §5).
   featureFlag: { key: 'module.targets', default: false, description: 'Daily targets', owner: 'field-api' },
   dependsOn: ['audit', 'users', 'branches', 'attendance'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'target.set', entity: 'target', group: 'targets', label: { en: 'Daily target set', bn: 'দৈনিক টার্গেট নির্ধারণ' } },
+    { action: 'target.cleared', entity: 'target', group: 'targets', label: { en: 'Daily target removed', bn: 'দৈনিক টার্গেট মুছে ফেলা' } },
+    { action: 'target.branch_set', entity: 'target', group: 'targets', label: { en: 'Branch daily target set', bn: 'শাখার দৈনিক টার্গেট নির্ধারণ' } },
+  ],
   permissions: [
     { key: 'target.view', description: { en: 'View daily targets in scope', bn: 'দৈনিক টার্গেট দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, viewer: true } },
     { key: 'target.manage', description: { en: 'Set daily targets for staff and branch defaults', bn: 'দৈনিক টার্গেট নির্ধারণ' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },

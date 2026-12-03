@@ -5,7 +5,8 @@ import { indexMigration } from '../../core/db/migrations.js';
 import { raiseResyncFloor } from '../../core/changefeed/index.js';
 import { registerSyncTargetResolver, type ErpCustomer } from '../erp-gateway/index.js';
 import { customerRoutes } from './routes.js';
-import { branchProposalsSnapshot, markMissing, recomputeAllDerived, proposalSyncLoad, refeedBranches, refeedTaggedCustomers, resolveSyncTarget, setAsideReturnedPlans, showReturnedPlans, syncLoad, syncSnapshot, upsertFromErp } from './service.js';
+import { registerAuditTargets } from '../audit/index.js';
+import { branchProposalsSnapshot, getCustomerRefs, markMissing, recomputeAllDerived, proposalSyncLoad, refeedBranches, refeedTaggedCustomers, resolveSyncTarget, setAsideReturnedPlans, showReturnedPlans, syncLoad, syncSnapshot, upsertFromErp } from './service.js';
 import { listBranches } from '../branches/index.js';
 
 export const manifest: ModuleManifest = {
@@ -14,6 +15,17 @@ export const manifest: ModuleManifest = {
   description: 'Customer read model from Laravel plus FOS overlay; status, bad suggestion, map, pin corrections and map pins (FR-CUS-*)',
   featureFlag: { key: 'module.customers', default: false, description: 'Customer list, detail, map', owner: 'field-api' },
   dependsOn: ['audit', 'settings', 'branches', 'users', 'erp-gateway'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'customer.location.proposed', entity: 'customer', group: 'customers', label: { en: 'Customer pin proposed', bn: 'কাস্টমার পিন প্রস্তাব' } },
+    { action: 'customer.location.auto_applied', entity: 'customer', group: 'customers', label: { en: 'Customer pin set by staff', bn: 'স্টাফ কাস্টমার পিন দিয়েছেন' } },
+    { action: 'customer.location.set', entity: 'customer', group: 'customers', label: { en: 'Customer pin set by office', bn: 'অফিস কাস্টমার পিন দিয়েছে' } },
+    { action: 'customer.location.cleared', entity: 'customer', group: 'customers', label: { en: 'Customer pin removed', bn: 'কাস্টমার পিন মুছে ফেলা' } },
+    { action: 'customer.location.approved', entity: 'customer', group: 'customers', label: { en: 'Customer pin approved', bn: 'কাস্টমার পিন অনুমোদন' } },
+    { action: 'customer.location.rejected', entity: 'customer', group: 'customers', label: { en: 'Customer pin rejected', bn: 'কাস্টমার পিন বাতিল' } },
+    { action: 'customer.phone.added', entity: 'customer', group: 'customers', label: { en: 'Customer phone added', bn: 'কাস্টমারের ফোন যোগ' } },
+    { action: 'customer.phone.removed', entity: 'customer', group: 'customers', label: { en: 'Customer phone removed', bn: 'কাস্টমারের ফোন মুছে ফেলা' } },
+  ],
   permissions: [
     { key: 'customer.view', description: { en: 'View customers in scope', bn: 'গ্রাহক দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     { key: 'customer.export', description: { en: 'Export customer lists', bn: 'গ্রাহক তালিকা এক্সপোর্ট' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
@@ -24,7 +36,7 @@ export const manifest: ModuleManifest = {
   routes: customerRoutes,
   settings: [
     {
-      key: 'customers.staffPinApproval',
+      key: 'customers.staffPinApproval', label: { en: 'Staff map pins need approval', bn: 'স্টাফের ম্যাপ পিনে অনুমোদন' }, help: { en: 'When a pin set by staff waits for a manager.', bn: 'স্টাফের দেওয়া পিন কখন ম্যানেজারের অনুমোদন লাগবে।' }, group: 'customers', optionLabels: { when_missing: { en: 'Only when moving a pin', bn: 'শুধু পিন সরালে' }, always: { en: 'Always', bn: 'সবসময়' } },
       type: 'enum',
       enum: ['when_missing', 'always'],
       default: 'when_missing',
@@ -33,7 +45,7 @@ export const manifest: ModuleManifest = {
       description: 'FR-CUS-011 / ADR-031: when_missing = a staff pin for a customer without a usable pin applies at once (moving a pin still needs approval); always = every staff pin waits for a manager',
     },
     {
-      key: 'customers.staffVisibility',
+      key: 'customers.staffVisibility', label: { en: 'Customers staff can see', bn: 'স্টাফ কোন কাস্টমার দেখবে' }, help: { en: 'Every customer of their branch, or only customers assigned to them.', bn: 'নিজ শাখার সব কাস্টমার, নাকি শুধু নিজের দায়িত্বের কাস্টমার।' }, group: 'customers', optionLabels: { branch: { en: 'Whole branch', bn: 'পুরো শাখা' }, assigned: { en: 'Only assigned', bn: 'শুধু নিজের' } },
       type: 'enum',
       enum: ['branch', 'assigned'],
       default: 'branch',
@@ -101,6 +113,8 @@ export const manifest: ModuleManifest = {
     bus.on('erp.customer.synced', async (p) => void (await upsertFromErp(p.customer as ErpCustomer, p.fetchedAt as Date, { nudge: !!p.nudge })));
     // 1.56.0: the admin's force sync of one branch / customer resolves ids and scope here (no import cycle).
     registerSyncTargetResolver(resolveSyncTarget);
+    // 1.61.0 (FR-AUD-005): audit entries name the customer.
+    registerAuditTargets('customer', async (ids) => new Map([...(await getCustomerRefs(ids))].map(([id, c]) => [id, { name: c.name, code: c.code || null }])));
     bus.on('erp.reconcile.completed', async (p) => void (await markMissing(p.erpBranchId as string, p.seenErpCustomerIds as string[])));
     // ADR-038: a staff member's devices get the customers of a branch they joined and drop those of one they left.
     bus.on('user.updated', async (p) => {

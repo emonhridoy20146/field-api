@@ -10,6 +10,10 @@ export const manifest: ModuleManifest = {
   core: true,
   description: 'Permission catalog, overrides and evaluation (FR-RBAC-*)',
   dependsOn: ['audit', 'users'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'rbac.override.set', entity: 'permission', group: 'security', label: { en: 'Permission changed', bn: 'অনুমতি পরিবর্তন' } },
+  ],
   permissions: [
     { key: 'rbac.view', description: { en: 'View roles, overrides, effective permissions', bn: 'অনুমতি দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
     { key: 'rbac.manage', description: { en: 'Change branch/user permission overrides', bn: 'অনুমতি পরিবর্তন' }, defaults: { super_admin: true }, neverFor: ['area_manager'] },

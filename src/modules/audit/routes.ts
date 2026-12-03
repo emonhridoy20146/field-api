@@ -18,6 +18,7 @@ const query = z
     branchId: z.string().optional(),
     actorId: z.string().optional(),
     action: z.string().optional(),
+    group: z.string().max(40).optional(),
     entity: z.string().optional(),
     entityId: z.string().optional(),
     from: bound('start').optional(),
@@ -29,4 +30,6 @@ const query = z
 
 export const auditRoutes = defineRoutes((r) => {
   r.get('/audit', { access: perm('audit.view') }, async (req) => service.list(requireUser(req), parse(query, req.query)));
+  // 1.61.0 (FR-AUD-005): labels and groups of every action code, so clients never show a raw code.
+  r.get('/audit/catalog', { access: perm('audit.view') }, async () => service.catalog());
 });

@@ -11,6 +11,13 @@ export const manifest: ModuleManifest = {
   // New modules start OFF (CLAUDE.md §5); the owner turns `module.prospects` on in admin → flags.
   featureFlag: { key: 'module.prospects', default: false, description: 'Possible customers (prospects)', owner: 'field-api' },
   dependsOn: ['audit', 'rbac', 'branches', 'customers'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'prospect.created', entity: 'prospect', group: 'fieldwork', label: { en: 'Prospect added', bn: 'সম্ভাব্য কাস্টমার যোগ' } },
+    { action: 'prospect.updated', entity: 'prospect', group: 'fieldwork', label: { en: 'Prospect changed', bn: 'সম্ভাব্য কাস্টমার পরিবর্তন' } },
+    { action: 'prospect.converted', entity: 'prospect', group: 'fieldwork', label: { en: 'Prospect became a customer', bn: 'সম্ভাব্য কাস্টমার কাস্টমার হয়েছে' } },
+    { action: 'prospect.reopened', entity: 'prospect', group: 'fieldwork', label: { en: 'Prospect reopened', bn: 'সম্ভাব্য কাস্টমার আবার খোলা' } },
+  ],
   permissions: [
     {
       key: 'prospect.create',

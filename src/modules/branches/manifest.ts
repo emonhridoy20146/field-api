@@ -3,7 +3,8 @@ import { ctx } from '../../core/context/index.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import type { ErpBranch } from '../erp-gateway/index.js';
 import { branchRoutes } from './routes.js';
-import { upsertFromErp } from './service.js';
+import { getBranches, upsertFromErp } from './service.js';
+import { registerAuditTargets } from '../audit/index.js';
 
 export const manifest: ModuleManifest = {
   name: 'branches',
@@ -11,6 +12,10 @@ export const manifest: ModuleManifest = {
   core: true,
   description: 'Branch mirror from Laravel plus FOS-only extras (FR-BR-001)',
   dependsOn: ['erp-gateway', 'audit'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'branch.location_set', entity: 'branch', group: 'system', label: { en: 'Branch location set', bn: 'শাখার অবস্থান নির্ধারণ' } },
+  ],
   permissions: [
     {
       key: 'branch.view',
@@ -28,5 +33,7 @@ export const manifest: ModuleManifest = {
   ],
   init() {
     ctx().bus.on('erp.branches.synced', async (p) => upsertFromErp(p.branches as ErpBranch[]));
+    // 1.61.0 (FR-AUD-005): audit entries name the branch.
+    registerAuditTargets('branch', async (ids) => new Map([...(await getBranches(ids))].map(([id, b]) => [id, { name: b.name, code: b.code }])));
   },
 };

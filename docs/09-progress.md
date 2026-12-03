@@ -30,6 +30,8 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | ERP HR attendance v2 + payroll v2: attendance sent to the ERP, ERP day results / summary / schedule / off-day plans / payslips / targets read back, webhooks (behind `erp.hrSync`, contract 1.59.0) | FR-HR-001..006 | ✅ API (ADR-077; ERP field names E-30..E-38 confirmed, OD-40 decided); staff-app + admin-web: ☐ |
 | Admin day override: status + reason on any past day or today, wins every count, staff notified, audited, forwarded to the ERP with `erpSync` (owner request 2026-12-02, contract 1.60.0) | FR-ATT-017 | ✅ API (ADR-079; OD-41 default; ERP E-39 assumption); admin-web + staff-app: ☐ |
 | Bootstrap `attendance_day` brings the caller's days since the 1st of the previous Dhaka month (past attendance on a new phone; owner report 2026-12-02, contract 1.60.1) | FR-SYNC-006, FR-ATT-015 | ✅ API; staff-app: nothing required |
+| Readable admin catalogs: settings with bn/en label, help, group, unit and value in words (`GET /settings/catalog`); audit action labels and groups (`GET /audit/catalog`), readable audit entries (label, target, actor branch code, summary); `pnpm check:catalog` (staff-app admin tab overhaul, contract 1.61.0) | FR-SET-004, FR-AUD-005 | ✅ API; staff-app + admin-web: ☐ |
+| Staff directory with branch codes (`GET /users/directory`, ETag/304), `User.homeBranch`, `branchCode` on live map / tracking / audit actor (contract 1.61.0) | FR-USER-004, NFR-PERF-005 | ✅ API; staff-app + admin-web: ☐ |
 | Assignments, areas, bulk assign | FR-ASG-* | ✅ API |
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |

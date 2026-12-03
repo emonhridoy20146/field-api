@@ -15,6 +15,22 @@ export const manifest: ModuleManifest = {
   description: 'Field collections: idempotent record, ERP posting via outbox, conflicts, void, resolve (FR-COL-*)',
   featureFlag: { key: 'module.collections', default: false, description: 'Field collections', owner: 'field-api' },
   dependsOn: ['audit', 'settings', 'branches', 'users', 'customers', 'erp-gateway', 'handovers'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'collection.received', entity: 'collection', group: 'money', label: { en: 'Collection received', bn: 'কালেকশন গ্রহণ' } },
+    { action: 'collection.edited', entity: 'collection', group: 'money', label: { en: 'Collection edited', bn: 'কালেকশন সম্পাদনা' } },
+    { action: 'collection.voided', entity: 'collection', group: 'money', label: { en: 'Collection voided', bn: 'কালেকশন বাতিল' } },
+    { action: 'collection.withdrawn', entity: 'collection', group: 'money', label: { en: 'Collection withdrawn by staff', bn: 'স্টাফ কালেকশন ফেরত নিয়েছেন' } },
+    { action: 'collection.posted', entity: 'collection', group: 'money', label: { en: 'Collection posted to ERP', bn: 'কালেকশন ERP-তে পোস্ট' } },
+    { action: 'collection.posting_failed', entity: 'collection', group: 'money', label: { en: 'Collection posting failed', bn: 'কালেকশন পোস্ট ব্যর্থ' } },
+    { action: 'collection.conflict', entity: 'collection', group: 'money', label: { en: 'Collection in conflict', bn: 'কালেকশনে সমস্যা' } },
+    { action: 'collection.reversed_in_erp', entity: 'collection', group: 'money', label: { en: 'Collection reversed in ERP', bn: 'ERP-তে কালেকশন ফেরত' } },
+    { action: 'collection.resolved.post_to_plan', entity: 'collection', group: 'money', label: { en: 'Conflict solved: posted to a plan', bn: 'সমস্যা সমাধান: প্ল্যানে পোস্ট' } },
+    { action: 'collection.resolved.post_as_advance', entity: 'collection', group: 'money', label: { en: 'Conflict solved: posted as advance', bn: 'সমস্যা সমাধান: অগ্রিম হিসেবে পোস্ট' } },
+    { action: 'collection.resolved.retry_post', entity: 'collection', group: 'money', label: { en: 'Conflict solved: posting retried', bn: 'সমস্যা সমাধান: আবার পোস্ট' } },
+    { action: 'collection.resolved.refund', entity: 'collection', group: 'money', label: { en: 'Conflict solved: refunded', bn: 'সমস্যা সমাধান: টাকা ফেরত' } },
+    { action: 'collection.resolved.void', entity: 'collection', group: 'money', label: { en: 'Conflict solved: voided', bn: 'সমস্যা সমাধান: বাতিল' } },
+  ],
   permissions: [
     { key: 'collection.record', description: { en: 'Record a field collection', bn: 'মাঠে টাকা আদায় রেকর্ড' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
     { key: 'collection.view', description: { en: 'View collections in scope (the branch for FS)', bn: 'আদায় দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
@@ -29,9 +45,9 @@ export const manifest: ModuleManifest = {
     consumes: ['erp.payment.posting', 'erp.payment.posted', 'erp.payment.rejected', 'erp.payment.retrying', 'erp.payment.failed', 'erp.payment.deferred', 'customer.payments_synced'],
   },
   settings: [
-    { key: 'collections.geofenceM', type: 'int', default: 300, branchOverridable: true, exposeToApp: true, description: 'FR-COL-013 far_from_pin radius' },
-    { key: 'collections.txnRefPatterns', type: 'json', default: {}, exposeToApp: true, description: 'Overrides of per-method transaction id regex' },
-    { key: 'collections.photoRequiredAbovePoisha', type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'App requires a photo above this amount (0 = off); server never rejects for it' },
+    { key: 'collections.geofenceM', label: { en: 'Far-from-pin distance', bn: 'পিন থেকে দূরত্ব' }, help: { en: 'A collection farther than this from the customer pin is flagged.', bn: 'কাস্টমার পিন থেকে এর বেশি দূরে কালেকশন হলে চিহ্নিত হয়।' }, group: 'collections', unit: 'm', min: 0, type: 'int', default: 300, branchOverridable: true, exposeToApp: true, description: 'FR-COL-013 far_from_pin radius' },
+    { key: 'collections.txnRefPatterns', label: { en: 'Transaction ID formats', bn: 'লেনদেন আইডির ধরন' }, help: { en: 'Allowed formats of mobile banking transaction IDs, per method.', bn: 'প্রতিটি মোবাইল ব্যাংকিং পদ্ধতির লেনদেন আইডির ধরন।' }, group: 'collections', type: 'json', default: {}, exposeToApp: true, description: 'Overrides of per-method transaction id regex' },
+    { key: 'collections.photoRequiredAbovePoisha', label: { en: 'Photo needed above', bn: 'এর বেশি হলে ছবি' }, help: { en: 'The app asks for a receipt photo above this amount. 0 = never.', bn: 'এর বেশি টাকায় অ্যাপ রসিদের ছবি চাইবে। ০ = কখনো না।' }, group: 'collections', unit: 'poisha', min: 0, type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'App requires a photo above this amount (0 = off); server never rejects for it' },
   ],
   jobs: [{ name: 'collections.requeue-stuck', schedule: '*/10 * * * *', handler: async () => void (await s.requeueStuck()) }],
   inboxTypes: [

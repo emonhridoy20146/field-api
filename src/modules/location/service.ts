@@ -6,7 +6,7 @@ import { encodePolyline, simplify } from '../../core/geo/index.js';
 import { addDays, businessDate, endOfBusinessDay, startOfBusinessDay } from '../../core/time/index.js';
 import { canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
-import { getUser, listByRole, type UserView } from '../users/index.js';
+import { branchCodesOf, getUser, listByRole, type UserView } from '../users/index.js';
 import { dutyStateAt, dutyWindows, lastEventGeo, onDutyNow } from '../attendance/index.js';
 import { getCustomerRefs, nearestCustomer } from '../customers/index.js';
 import { can } from '../rbac/index.js';
@@ -198,6 +198,7 @@ export async function latest(user: AuthUser, branchId?: string) {
   // Today's activity on the marker, each part only for callers who may see that data anyway.
   const visits = (await can(user, 'visit.view')) ? await visitCountsOfDay(ids, today()) : null;
   const collected = (await can(user, 'collection.view')) ? await collectedOfDay(ids, today()) : null;
+  const codes = await branchCodesOf(ids);
   return ids.map((id) => {
     const d = onDuty.get(id)!;
     const r = byId.get(id) ?? {};
@@ -208,6 +209,8 @@ export async function latest(user: AuthUser, branchId?: string) {
     return {
       userId: id,
       name: d.name,
+      // 1.61.0 (FR-USER-004): shown as "Karim · B-03".
+      branchCode: codes.get(id) ?? null,
       lat: pos.lat,
       lng: pos.lng,
       accuracyM: pos.accuracyM,

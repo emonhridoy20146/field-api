@@ -15,5 +15,8 @@ export {
   searchUsers,
   getUserInScope,
   findByErpEmployeeId,
+  withHomeBranch,
+  branchCodesOf,
   type UserView,
+  type HomeBranch,
 } from './service.js';

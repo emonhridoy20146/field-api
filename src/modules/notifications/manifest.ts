@@ -20,10 +20,14 @@ export const manifest: ModuleManifest = {
   description: 'Notification center, push with quiet hours, broadcasts (FR-NOT-001..005)',
   featureFlag: { key: 'module.notifications', default: false, description: 'Notifications and announcements', owner: 'field-api' },
   dependsOn: ['audit', 'settings', 'users', 'devices', 'rbac'],
+  // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
+  auditActions: [
+    { action: 'broadcast.sent', entity: 'broadcast', group: 'system', label: { en: 'Notice sent', bn: 'নোটিশ পাঠানো' } },
+  ],
   permissions: [{ key: 'notification.broadcast', description: { en: 'Send announcements to staff in scope', bn: 'কর্মীদের ঘোষণা পাঠানো' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } }],
   routes: notificationRoutes,
   events: { emits: [], consumes: CONSUMED_EVENTS },
-  settings: [{ key: 'notifications.quietHours', type: 'json', default: { start: '21:00', end: '08:00' }, exposeToApp: true, description: 'FR-NOT-004 no push in this Dhaka window except critical types' }],
+  settings: [{ key: 'notifications.quietHours', label: { en: 'Quiet hours', bn: 'নীরব সময়' }, help: { en: 'No push messages in this time, except urgent ones.', bn: 'এই সময়ে জরুরি ছাড়া কোনো নোটিফিকেশন যাবে না।' }, group: 'notifications', type: 'json', default: { start: '21:00', end: '08:00' }, exposeToApp: true, description: 'FR-NOT-004 no push in this Dhaka window except critical types' }],
   notificationTypes: [{ type: 'announcement' }, { type: 'tag.review' }, { type: 'location.proposal.decided' }, { type: 'leave.requested' }],
   syncEntities: [
     { entity: 'notification', load: loader(s.get) },
