@@ -23,6 +23,14 @@ describe('collection rules', () => {
     expect(checkReceipt('PTK02-SA01-261203-0001', ['BRL01-SA01', 'HQ-SA01'])).toMatch(/BRL01-SA01 or HQ-SA01/);
     expect(checkReceipt('BRL01-FS014-261203-OFF001', 'BRL01-FS014')).toBeNull();
     expect(checkReceipt('BRL01-FS014-261203-OFF1', 'BRL01-FS014')).toMatch(/look like/);
+    // Owner report 2026-12-03 ("validation failed"): ERP staff codes with a hyphen or longer than 10.
+    expect(checkReceipt('H-EMP-00007-261203-0001', 'H-EMP-00007')).toBeNull();
+    expect(checkReceipt('BRL01-FIELDSTAFF0123-261203-0002', 'BRL01-FIELDSTAFF0123')).toBeNull();
+    expect(checkReceipt('H-EMP-00008-261203-0001', 'H-EMP-00007')).toMatch(/prefix/);
+    // An offline series under a device prefix (no block for the day) is kept, not refused.
+    expect(checkReceipt('DEV-3FA9C1-261203-OFF001', 'BRL01-FS014')).toBeNull();
+    expect(checkReceipt('H-EMP-00007-261203-OFF002', 'BRL01-FS014')).toBeNull();
+    expect(checkReceipt('DEV-3FA9C1-261203-0001', 'BRL01-FS014')).toMatch(/prefix|look like/);
   });
   it('flags', () => {
     expect(computeFlags(base)).toEqual([]);

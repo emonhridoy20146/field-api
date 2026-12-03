@@ -47,17 +47,28 @@ export const receiptPrefix = (branchCode: string, staffCode: string) =>
 export const formatReceipt = (prefix: string, yymmdd: string, seq: number) =>
   `${prefix}-${yymmdd}-${String(seq).padStart(4, '0')}`;
 
+/** The date and sequence part every receipt ends with: `-{YYMMDD}-{SEQ4}` or the offline `-{YYMMDD}-OFF{seq3}`. */
+const RECEIPT_TAIL_RE = /^-(\d{6})-(\d{4}|OFF\d{3})$/;
+
 /**
  * [allowed] are the prefixes this collector may use. Receipt blocks are issued under the collector's own (first)
  * branch, so a manager or super admin collecting from another branch's customer carries their own prefix; the
  * customer's branch prefix stays accepted for older phones (owner report 2026-12-03).
+ *
+ * The prefix is matched as a whole, not parsed: staff codes may contain `-` or be longer than 10 characters
+ * (`EMP-00007`), which a fixed `{BRANCH}-{STAFF}` pattern cannot split (owner report 2026-12-03, "validation failed").
+ * An offline-series receipt (`OFF{seq3}`) is accepted under any well-formed prefix: a phone that never got a block
+ * for the day uses a device prefix (`DEV-XXXXXX`), and the collector is known from the token, so the label is only
+ * a label (ADR-012). It is never a reason to drop a collection (ADR-018).
  */
 export function checkReceipt(receiptNo: string, allowed: string | readonly string[]): string | null {
   const prefixes = typeof allowed === 'string' ? [allowed] : allowed;
-  const m = RECEIPT_RE.exec(receiptNo);
-  if (!m) return 'receiptNo must look like BRL01-FS014-261115-0007';
-  if (!prefixes.includes(`${m[1]}-${m[2]}`)) return `receiptNo prefix must be ${prefixes.join(' or ')}`;
-  return null;
+  const own = prefixes.find((p) => receiptNo.startsWith(`${p}-`) && RECEIPT_TAIL_RE.test(receiptNo.slice(p.length)));
+  if (own) return null;
+  const shape = /^[A-Z0-9][A-Z0-9-]{0,39}-\d{6}-(\d{4}|OFF\d{3})$/.exec(receiptNo);
+  if (!shape) return 'receiptNo must look like BRL01-FS014-261115-0007';
+  if (shape[1]!.startsWith('OFF')) return null;
+  return `receiptNo prefix must be ${prefixes.join(' or ')}`;
 }
 
 export interface FlagInput {
