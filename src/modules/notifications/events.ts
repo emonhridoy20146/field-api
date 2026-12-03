@@ -195,9 +195,12 @@ const RULES: Rule[] = [
     to: (p) => [str(p.userId)],
     keepActor: true,
     title: () => t('হাজিরা পরিবর্তন', 'Attendance changed'),
+    // 1.63.0 (FR-ATT-018): a change an ERP user made says so, with their name.
     body: (p) =>
-      t(`আপনার ${str(p.businessDate)} এর হাজিরা অ্যাডমিন ${str(p.statusLabelBn)} করেছেন: ${str(p.reason)}`, `An admin set your attendance of ${str(p.businessDate)} to ${str(p.statusLabelEn)}: ${str(p.reason)}`),
-    data: (p) => ({ businessDate: str(p.businessDate), status: str(p.status) }),
+      p.source === 'erp'
+        ? t(`আপনার ${str(p.businessDate)} এর হাজিরা ERP-তে ${str(p.byName)} ${str(p.statusLabelBn)} করেছেন: ${str(p.reason)}`, `${str(p.byName)} set your attendance of ${str(p.businessDate)} to ${str(p.statusLabelEn)} in the ERP: ${str(p.reason)}`)
+        : t(`আপনার ${str(p.businessDate)} এর হাজিরা অ্যাডমিন ${str(p.statusLabelBn)} করেছেন: ${str(p.reason)}`, `An admin set your attendance of ${str(p.businessDate)} to ${str(p.statusLabelEn)}: ${str(p.reason)}`),
+    data: (p) => ({ businessDate: str(p.businessDate), status: str(p.status), source: p.source === 'erp' ? 'erp' : 'fos' }),
   },
   {
     event: 'cowork.requested',

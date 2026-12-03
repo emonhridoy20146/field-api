@@ -59,13 +59,15 @@ const daySchema = new Schema(
     countedPresent: Boolean,
     // FR-ATT-017 (1.60.0, ADR-079): an admin's override of the day's status; wins over the derived status for every count.
     // `recompute` never writes these three fields, so a re-derivation keeps them.
-    override: { type: { status: String, reason: String, by: String, byName: String, at: Date, changeId: String, _id: false }, default: null },
+    override: { type: { status: String, reason: String, by: String, byName: String, at: Date, changeId: String, source: String, _id: false }, default: null },
     overrideHistory: {
-      type: [{ changeId: String, at: Date, by: String, byName: String, from: String, to: String, reason: String, _id: false }],
+      type: [{ changeId: String, at: Date, by: String, byName: String, from: String, to: String, reason: String, source: String, _id: false }],
       default: undefined,
     },
     // Where the last override change stands in the ERP (erp.hrSync on): pending | synced | refused. null = not forwarded.
     erpSync: { type: { state: String, changeId: String, code: String, message: String, at: Date, _id: false }, default: null },
+    // 1.63.0 (FR-ATT-018): the last correction an ERP user made to the day in the ERP (times and/or status), as read back.
+    erpCorrection: { type: { status: String, firstIn: Date, lastOut: Date, reason: String, byName: String, at: Date, _id: false }, default: null },
     updatedAt: Date,
   },
   { collection: 'attendance_days', versionKey: false },

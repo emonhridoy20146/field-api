@@ -21,7 +21,7 @@ import { getSetting, listHolidays, resolveShift } from '../settings/index.js';
 import { branchCodesOf, displayName, findByErpEmployeeId, getUser, getUserInScope, listByRole, type UserView } from '../users/index.js';
 import { fosStaffPerformance } from '../reports/index.js';
 import { getBranch, getByErpBranchId } from '../branches/index.js';
-import { attendanceEventsForErp, attendanceMyMonth, attendanceOverrideOf, type AttendanceOverrideInput } from '../attendance/index.js';
+import { attendanceEventsForErp, attendanceMyMonth, attendanceOverrideOf, importErpAttendanceCorrection, type AttendanceOverrideInput } from '../attendance/index.js';
 import {
   erpClient,
   freshFetchTimeoutMs,
@@ -34,6 +34,7 @@ import {
   type ErpHrWriteResult,
   type ErpShifts,
   type ErpWeeklyOffRule,
+  fromErpCorrectionStatus,
 } from '../erp-gateway/index.js';
 import { HrCacheModel, HrPushModel } from './models/hr.model.js';
 import { cleanWeekdays, expectedToDatePct, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from './domain/rules.js';
@@ -41,6 +42,8 @@ import { cleanWeekdays, expectedToDatePct, isFresh, isMonth, monthOf, monthRange
 export const OUTBOX_PUSH_DAY = 'hr.push_day';
 export const OUTBOX_PUSH_CORRECTION = 'hr.push_correction';
 export const OUTBOX_PUSH_OVERRIDE = 'hr.push_override';
+/** 1.63.0 (FR-ATT-018): read back a person's ERP days after `attendance.changed` and bring ERP users' corrections in. */
+export const OUTBOX_IMPORT_CORRECTIONS = 'hr.import_corrections';
 const PUSH_TTL_MS = 400 * 86_400_000;
 const CACHE_TTL_MS = 40 * 86_400_000;
 /** The ERP takes at most this many events per call. */
@@ -1037,6 +1040,51 @@ export async function setTargets(
   return { month, saved: results.filter((r) => r.status === 'saved').length, results };
 }
 
+// ---------------- 1.63.0 FR-ATT-018: corrections made in the ERP ----------------
+
+const instant = (v: string | null | undefined): Date | null => {
+  if (!v || !/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/**
+ * Outbox `hr.import_corrections`: read the person's ERP days of [from, to] (to at most today) and import every day an
+ * ERP user corrected (channel erp, or none from an older ERP; field_api = FOS's own change, skipped). A correction with
+ * no status removes an earlier ERP override (`auto`) and otherwise keeps only the ERP times. The attendance module
+ * decides what wins (newest change). ERP unreachable → retry.
+ */
+export async function handleImportCorrections(payload: Record<string, unknown>): Promise<OutboxResult> {
+  const userId = typeof payload.userId === 'string' ? payload.userId : '';
+  const from = typeof payload.from === 'string' ? payload.from : '';
+  const to0 = typeof payload.to === 'string' ? payload.to : '';
+  if (!userId || !isIsoDate(from) || !isIsoDate(to0)) return { status: 'failed', error: 'bad payload' };
+  if (!(await hrSyncOn())) return { status: 'done' };
+  const api = hrApi();
+  const u = await getUser(userId);
+  if (!api || !u?.erpEmployeeId) return { status: 'done' };
+  const today = businessDate(now());
+  const to = to0 > today ? today : to0;
+  if (from > to) return { status: 'done' };
+  let days: ErpAttendanceDay[] | null;
+  try {
+    days = await bounded(api.listAttendanceDays({ erpEmployeeId: u.erpEmployeeId, from, to }));
+  } catch (e) {
+    return { status: 'retry', error: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+  }
+  for (const d of days ?? []) {
+    const c = d.correction;
+    const at = instant(c?.at);
+    if (!c || !at || c.channel === 'field_api' || d.erpEmployeeId !== u.erpEmployeeId) continue;
+    const decoded = fromErpCorrectionStatus(c.status, (c.reason ?? '').trim());
+    const mine = await attendanceOverrideOf(u.id, d.date);
+    // No status from the ERP: an override the ERP set before is removed; one FOS set stays.
+    const status = decoded.status ?? (c.status === null && mine?.source === 'erp' ? 'auto' : null);
+    await importErpAttendanceCorrection(u, d.date, { status, firstIn: instant(c.firstIn), lastOut: instant(c.lastOut), reason: decoded.reason, byName: (c.byName ?? '').trim() || 'ERP', at });
+  }
+  return { status: 'done' };
+}
+
 // ---------------- FR-HR-006: ERP webhooks ----------------
 
 /** Who an HR event is about: the employee, else everyone linked in the branch, else everyone linked. */
@@ -1066,6 +1114,12 @@ export async function onErpEvent(ev: ErpChangeEvent): Promise<ErpEventOutcome> {
       await invalidate(`att:${u.id}:`);
       await invalidate(`plans:${u.id}:`);
       await change('hr_month', u, `${u.id}:${month}`);
+      // 1.63.0 (FR-ATT-018): a change FOS itself sent (channel field_api) is not imported back. An older ERP sends no
+      // channel: the import tells FOS's own changes apart by time and reason. No date: the whole month is read.
+      if (ev.erpEmployeeId && ev.channel !== 'field_api') {
+        const range = ev.date ? { from: ev.date, to: ev.date } : monthRange(month);
+        await enqueue(OUTBOX_IMPORT_CORRECTIONS, { userId: u.id, from: range.from, to: range.to });
+      }
     }
     return 'applied';
   }

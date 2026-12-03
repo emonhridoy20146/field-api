@@ -93,7 +93,7 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     // ETag (1.61.0): admin-web may keep a copy and ask with If-None-Match.
-    exposedHeaders: ['X-Request-Id', 'X-Server-Time', 'Retry-After', 'ETag'],
+    exposedHeaders: ['X-Request-Id', 'X-Server-Time', 'Retry-After', 'ETag', 'Server-Timing'],
     maxAge: 600,
   });
   await app.register(cookie);
@@ -157,6 +157,9 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
   app.addHook('onSend', async (req, reply) => {
     reply.header('X-Request-Id', String(req.id));
     reply.header('X-Server-Time', ctx.clock.now().toISOString());
+    // 1.63.0 (NFR-PERF-005): how long the server worked on the answer, so the apps can tell a slow server from a slow
+    // network. Wall time (not the injected clock): it measures the process, not business time.
+    reply.header('Server-Timing', `app;dur=${reply.elapsedTime.toFixed(1)}`);
   });
 
   app.setErrorHandler((err, req, reply) => {

@@ -271,6 +271,8 @@ export interface ErpChangeEvent {
   date?: string | null;
   /** 1.59.0: `payroll.changed` names a month (YYYY-MM); absent on other events. */
   month?: string | null;
+  /** 1.63.0 (FR-ATT-018): `attendance.changed` after a correction: who made it (erp = an ERP user; field_api = FOS). */
+  channel?: 'erp' | 'field_api' | null;
 }
 
 /** A page of the ERP change list; `next` = the `since` value for the following call (null = caught up). */
@@ -398,7 +400,7 @@ export interface ErpAttendanceDay {
   planChoice: 'work' | 'off' | null;
   /** app | manual | system | mixed | correction | none */
   source: string | null;
-  correction: { status: string | null; reason: string | null; byName: string | null; at: string | null } | null;
+  correction: { status: string | null; reason: string | null; byName: string | null; at: string | null; firstIn?: string | null; lastOut?: string | null; channel?: 'erp' | 'field_api' | null } | null;
   locked: boolean;
 }
 

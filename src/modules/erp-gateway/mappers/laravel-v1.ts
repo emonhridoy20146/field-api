@@ -762,6 +762,7 @@ const changeEvent = z
     branch_id: optId,
     // 1.59.0 (ADR-077, E-38): HR events name a day (attendance.changed) or a month (payroll.changed).
     date: str,
+    channel: str,
     month: z.union([z.string(), z.number()]).nullable().optional(),
     year: z.union([z.string(), z.number()]).nullable().optional(),
   })
@@ -793,6 +794,7 @@ export function mapChangeEvent(raw: unknown): ErpChangeEvent | null {
     erpBranchId: v.branchId ?? v.branch_id ?? null,
     ...(v.date && /^\d{4}-\d{2}-\d{2}/.test(v.date) ? { date: v.date.slice(0, 10) } : {}),
     ...(eventMonth(v) ? { month: eventMonth(v) } : {}),
+    ...(v.channel === 'erp' || v.channel === 'field_api' ? { channel: v.channel } : {}),
   };
 }
 

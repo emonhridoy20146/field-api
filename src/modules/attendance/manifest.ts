@@ -18,6 +18,7 @@ export const manifest: ModuleManifest = {
     { action: 'attendance.photos_deleted', entity: 'attendance_day', group: 'attendance', label: { en: 'Attendance photos deleted', bn: 'হাজিরার ছবি মুছে ফেলা' } },
     { action: 'attendance.corrected', entity: 'attendance_day', group: 'attendance', label: { en: 'Attendance corrected', bn: 'হাজিরা সংশোধন' } },
     { action: 'attendance.override', entity: 'attendance_day', group: 'attendance', label: { en: 'Attendance overridden', bn: 'হাজিরা পরিবর্তন (অ্যাডমিন)' } },
+    { action: 'attendance.override_imported', entity: 'attendance_day', group: 'attendance', label: { en: 'Attendance changed in the ERP', bn: 'ERP-তে হাজিরা পরিবর্তন' } },
     { action: 'leave.approved', entity: 'leave_request', group: 'attendance', label: { en: 'Leave approved', bn: 'ছুটি অনুমোদন' } },
     { action: 'leave.rejected', entity: 'leave_request', group: 'attendance', label: { en: 'Leave rejected', bn: 'ছুটি বাতিল' } },
   ],
