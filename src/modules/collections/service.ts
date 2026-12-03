@@ -736,6 +736,48 @@ export async function pendingFieldPayments(customerId: string): Promise<{ date: 
   return rows.map((r) => ({ date: r.businessDate as string, amountPoisha: r.amountPoisha as number, erpPlanId: (r.erpPlanId as string | undefined) ?? null }));
 }
 
+export interface CustomerCollectionRef {
+  id: string;
+  amountPoisha: number;
+  businessDate: string;
+  recordedAt: string;
+  erpPlanId: string | null;
+  collectorId: string;
+  status: string;
+  /** In the ERP (posted, or posted after a conflict was resolved). */
+  inErp: boolean;
+  erpPaymentId: string | null;
+  /** The keys the ERP payment carries (the client key, or a resolve request's key), to match ERP payments. */
+  keys: string[];
+}
+
+/**
+ * 1.64.0 (FR-PRM-009): every field collection of one customer that became or may become money (voided and refunded
+ * ones are left out), oldest first, for the promise history's "who collected".
+ */
+export async function collectionsOfCustomer(customerId: string): Promise<CustomerCollectionRef[]> {
+  const rows = (await CollectionModel.find({ customerId, status: { $nin: ['voided', 'resolved_voided', 'resolved_refund'] } })
+    .select('amountPoisha businessDate recordedAt erpPlanId collectorId status idempotencyKey erp')
+    .sort({ recordedAt: 1, _id: 1 })
+    .limit(2000)
+    .lean()) as Lean[];
+  return rows.map((r) => {
+    const erp = (r.erp ?? {}) as { key?: string; paymentId?: string };
+    return {
+      id: r._id.toHexString(),
+      amountPoisha: r.amountPoisha as number,
+      businessDate: r.businessDate as string,
+      recordedAt: (r.recordedAt as Date).toISOString(),
+      erpPlanId: (r.erpPlanId as string | undefined) ?? null,
+      collectorId: r.collectorId as string,
+      status: r.status as string,
+      inErp: r.status === 'posted' || r.status === 'resolved_posted',
+      erpPaymentId: erp.paymentId ?? null,
+      keys: [...new Set([r.idempotencyKey as string, erp.key].filter((k): k is string => !!k))],
+    };
+  });
+}
+
 /** 1.24.0 (FR-CUS-017): field money recorded in the current Dhaka month that is not in the ERP yet, per customer. */
 export async function monthPendingByCustomer(customerIds: string[]): Promise<Map<string, number>> {
   const from = `${businessDate(ctx().clock.now()).slice(0, 7)}-01`;
