@@ -178,6 +178,16 @@ function jobFor(c: Lean, employeeId: string | null, key: string, collectorName: 
   };
 }
 
+/** The customer's branch prefix plus the collector's own branches (where their receipt blocks come from). */
+async function allowedReceiptPrefixes(customerBranchCode: string, collector: { employeeCode: string; branchIds: string[] }): Promise<string[]> {
+  const out = new Set([receiptPrefix(customerBranchCode, collector.employeeCode)]);
+  for (const id of collector.branchIds.slice(0, 50)) {
+    const b = await getBranch(id);
+    if (b) out.add(receiptPrefix(b.code, collector.employeeCode));
+  }
+  return [...out];
+}
+
 export interface RecordResult {
   statusCode: 200 | 201;
   replayed: boolean;
@@ -207,8 +217,7 @@ export async function record(user: AuthUser, idempotencyKey: string, input: Coll
   const branch = await getBranch(customer.branchId);
   const collector = await getUser(user.id);
   if (!branch || !collector) throw notFound('customer');
-  const prefix = receiptPrefix(branch.code, collector.employeeCode);
-  const receiptProblem = checkReceipt(input.receiptNo, prefix);
+  const receiptProblem = checkReceipt(input.receiptNo, await allowedReceiptPrefixes(branch.code, collector));
   if (receiptProblem) fields.push({ path: 'receiptNo', message: receiptProblem });
   const plan = choosePlan(customer.plans, input.erpPlanId);
   if (!plan.ok) fields.push({ path: 'erpPlanId', message: plan.message });

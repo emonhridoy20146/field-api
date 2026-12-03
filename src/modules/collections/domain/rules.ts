@@ -31,8 +31,11 @@ export function checkTxnRef(method: Method, ref: string | null, patterns: Record
   return new RegExp(p).test(ref) ? null : `transactionRef does not match the ${method} format`;
 }
 
-/** `{BRANCHCODE}-{STAFFCODE}-{YYMMDD}-{SEQ4}`. ERP branch codes can be one letter (e.g. `H`). */
-export const RECEIPT_RE = /^([A-Z0-9]{1,10})-([A-Z0-9]{2,10})-(\d{6})-(\d{4})$/;
+/**
+ * `{BRANCHCODE}-{STAFFCODE}-{YYMMDD}-{SEQ4}`. ERP branch codes can be one letter (e.g. `H`).
+ * A phone with no receipt block left uses its offline series `OFF{seq3}` (ADR-012), flagged for review, not refused.
+ */
+export const RECEIPT_RE = /^([A-Z0-9]{1,10})-([A-Z0-9]{2,10})-(\d{6})-(\d{4}|OFF\d{3})$/;
 /** ERP location codes may be mixed case, contain spaces or be long (warehouses): keep A–Z/0–9, max 10. */
 export const receiptBranchCode = (branchCode: string) =>
   branchCode
@@ -44,10 +47,16 @@ export const receiptPrefix = (branchCode: string, staffCode: string) =>
 export const formatReceipt = (prefix: string, yymmdd: string, seq: number) =>
   `${prefix}-${yymmdd}-${String(seq).padStart(4, '0')}`;
 
-export function checkReceipt(receiptNo: string, expectedPrefix: string): string | null {
+/**
+ * [allowed] are the prefixes this collector may use. Receipt blocks are issued under the collector's own (first)
+ * branch, so a manager or super admin collecting from another branch's customer carries their own prefix; the
+ * customer's branch prefix stays accepted for older phones (owner report 2026-12-03).
+ */
+export function checkReceipt(receiptNo: string, allowed: string | readonly string[]): string | null {
+  const prefixes = typeof allowed === 'string' ? [allowed] : allowed;
   const m = RECEIPT_RE.exec(receiptNo);
   if (!m) return 'receiptNo must look like BRL01-FS014-261115-0007';
-  if (`${m[1]}-${m[2]}` !== expectedPrefix) return `receiptNo prefix must be ${expectedPrefix}`;
+  if (!prefixes.includes(`${m[1]}-${m[2]}`)) return `receiptNo prefix must be ${prefixes.join(' or ')}`;
   return null;
 }
 

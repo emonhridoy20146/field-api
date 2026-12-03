@@ -17,6 +17,13 @@ describe('collection rules', () => {
     expect(checkReceipt('BRL01-FS015-261115-0007', 'BRL01-FS014')).toMatch(/prefix/);
     expect(checkReceipt('junk', 'BRL01-FS014')).toMatch(/look like/);
   });
+  it('receipt: any of the collector prefixes, and the offline series', () => {
+    // A super admin whose blocks come from their own branch collects from another branch's customer.
+    expect(checkReceipt('HQ-SA01-261203-0001', ['BRL01-SA01', 'HQ-SA01'])).toBeNull();
+    expect(checkReceipt('PTK02-SA01-261203-0001', ['BRL01-SA01', 'HQ-SA01'])).toMatch(/BRL01-SA01 or HQ-SA01/);
+    expect(checkReceipt('BRL01-FS014-261203-OFF001', 'BRL01-FS014')).toBeNull();
+    expect(checkReceipt('BRL01-FS014-261203-OFF1', 'BRL01-FS014')).toMatch(/look like/);
+  });
   it('flags', () => {
     expect(computeFlags(base)).toEqual([]);
     expect(computeFlags({ ...base, distanceToPinM: 450, mock: true })).toEqual(['far_from_pin', 'mock_location']);
