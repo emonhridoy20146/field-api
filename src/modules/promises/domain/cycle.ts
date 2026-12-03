@@ -35,7 +35,7 @@ export interface Cycle {
   latest: CyclePromise | null;
 }
 
-const BAD_ENDINGS = ['broken', 'partially_kept'];
+export const BAD_ENDINGS = ['broken', 'partially_kept'];
 const IGNORED = ['cancelled', 'superseded'];
 
 /** Newest by creation time (then id, for promises made in the same millisecond). */

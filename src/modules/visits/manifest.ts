@@ -18,7 +18,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: visitRoutes,
   events: { emits: ['visit.recorded'], consumes: [] },
-  inboxTypes: [{ type: 'visit.flagged', severity: 'low' }],
+  inboxTypes: [{ type: 'visit.flagged', severity: 'low', label: { en: 'Suspicious visit', bn: 'সন্দেহজনক ভিজিট' } }],
   syncEntities: [
     {
       entity: 'visit',

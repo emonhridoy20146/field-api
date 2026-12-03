@@ -28,7 +28,7 @@ export const manifest: ModuleManifest = {
   routes: taskRoutes,
   events: { emits: ['task.assigned', 'task.resolve_requested', 'task.verified', 'task.rejected', 'task.cancelled'], consumes: [] },
   notificationTypes: [{ type: 'task.assigned' }, { type: 'task.resolve_requested' }, { type: 'task.decided' }],
-  inboxTypes: [{ type: 'task.resolve_requested', severity: 'medium' }],
+  inboxTypes: [{ type: 'task.resolve_requested', severity: 'medium', label: { en: 'Task to verify', bn: 'কাজ যাচাই' } }],
   syncEntities: [{ entity: 'task', load: s.syncLoad, snapshot: async (user) => ({ items: (await s.mine(user)).items, nextCursor: null }) }],
   syncMutations,
   migrations: [

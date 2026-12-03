@@ -9,6 +9,8 @@ import { branchQuery, type AuthUser } from '../../core/security/types.js';
 import { endOfBusinessDay, isIsoDate, startOfBusinessDay } from '../../core/time/index.js';
 import * as audit from '../audit/index.js';
 import { effectivePermissions } from '../rbac/index.js';
+import { branchCodesOf, getUsers } from '../users/index.js';
+import { humanizeCode } from '../../core/module/catalog.js';
 import { InboxItemModel } from './models/inbox.model.js';
 
 type Lean = LeanDoc;
@@ -16,9 +18,59 @@ const now = () => ctx().clock.now();
 const RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
 export type Severity = keyof typeof RANK;
 
-const view = (i: Lean) => ({
+/**
+ * 1.62.0 (FR-INB-004): who and what an item is about, so admins read "Karim · BRL01 — Rahim (C-1042), ৳ 2,000 due
+ * 2026-11-20, 3rd break" without opening it. Stored when raised (ids and numbers); staff name and branch code are
+ * read fresh when listed.
+ */
+export interface InboxContext {
+  customer?: { id: string; name?: I18n; code?: string };
+  staff?: { id: string; name?: I18n; branchCode?: string | null };
+  amountPoisha?: number;
+  date?: string;
+  breakCount?: number;
+  promiseId?: string;
+}
+
+/** The manifest label of a type, or the code made readable (an item type no module declares any more). */
+export function typeLabelOf(type: string): I18n {
+  for (const m of ctx().manifests) for (const t of m.inboxTypes ?? []) if (t.type === type && t.label) return t.label;
+  const h = humanizeCode(type);
+  return { bn: h, en: h };
+}
+
+type StaffInfo = { name: I18n; branchCode: string | null };
+
+/** Items stored before 1.62.0 have no context: an item about a user is about that staff member. */
+function contextOf(i: Lean, staff: Map<string, StaffInfo>): InboxContext {
+  const c: InboxContext = { ...((i.context as InboxContext | null) ?? {}) };
+  if (!c.staff && i.entity === 'user' && isOid(i.entityId)) c.staff = { id: i.entityId };
+  if (c.staff) {
+    const s = staff.get(c.staff.id);
+    c.staff = { id: c.staff.id, name: s?.name ?? c.staff.name ?? { bn: '', en: '' }, branchCode: s?.branchCode ?? c.staff.branchCode ?? null };
+  }
+  return c;
+}
+
+const staffIdOf = (i: Lean): string | null => (i.context as InboxContext | null)?.staff?.id ?? (i.entity === 'user' ? (i.entityId as string) : null);
+
+async function staffOf(rows: Lean[]): Promise<Map<string, StaffInfo>> {
+  const ids = [...new Set(rows.map(staffIdOf).filter((x): x is string => !!x && isOid(x)))];
+  if (!ids.length) return new Map();
+  const [users, codes] = await Promise.all([getUsers(ids), branchCodesOf(ids)]);
+  return new Map(ids.flatMap((id) => { const u = users.get(id); return u ? [[id, { name: u.name, branchCode: codes.get(id) ?? null }] as const] : []; }));
+}
+
+async function views(rows: Lean[]) {
+  const staff = await staffOf(rows);
+  return rows.map((i) => view(i, staff));
+}
+
+const view = (i: Lean, staff: Map<string, StaffInfo> = new Map()) => ({
   id: i._id.toHexString(),
   type: i.type,
+  typeLabel: typeLabelOf(i.type as string),
+  context: contextOf(i, staff),
   severity: i.severity,
   branchId: i.branchId ?? '',
   entity: i.entity,
@@ -47,6 +99,8 @@ export interface RaiseInput {
   delayMs?: number;
   /** Also for every holder of this permission in any branch (ADR-054). */
   permission?: string;
+  /** 1.62.0 (FR-INB-004). */
+  context?: InboxContext;
 }
 
 /** Create the item once per key; a resolved item with the same key is reopened (the problem came back). */
@@ -56,7 +110,7 @@ export async function raise(input: RaiseInput): Promise<void> {
   await InboxItemModel.updateOne(
     { key: input.key },
     {
-      $set: { type: input.type, severity, severityRank: RANK[severity], branchId: input.branchId, permission: input.permission ?? null, entity: input.entity, entityId: input.entityId, summary: input.summary, link: input.link ?? null, status: 'open', snoozedUntil: null, resolvedBy: null, resolvedAt: null, resolveReason: null },
+      $set: { type: input.type, severity, severityRank: RANK[severity], branchId: input.branchId, permission: input.permission ?? null, entity: input.entity, entityId: input.entityId, summary: input.summary, context: input.context ?? null, link: input.link ?? null, status: 'open', snoozedUntil: null, resolvedBy: null, resolvedAt: null, resolveReason: null },
       $setOnInsert: { createdAt: at, visibleFrom: new Date(at.getTime() + (input.delayMs ?? 0)) },
     },
     { upsert: true },
@@ -114,7 +168,7 @@ export async function list(user: AuthUser, q: z.infer<typeof listQuery>) {
   const items = rows.slice(0, q.limit);
   const last = items[items.length - 1];
   const grouped = await InboxItemModel.aggregate<{ _id: string; n: number }>([{ $match: { ...scope, status: 'open' } }, { $group: { _id: '$type', n: { $sum: 1 } } }]);
-  return { items: items.map(view), counts: Object.fromEntries(grouped.map((g) => [g._id, g.n])), nextCursor: rows.length > q.limit && last ? encodeCursor({ r: last.severityRank, id: last._id.toHexString() }) : null };
+  return { items: await views(items), counts: Object.fromEntries(grouped.map((g) => [g._id, g.n])), nextCursor: rows.length > q.limit && last ? encodeCursor({ r: last.severityRank, id: last._id.toHexString() }) : null };
 }
 
 async function load(user: AuthUser, id: string): Promise<Lean> {
@@ -125,10 +179,10 @@ async function load(user: AuthUser, id: string): Promise<Lean> {
 
 export async function resolve(user: AuthUser, id: string, reason: string | null, meta: RequestMeta) {
   const i = await load(user, id);
-  if (i.status === 'resolved') return view(i);
+  if (i.status === 'resolved') return (await views([i]))[0]!;
   await InboxItemModel.updateOne({ _id: i._id }, { $set: { status: 'resolved', resolvedBy: user.id, resolvedAt: now(), resolveReason: reason, snoozedUntil: null } });
   await audit.record({ actor: user, action: 'inbox.resolved', entity: 'inbox_item', entityId: id, branchId: i.branchId, after: { type: i.type, key: i.key }, reason, meta });
-  return view((await InboxItemModel.findById(i._id).lean()) as Lean);
+  return (await views([(await InboxItemModel.findById(i._id).lean()) as Lean]))[0]!;
 }
 
 export async function snooze(user: AuthUser, id: string, until: Date) {
@@ -137,7 +191,7 @@ export async function snooze(user: AuthUser, id: string, until: Date) {
   const max = new Date(now().getTime() + 30 * 86_400_000);
   if (until <= now() || until > max) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'until', message: 'must be in the future, at most 30 days' }] });
   await InboxItemModel.updateOne({ _id: i._id }, { $set: { status: 'snoozed', snoozedUntil: until } });
-  return view((await InboxItemModel.findById(i._id).lean()) as Lean);
+  return (await views([(await InboxItemModel.findById(i._id).lean()) as Lean]))[0]!;
 }
 
 /** Open, visible item counts per type for a branch filter (dashboard "exceptions"). */

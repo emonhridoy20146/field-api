@@ -9,7 +9,7 @@ export const manifest: ModuleManifest = {
   version: '1.0.0',
   description: 'Overview dashboard (FR-DSH-001), staff performance with targets, branch trends, reconciliation, leaderboard and own performance, data quality, exports incl. Bangla PDF (FR-REP-001..005, FR-COL-014/015, FR-CUS-009)',
   featureFlag: { key: 'module.reports', default: false, description: 'Dashboard and reports', owner: 'field-api' },
-  dependsOn: ['flags', 'audit', 'rbac', 'users', 'branches', 'erp-gateway', 'customers', 'collections', 'visits', 'promises', 'attendance', 'cash', 'inbox', 'location', 'cowork', 'targets', 'settings', 'prospects', 'requests'],
+  dependsOn: ['flags', 'audit', 'rbac', 'users', 'branches', 'erp-gateway', 'customers', 'collections', 'visits', 'promises', 'attendance', 'cash', 'inbox', 'location', 'cowork', 'targets', 'settings', 'prospects', 'requests', 'notes'],
   // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
   auditActions: [
     { action: 'report.export.requested', entity: 'export', group: 'system', label: { en: 'Report exported', bn: 'রিপোর্ট এক্সপোর্ট' } },
@@ -36,5 +36,7 @@ export const manifest: ModuleManifest = {
       { collection: 'exports', key: { status: 1, createdAt: 1 } },
       { collection: 'exports', key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } },
     ]),
+    // 1.62.0 (FR-REP-012): cached ERP performance answers expire 40 days after they were fetched.
+    indexMigration('20261203-0001-report-erp-cache-ttl', [{ collection: 'report_erp_cache', key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } }]),
   ],
 };

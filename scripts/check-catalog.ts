@@ -5,6 +5,7 @@
  *  - every declared audit action has a bn + en label and a known group, and is declared once;
  *  - every audit action code written in a module's source (`audit.record({ action: '…' })`, either branch of a
  *    `cond ? '…' : '…'`, and the fixed part of a template like `task.${x}`) is declared in the catalog.
+ *  - (1.62.0, FR-INB-004) every inbox type has a bn + en label;
  * Reserved modules (microfinance, FR-MF-001) are not built and are skipped.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -49,6 +50,15 @@ for (const m of manifests) {
     if (!full(a.label)) errors.push(`${at}: label needs bn and en`);
     if (!auditGroups.has(a.group)) errors.push(`${at}: group ${a.group} is not in AUDIT_GROUPS`);
     if (!a.entity) errors.push(`${at}: entity is required`);
+  }
+}
+
+let inboxTypes = 0;
+for (const m of manifests) {
+  if (RESERVED.has(m.name)) continue;
+  for (const t of m.inboxTypes ?? []) {
+    inboxTypes++;
+    if (!full(t.label)) errors.push(`inbox type ${t.type} (${m.name}): label needs bn and en`);
   }
 }
 
@@ -99,7 +109,9 @@ for (const m of manifests) {
   }
 }
 
-console.log(`settings: ${settings} · audit actions declared: ${declared.size} · audit calls checked: ${written}`);
+console.log(
+  `settings: ${settings} · inbox types: ${inboxTypes} · audit actions declared: ${declared.size} · audit calls checked: ${written}`,
+);
 if (notes.length) console.log(`dynamic actions:\n - ${notes.join('\n - ')}`);
 if (errors.length) {
   console.error(`\n${errors.length} problem(s):\n - ${errors.join('\n - ')}`);

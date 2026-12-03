@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanWeekdays, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from '../domain/rules.js';
+import { cleanWeekdays, expectedToDatePct, isFresh, isMonth, monthOf, monthRange, offDayPlanWindow, pushVerdict } from '../domain/rules.js';
 
 const dhaka = (local: string) => new Date(`${local}+06:00`);
 
@@ -51,5 +51,16 @@ describe('small rules', () => {
     expect(pushVerdict({ kind: 'transient', error: 'ERP 503' })).toEqual({ done: false, error: 'ERP 503' });
     expect(pushVerdict({ kind: 'transient', error: 'rate', retryAfterSec: 30 })).toEqual({ done: false, error: 'rate', delaySec: 30 });
     expect(pushVerdict({ kind: 'fatal', code: 'AUTH', error: 'x' })).toEqual({ done: false, delaySec: 3600, error: 'AUTH: x' });
+  });
+});
+
+describe('expectedToDatePct (1.62.0, FR-HR-012)', () => {
+  it('share of the month gone by today; a past month is 100, a future one 0', () => {
+    expect(expectedToDatePct('2026-11', '2026-11-15')).toBe(50);
+    expect(expectedToDatePct('2026-11', '2026-11-01')).toBe(3.3);
+    expect(expectedToDatePct('2026-11', '2026-11-30')).toBe(100);
+    expect(expectedToDatePct('2026-02', '2026-02-14')).toBe(50);
+    expect(expectedToDatePct('2026-10', '2026-11-15')).toBe(100);
+    expect(expectedToDatePct('2026-12', '2026-11-15')).toBe(0);
   });
 });

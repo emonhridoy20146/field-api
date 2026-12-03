@@ -37,7 +37,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: placesRoutes,
   events: { emits: ['place.created', 'place.updated', 'place.moved', 'place.move_requested', 'place.move_decided', 'place.deleted'], consumes: [] },
-  inboxTypes: [{ type: 'place.move_request', severity: 'low' }],
+  inboxTypes: [{ type: 'place.move_request', severity: 'low', label: { en: 'Place move request', bn: 'জায়গা সরানোর অনুরোধ' } }],
   notificationTypes: [{ type: 'place.move_request' }, { type: 'place.move_decided' }],
   syncEntities: [{ entity: 'place', load: s.syncLoad, snapshot: s.snapshot }],
   syncMutations,

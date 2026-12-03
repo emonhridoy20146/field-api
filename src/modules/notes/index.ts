@@ -1,2 +1,2 @@
 /** Public API of the notes module. */
-export { createNote, logContact, noteSchema, contactSchema } from './service.js';
+export { createNote, logContact, noteSchema, contactSchema, noteCountsBy, notesBy } from './service.js';

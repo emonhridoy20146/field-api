@@ -26,7 +26,7 @@ export const manifest: ModuleManifest = {
   routes: tagRoutes,
   events: { emits: ['tag.changed', 'tag.review_requested', 'tag.review_decided'], consumes: ['customer.balance_cleared'] },
   settings: [{ key: 'tags.requireApproval', label: { en: 'Staff tags need approval', bn: 'স্টাফের ট্যাগে অনুমোদন' }, help: { en: 'On: a tag set by staff waits for a manager.', bn: 'চালু থাকলে স্টাফের ট্যাগ ম্যানেজারের অনুমোদনের অপেক্ষায় থাকে।' }, group: 'customers', type: 'bool', default: false, branchOverridable: true, exposeToApp: true, description: 'FR-TAG-007 staff tags need approval' }],
-  inboxTypes: [{ type: 'tag.review', severity: 'medium' }],
+  inboxTypes: [{ type: 'tag.review', severity: 'medium', label: { en: 'Tag to review', bn: 'ট্যাগ যাচাই' } }],
   notificationTypes: [{ type: 'tag.balance_cleared' }, { type: 'tag.review_requested' }, { type: 'tag.review_decided' }],
   syncMutations,
   migrations: [

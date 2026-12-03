@@ -72,6 +72,12 @@ export type {
   ErpAdvances,
   ErpEmployeeTarget,
   ErpEmployeePerformance,
+  ErpEmployeeTargetInput,
+  ErpPerformance,
+  ErpPerformanceBranch,
+  ErpPerformanceEmployee,
+  ErpPerformanceFigures,
+  ErpPerformanceKind,
   ErpLateKind,
 } from './types.js';
 export { ErpUnavailableError } from './types.js';

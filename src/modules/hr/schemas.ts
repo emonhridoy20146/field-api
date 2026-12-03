@@ -26,3 +26,27 @@ export const targetBody = z
     notes: z.string().trim().max(500).optional(),
   })
   .strict();
+
+/** 1.62.0 (FR-HR-012): the team's ERP month, one branch or every branch in scope. */
+export const teamPerformanceQuery = z.object({ branchId: z.string().max(64).optional(), month: z.string().max(7) }).strict();
+
+/** 1.62.0 (FR-HR-012): several people's ERP monthly targets in one ERP call (all or nothing there). */
+export const targetsBulkBody = z
+  .object({
+    month: z.string().max(7),
+    items: z
+      .array(
+        z
+          .object({
+            userId: z.string().max(64),
+            salesTargetPoisha: poisha.nullable(),
+            collectionTargetPoisha: poisha.nullable(),
+            notes: z.string().trim().max(500).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(200)
+      .refine((items) => new Set(items.map((i) => i.userId)).size === items.length, 'each userId at most once'),
+  })
+  .strict();

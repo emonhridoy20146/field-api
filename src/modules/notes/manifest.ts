@@ -37,6 +37,8 @@ export const manifest: ModuleManifest = {
       { collection: 'contact_attempts', key: { customerId: 1, at: -1 } },
       { collection: 'contact_attempts', key: { userId: 1, at: -1 } },
     ]),
+    // 1.62.0 (FR-REP-012): staff activity counts a person's notes of a period.
+    indexMigration('20261203-0001-notes-by-author', [{ collection: 'notes', key: { authorId: 1, createdAt: -1 } }]),
   ],
   init() {
     registerDetailContributor(async (c) => ({ recentNotes: await s.recentNotes(c.id) }));
