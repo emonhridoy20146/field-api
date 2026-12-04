@@ -26,7 +26,7 @@ export async function shiftFor(branchId: string): Promise<ShiftRule> {
   return { start: v.start ?? '09:00', end: v.end ?? '17:00', weeklyOff: v.weeklyOff ?? ['fri'], lateGraceMin: v.lateGraceMin ?? 15, breakLimitMin: v.breakLimitMin ?? 60 };
 }
 
-export interface EventIn { clientId: string; type: string; at: string; deviceTime: string; mock: boolean; geo?: { lat: number; lng: number; accuracyM: number; mock: boolean; at: string; provider?: string }; geoUnavailableReason?: string; selfiePending?: boolean }
+export interface EventIn { selfieMediaId?: string; clientId: string; type: string; at: string; deviceTime: string; mock: boolean; geo?: { lat: number; lng: number; accuracyM: number; mock: boolean; at: string; provider?: string }; geoUnavailableReason?: string; selfiePending?: boolean }
 
 export function eventDto(e: MfDoc) {
   return {
@@ -71,7 +71,7 @@ export async function recordEvent(actor: MfActor, b: EventIn): Promise<{ event: 
   }
   const doc = await MfAttEvent().create({
     clientId: b.clientId, payloadHash: hash, userId: actor.id, branchId, type: b.type, at, deviceTime, receivedAt: now, businessDate: date,
-    geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined, mock: b.mock, geoUnavailableReason: b.geoUnavailableReason, flags,
+    geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined, mock: b.mock, geoUnavailableReason: b.geoUnavailableReason, photoMediaId: b.selfieMediaId, flags,
   });
   await recordMfChange({ entity: 'attendance_day', entityId: `${actor.id}:${date}`, op: 'upsert', branchId, fanoutBranchId: branchId || undefined, userIds: [actor.id] });
   return { event: doc, replayed: false };

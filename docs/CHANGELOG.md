@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — attendance selfie travels with the event
+- `POST /mf/attendance/events` and the sync mutation `attendance_event` accept `selfieMediaId` (the app releases the confirmed photo into the event); `attendance_selfie` accepts `selfieMediaId` as well as `mediaId`. Test added in `mf-attendance.test.ts`.
 ### Added — Ashar Alo attendance and leave (roadmap A8, first part: FR-MF-160…166; no contract change)
 - `POST/GET /mf/attendance/events` (idempotent by `clientId`; the state machine flags `duplicate`, `out_of_order`, `mock_location`, `no_location`, `clock_skew`, `far_from_branch` and never refuses), `GET /mf/attendance/me/{today,month,shift}`, `GET /mf/attendance/days`, `POST /mf/attendance/corrections` (adds an event flagged `corrected`; the original stays), `PUT /mf/attendance/days/{userId}/{date}/override` (reason ≥ 5, audited), leave requests (create, list, decide, withdraw while pending). Gated by `mf.module.attendance`; exempt users (`mf.attendance.exempt`) cannot give attendance.
 - A day is derived from events, `mf.attendance.defaultShift` (start, end, weekly off, late grace, break limit), holidays, approved leave and an override: `present`, `late` (+ minutes), `absent`, `off`, `holiday`, `leave`; break minutes and over-break minutes. Dhaka time throughout.

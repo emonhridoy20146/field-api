@@ -145,6 +145,9 @@ describe('MF-6a: attendance', () => {
     expect(d.events.map((e: { type: string }) => e.type)).toEqual(['work_in', 'work_out']);
     expect(d.events[1].flags).toContain('auto_closed');
     expect(d.events[0].photoMediaId).toBe('m-1');
+    // the app releases the photo into the event itself (`selfieMediaId`), or links it afterwards with the same key
+    const ev2 = ev('break_start', '2026-11-22T04:00:00Z', { selfieMediaId: 'm-2' });
+    expect((await fsA.post(MF('/attendance/events'), ev2)).body.photoMediaId).toBe('m-2');
   });
 
   it('with mf.module.attendance off, the routes answer 403 FEATURE_DISABLED', async () => {
