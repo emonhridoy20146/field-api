@@ -12,6 +12,8 @@ import * as S from './settings.js';
 import { MfAuditRow } from './models.js';
 import * as CU from './customers.js';
 import * as LO from './loans.js';
+import * as SY from './sync.js';
+import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
 type Access = 'public' | 'self' | { permission: string } | { anyOf: string[] };
@@ -219,6 +221,22 @@ export function mfRoutes(app: FastifyInstance) {
   for (const act of ['close', 'write-off', 'cancel', 'reopen'] as const)
     add('POST', `/mf/loans/:id/${act}`, perm('mf.loan.adjust'), async (req, _r, a) => LO.changeLoanStatus(a, id(req), act, parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason), CF);
   add('GET', '/mf/loans/:id/schedule', perm('mf.loan.view'), async (req, _r, a) => LO.loanSchedule(a, id(req)), CF);
+
+  // ---- sync (ADR-MF-009): feed, snapshot and the idempotent mutation dispatcher
+  const gate = async (req: FastifyRequest, a: A.MfActor) => {
+    await SY.versionGate(req.headers['x-client'] as string | undefined, compareVersions, parseClientHeader);
+    await SY.touchDevice(a, { appVersion: parseClientHeader(req.headers['x-client'] as string | undefined)?.version ?? null });
+  };
+  add('GET', '/mf/sync/bootstrap', 'self', async (req, _r, a) => { await gate(req, a); return SY.bootstrap(a, q(req).cursor, await A.can(req, 'mf.customer.nid.view')); });
+  add('GET', '/mf/sync/pull', 'self', async (req, _r, a) => { await gate(req, a); return SY.pull(a, q(req).cursor, Math.min(500, Math.max(1, Number(q(req).limit ?? 200) || 200)), await A.can(req, 'mf.customer.nid.view')); });
+  add('POST', '/mf/sync/push', 'self', async (req, _r, a) => {
+    await gate(req, a);
+    const b = parse(z.object({ deviceState: z.object({ pending: z.number().int().optional() }).passthrough().optional(), mutations: z.array(z.object({ mutationId: z.string().min(8), entity: z.string(), op: z.string(), payload: z.record(z.unknown()), clientTime: z.string() })).max(50) }), req.body);
+    if (b.deviceState?.pending != null) await SY.touchDevice(a, { pending: b.deviceState.pending });
+    const keys = new Map<string, boolean>();
+    const has = async (k: string) => (keys.has(k) ? keys.get(k)! : (keys.set(k, await A.can(req, k)), keys.get(k)!));
+    return SY.push(a, b.mutations, has);
+  });
 
   // ---- devices, health, audit
   add('GET', '/mf/devices', perm('mf.device.manage'), async (req, _r, a) => M.listDevices(a, q(req).status));

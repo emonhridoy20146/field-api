@@ -5,6 +5,7 @@ import { MF_PERMISSIONS, MF_ROLES, type MfRole } from './catalog.js';
 import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { effectiveFor, hasAllBranches } from './rbac.js';
+import { fanoutDelete, fanoutUpsert } from './feed.js';
 import { MfBranch, MfCounter, MfDevice, MfHoliday, MfJobRow, MfOverride, MfSession, MfShift, MfUser } from './models.js';
 
 const id = (d: Record<string, any>) => String(d._id); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -63,6 +64,7 @@ export async function createUser(a: MfActor, b: { name: { bn: string; en?: strin
   const u = await U.create({ name: b.name, phone, username: b.username?.toLowerCase(), role: b.role, branchIds: b.branchIds, employeeCode: b.employeeCode, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true, createdAt: now, updatedAt: now });
   await MfBranch().updateMany({ _id: { $in: b.branchIds } }, { $set: { codeLocked: true } });
   await recordAudit({ actorId: a.id, action: 'mf.user.created', entity: 'user', entityId: id(u), after: { role: b.role, branchIds: b.branchIds } });
+  for (const br of b.branchIds) await fanoutUpsert('staff', id(u), br);
   return { user: userDto(u.toObject()), temporaryPassword: pw };
 }
 export async function patchUser(a: MfActor, uid: string, b: Record<string, any>, ifMatch: number | null) { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -85,6 +87,7 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   u.updatedAt = ctx().clock.now();
   await u.save();
   await recordAudit({ actorId: a.id, action: b.linkedFosUserId !== undefined ? 'mf.user.linked' : 'mf.user.updated', entity: 'user', entityId: uid, before, after: { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId } });
+  for (const br of new Set([...(before.branchIds ?? []), ...(u.branchIds ?? [])] as string[])) await fanoutUpsert('staff', uid, br);
   return userDto(u.toObject());
 }
 export async function resetPassword(a: MfActor, uid: string, reason?: string) {
@@ -108,6 +111,7 @@ export async function setActive(a: MfActor, uid: string, active: boolean, reason
   await u.save();
   if (!active) await MfSession().updateMany({ userId: uid, revokedAt: null }, { $set: { revokedAt: ctx().clock.now() } });
   await recordAudit({ actorId: a.id, action: active ? 'mf.user.activated' : 'mf.user.deactivated', entity: 'user', entityId: uid, meta: { reason: reason ?? null } });
+  for (const br of (u.branchIds ?? []) as string[]) await fanoutUpsert('staff', uid, br);
 }
 
 // ---------- rbac
@@ -150,6 +154,7 @@ export async function createBranch(a: MfActor, b: { code: string; name: { bn: st
   const now = ctx().clock.now();
   const row = await MfBranch().create({ ...b, code, weeklyOffDays: b.weeklyOffDays ?? ['fri'], active: true, codeLocked: false, createdAt: now, updatedAt: now });
   await recordAudit({ actorId: a.id, action: 'mf.branch.created', entity: 'branch', entityId: id(row), after: { code } });
+  await fanoutUpsert('branch', id(row), id(row));
   return branchDto(row.toObject());
 }
 export async function patchBranch(a: MfActor, bid: string, b: Record<string, any>, ifMatch: number | null) { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -170,6 +175,7 @@ export async function patchBranch(a: MfActor, bid: string, b: Record<string, any
   row.updatedAt = ctx().clock.now();
   await row.save();
   await recordAudit({ actorId: a.id, action: 'mf.branch.updated', entity: 'branch', entityId: bid, before, after: { active: row.active, code: row.code } });
+  await fanoutUpsert('branch', bid, bid);
   return branchDto(row.toObject());
 }
 export async function setBranchLocation(a: MfActor, bid: string, p: { lat: number; lng: number }) {
@@ -179,6 +185,7 @@ export async function setBranchLocation(a: MfActor, bid: string, p: { lat: numbe
   row.version = (row.version ?? 1) + 1;
   await row.save();
   await recordAudit({ actorId: a.id, action: 'mf.branch.location_set', entity: 'branch', entityId: bid, after: p });
+  await fanoutUpsert('branch', bid, bid);
   return branchDto(row.toObject());
 }
 
@@ -187,12 +194,14 @@ export async function listHolidays() { return { items: (await MfHoliday().find({
 export async function addHoliday(a: MfActor, b: { date: string; name: { bn: string; en?: string }; branchIds?: string[] }) {
   const h = await MfHoliday().create({ ...b, branchIds: b.branchIds ?? [] });
   await recordAudit({ actorId: a.id, action: 'mf.holiday.created', entity: 'holiday', entityId: id(h), after: { date: b.date } });
+  for (const br of await MfBranch().find({}, { _id: 1 }).lean()) await fanoutUpsert('holiday', id(h), String(br._id));
   return { id: id(h), date: h.date, name: nm(h.name), branchIds: h.branchIds ?? [] };
 }
 export async function deleteHoliday(a: MfActor, hid: string) {
   const r = await MfHoliday().deleteOne({ _id: hid });
   if (!r.deletedCount) throw new AppError('NOT_FOUND');
   await recordAudit({ actorId: a.id, action: 'mf.holiday.deleted', entity: 'holiday', entityId: hid });
+  for (const br of await MfBranch().find({}, { _id: 1 }).lean()) await fanoutDelete('holiday', hid, String(br._id));
 }
 const shiftDto = (s: Record<string, any>) => ({ id: id(s), name: nm(s.name), startTime: s.startTime, endTime: s.endTime, graceMin: s.graceMin, breakMin: s.breakMin, active: s.active !== false }); // eslint-disable-line @typescript-eslint/no-explicit-any
 export async function listShifts() { return { items: (await MfShift().find({}).sort({ _id: 1 }).lean()).map(shiftDto) }; }
@@ -200,6 +209,7 @@ export async function upsertShift(a: MfActor, sid: string | null, b: Record<stri
   const s = sid ? await MfShift().findByIdAndUpdate(sid, { $set: b }, { new: true }) : await MfShift().create(b);
   if (!s) throw new AppError('NOT_FOUND');
   await recordAudit({ actorId: a.id, action: sid ? 'mf.shift.updated' : 'mf.shift.created', entity: 'shift', entityId: id(s) });
+  for (const br of await MfBranch().find({}, { _id: 1 }).lean()) await fanoutUpsert('shift', id(s), String(br._id));
   return shiftDto(s.toObject());
 }
 const devDto = (d: Record<string, any>) => ({ id: id(d), userId: d.userId, status: d.status, model: d.model, os: d.os, appVersion: d.appVersion, lastSeenAt: d.lastSeenAt }); // eslint-disable-line @typescript-eslint/no-explicit-any

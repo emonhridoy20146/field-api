@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.66.0
+  version: 1.67.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -12897,6 +12897,9 @@ components:
           - 'null'
         done:
           type: boolean
+        feedSeq:
+          type: integer
+          description: 'Position of the change feed when the snapshot started (1.67.0); the first pull starts here.'
         serverTime:
           type: string
           format: date-time

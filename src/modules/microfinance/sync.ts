@@ -1,0 +1,158 @@
+import { AppError } from '../../core/errors/index.js';
+import { ctx } from '../../core/context/index.js';
+import { IdempotencyModel, payloadHash, withIdempotency } from '../../core/idempotency/index.js';
+import type { MfActor } from './auth.js';
+import { MfBranch, MfChange, MfCounter, MfCustomer, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
+import { meOf } from './auth.js';
+import { customerDetail, scopeFilter } from './customers.js';
+import { loanDto } from './loan-view.js';
+import { getSettings, flagsFor } from './settings.js';
+import { permissionSet, hasAllBranches } from './rbac.js';
+export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
+
+const PAGE = 500;
+const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan'] as const;
+type Entity = (typeof ENTITIES)[number];
+const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
+const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
+
+/** Version gate (FR-MF-017): an app older than `mf.app.minVersion` answers 426 UPGRADE_REQUIRED on sync. */
+export async function versionGate(clientHeader: string | undefined, compare: (a: string, b: string) => number, parse: (h: string | undefined) => { app: string; version: string } | null) {
+  const c = parse(clientHeader);
+  if (!c || c.app !== 'ashar-alo') return;
+  const min = (await import('./settings.js')).settingValue<string>('mf.app.minVersion', null);
+  const m = (await min) ?? '0.0.0';
+  if (compare(c.version, m) < 0) throw new AppError('UPGRADE_REQUIRED', { minVersion: m });
+}
+
+async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid: boolean): Promise<Map<string, Record<string, unknown>>> {
+  const out = new Map<string, Record<string, unknown>>();
+  const inScope = (branchId: string) => hasAllBranches(actor.role) || actor.branchIds.includes(branchId);
+  if (entity === 'customer') {
+    for (const c of await MfCustomer().find({ _id: { $in: ids }, ...(await scopeFilter(actor)) })) out.set(String(c._id), await customerDetail(actor, c.toObject(), canNid, false));
+  } else if (entity === 'loan') {
+    const scope = await scopeFilter(actor);
+    const custIds = new Set((await MfCustomer().find({ ...scope }, { _id: 1 }).lean()).map((c) => String(c._id)));
+    for (const l of await MfLoan().find({ _id: { $in: ids } }).lean()) if (inScope(l.branchId as string) && custIds.has(l.customerId as string)) out.set(String(l._id), await loanDto(l));
+  } else if (entity === 'branch') {
+    for (const b of await MfBranch().find({ _id: { $in: ids } }).lean()) if (inScope(String(b._id))) out.set(String(b._id), { id: String(b._id), code: b.code, name: nm(b.name), active: !!b.active, ...(b.location?.lat != null ? { location: { lat: b.location.lat, lng: b.location.lng } } : {}) });
+  } else if (entity === 'staff') {
+    for (const u of await MfUser().find({ _id: { $in: ids }, branchIds: { $in: actor.branchIds } }).lean()) out.set(String(u._id), { id: String(u._id), name: nm(u.name), employeeCode: u.employeeCode ?? '', role: u.role, active: !!u.active });
+  } else if (entity === 'shift') {
+    for (const s of await MfShift().find({ _id: { $in: ids } }).lean()) out.set(String(s._id), { id: String(s._id), name: nm(s.name), startTime: s.startTime, endTime: s.endTime, graceMin: s.graceMin, breakMin: s.breakMin });
+  } else if (entity === 'holiday') {
+    for (const h of await MfHoliday().find({ _id: { $in: ids } }).lean()) out.set(String(h._id), { id: String(h._id), date: h.date, name: nm(h.name), branchIds: h.branchIds ?? [] });
+  }
+  return out;
+}
+
+/** First install: the whole scope, staged by entity, keyset-paged by `_id`. `feedSeq` is where the first pull starts. */
+export async function bootstrap(actor: MfActor, cursor: string | undefined, canNid: boolean) {
+  const [stageName, last] = (cursor ?? `${ENTITIES[0]}:`).split(':') as [Entity, string];
+  const si = ENTITIES.indexOf(stageName);
+  if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
+  const scope = await scopeFilter(actor);
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
+  if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
+  if (stageName === 'customer') Object.assign(f, scope);
+  if (stageName === 'branch' && !hasAllBranches(actor.role)) f._id = { ...(f._id as object), $in: actor.branchIds };
+  if (stageName === 'loan') f.branchId = hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds };
+  const ids = (await model.find(f, { _id: 1 }).sort({ _id: 1 }).limit(PAGE + 1).lean()).map((r) => String(r._id));
+  const page = ids.slice(0, PAGE);
+  const loaded = await loadEntity(actor, stageName, page, canNid);
+  const items = page.filter((id) => loaded.has(id)).map((id) => ({ entity: stageName, id, data: loaded.get(id)! }));
+  const more = ids.length > PAGE;
+  const nextStage = ENTITIES[si + 1];
+  const nextCursor = more ? `${stageName}:${page[page.length - 1]}` : nextStage ? `${nextStage}:` : null;
+  const head = (await MfCounter().findById('sync_seq').lean())?.value ?? 0;
+  return { stage: stageName, items, nextCursor, done: nextCursor === null, serverTime: iso(ctx().clock.now()), feedSeq: head };
+}
+
+/** Incremental feed. A cursor below the floor cannot be continued: 410 CURSOR_EXPIRED → fresh snapshot, outbox kept. */
+export async function pull(actor: MfActor, cursor: string | undefined, limit: number, canNid: boolean) {
+  const from = Number(cursor ?? 0) || 0;
+  const floor = (await MfCounter().findById('sync_floor').lean())?.value ?? 0;
+  if (from > 0 && from < floor) throw new AppError('CURSOR_EXPIRED');
+  const head = (await MfCounter().findById('sync_seq').lean())?.value ?? 0;
+  const rows = await MfChange()
+    .find({ seq: { $gt: from }, $or: [{ userIds: actor.id }, { fanoutBranchId: { $in: actor.branchIds } }, ...(hasAllBranches(actor.role) ? [{ fanoutBranchId: { $ne: null } }] : [])] })
+    .sort({ seq: 1 })
+    .limit(limit + 1)
+    .lean();
+  const page = rows.slice(0, limit);
+  const byEntity = new Map<string, string[]>();
+  for (const r of page) byEntity.set(r.entity as string, [...(byEntity.get(r.entity as string) ?? []), r.entityId as string]);
+  const loaded = new Map<string, Map<string, Record<string, unknown>>>();
+  for (const [e, ids] of byEntity) loaded.set(e, await loadEntity(actor, e, [...new Set(ids)], canNid));
+  const changes = page.map((r) => {
+    const data = loaded.get(r.entity as string)?.get(r.entityId as string);
+    // a missing record (deleted, or no longer in this user's scope) is a delete: the phone removes it after its own pending mutations
+    return r.op === 'delete' || !data ? { seq: r.seq, entity: r.entity, op: 'delete', id: r.entityId } : { seq: r.seq, entity: r.entity, op: 'upsert', id: r.entityId, data };
+  });
+  const hasMore = rows.length > limit;
+  const settings = (await getSettings({ appOnly: true })).values;
+  return {
+    changes, nextCursor: String(hasMore ? page[page.length - 1]!.seq : Math.max(from, head)), hasMore, serverTime: iso(ctx().clock.now()),
+    me: await meOf(actor), settings, flags: await flagsFor(actor.branchIds[0] ?? null), permissions: [...(await permissionSet(actor))].sort(),
+  };
+}
+
+// ---------- push (ADR-MF-009): idempotent dispatcher with an entity registry
+export interface SyncMutationIn {
+  mutationId: string;
+  entity: string;
+  op: string;
+  payload: Record<string, unknown>;
+  clientTime: string;
+}
+export interface SyncResult {
+  mutationId: string;
+  status: 'applied' | 'replayed' | 'conflict' | 'rejected';
+  entityId?: string;
+  code?: string;
+  message?: string;
+  data?: Record<string, unknown>;
+}
+export interface MutationHandler {
+  /** permission key, checked before the handler runs */
+  permission?: string;
+  /** `mf.module.*` sub-flag that must be on */
+  flag?: string;
+  apply: (actor: MfActor, m: SyncMutationIn) => Promise<{ entityId: string; conflict?: { code: string; message?: string }; data?: Record<string, unknown> }>;
+}
+/** Later phases register their mutation types here (collection in MF-4, visit/note/promise in MF-5, …). */
+const registry = new Map<string, MutationHandler>();
+export const registerMutation = (entity: string, h: MutationHandler) => void registry.set(entity, h);
+export const registeredMutations = () => [...registry.keys()];
+
+export async function push(actor: MfActor, mutations: SyncMutationIn[], has: (key: string) => Promise<boolean>) {
+  if (mutations.length > 50) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'mutations', message: 'at most 50' }] });
+  const flags = await flagsFor(actor.branchIds[0] ?? null);
+  const results: SyncResult[] = [];
+  for (const m of mutations) {
+    const h = registry.get(m.entity);
+    if (!h) { results.push({ mutationId: m.mutationId, status: 'rejected', code: 'UNKNOWN_ENTITY', message: `no handler for ${m.entity}` }); continue; }
+    if ((h.permission && !(await has(h.permission))) ) { results.push({ mutationId: m.mutationId, status: 'rejected', code: 'FORBIDDEN' }); continue; }
+    if (h.flag && !flags[h.flag]) { results.push({ mutationId: m.mutationId, status: 'rejected', code: 'FEATURE_DISABLED', message: h.flag }); continue; }
+    try {
+      const r = await withIdempotency(`mf.sync:${actor.id}`, m.mutationId, payloadHash({ entity: m.entity, op: m.op, payload: m.payload }), async () => {
+        const out = await h.apply(actor, m);
+        return { statusCode: 200, body: { entityId: out.entityId, conflict: out.conflict ?? null, data: out.data ?? {} }, entityId: out.entityId };
+      }, MfIdempotency() as unknown as typeof IdempotencyModel);
+      const b = r.body as { entityId: string; conflict: { code: string; message?: string } | null; data: Record<string, unknown> };
+      results.push({ mutationId: m.mutationId, status: b.conflict ? 'conflict' : r.replayed ? 'replayed' : 'applied', entityId: b.entityId, ...(b.conflict ? b.conflict : {}), data: b.data });
+    } catch (e) {
+      const code = e instanceof AppError ? e.code : 'INTERNAL';
+      // a failed mutation stays visible in the phone's Problems with its code; it is never silently dropped
+      results.push({ mutationId: m.mutationId, status: 'rejected', code, message: e instanceof Error ? e.message : undefined });
+    }
+  }
+  return { results, serverTime: iso(ctx().clock.now()) };
+}
+
+/** Device sync state (what the office sees in Devices): last sync, app version, pending count reported by the phone. */
+export async function touchDevice(actor: MfActor, state: { appVersion?: string | null; pending?: number } = {}) {
+  if (!actor.deviceId) return;
+  await MfDevice().updateOne({ userId: actor.id, deviceId: actor.deviceId }, { $set: { lastSeenAt: ctx().clock.now(), ...(state.appVersion ? { appVersion: state.appVersion } : {}), ...(state.pending != null ? { pendingMutations: state.pending, lastSyncAt: ctx().clock.now() } : {}) } });
+}
