@@ -8,6 +8,7 @@ import type { MfDoc } from './db.js';
 import { outstandingOf } from './domain/loan.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { iso } from './loan-view.js';
+import { raise } from './inbox.js';
 import { MfBranch, MfCollection, MfCounter, MfCustomer, MfLoan, MfReceiptBlock, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
@@ -152,6 +153,7 @@ export async function recordCollection(actor: MfActor, b: CollectionInput): Prom
   await recordAudit({ actorId: actor.id, action: conflictCode ? 'mf.collection.conflict' : 'mf.collection.recorded', entity: 'collection', entityId: String(doc._id), after: { amountPoisha: b.amountPoisha, loanId: doc.loanId, flags, conflictCode } });
   if (cust) await refreshCustomer(String(cust._id));
   await fanout(doc);
+  if (conflictCode) await raise({ type: 'mf.collection.conflict', severity: 'warning', title: 'Collection conflict: ' + conflictCode, link: '/mf/collections/conflicts', branchId, dedupeKey: 'conflict:' + String(doc._id) });
   return { collection: doc, replayed: false, ...(conflictCode ? { conflict: { code: conflictCode } } : {}) };
 }
 
