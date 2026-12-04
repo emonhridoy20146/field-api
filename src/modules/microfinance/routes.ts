@@ -18,6 +18,7 @@ import * as VI from './visits.js';
 import * as PR from './promises.js';
 import * as PN from './pins.js';
 import * as MD from './media.js';
+import * as AT from './attendance.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -354,6 +355,29 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/location/route', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.route(a, q(req)), LOC);
   add('GET', '/mf/tracking/status', perm('mf.location.view'), async (req, _r, a) => LC.status(a, q(req).branchId), LOC);
   add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
+  // ---- attendance and leave (flag mf.module.attendance; MF-6)
+  const ATT = { subFlag: 'mf.module.attendance' };
+  const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional() });
+  add('POST', '/mf/attendance/events', perm('mf.attendance.record'), async (req, reply, a) => { const r = await AT.recordEvent(a, parse(attZ, req.body)); reply.code(r.replayed ? 200 : 201); return AT.eventDto(r.event); }, ATT);
+  add('GET', '/mf/attendance/events', { anyOf: ['mf.attendance.record', 'mf.attendance.view'] }, async (req, _r, a) => AT.events(a, q(req)), ATT);
+  add('GET', '/mf/attendance/me/today', perm('mf.attendance.record'), async (_req, _r, a) => AT.today(a), ATT);
+  add('GET', '/mf/attendance/me/month', perm('mf.attendance.record'), async (req, _r, a) => AT.month(a, q(req).month ?? ''), ATT);
+  add('GET', '/mf/attendance/me/shift', perm('mf.attendance.record'), async (_req, _r, a) => AT.myShift(a), ATT);
+  add('GET', '/mf/attendance/days', perm('mf.attendance.view'), async (req, _r, a) => AT.days(a, { ...q(req), from: q(req).from, to: q(req).to }), ATT);
+  add('POST', '/mf/attendance/corrections', perm('mf.attendance.manage'), async (req, reply, a) => { reply.code(201); return AT.correct(a, parse(z.object({ userId: z.string(), date: dateZ(), reason: z.string().max(500), type: z.string().optional(), at: z.string().optional() }), req.body)); }, ATT);
+  add('PUT', '/mf/attendance/days/:userId/:date/override', perm('mf.attendance.manage'), async (req, _r, a) => { const p = req.params as { userId: string; date: string }; return AT.override(a, p.userId, p.date, parse(z.object({ status: z.string(), reason: z.string().max(500) }), req.body)); }, ATT);
+  add('GET', '/mf/leave-requests', { anyOf: ['mf.leave.request', 'mf.attendance.manage'] }, async (_req, _r, a) => AT.listLeave(a), ATT);
+  add('POST', '/mf/leave-requests', perm('mf.leave.request'), async (req, reply, a) => { reply.code(201); return AT.createLeave(a, parse(z.object({ clientId: z.string().optional(), from: dateZ(), to: dateZ(), reason: z.string().max(500).optional() }), req.body)); }, ATT);
+  add('POST', '/mf/leave-requests/:id/decision', perm('mf.attendance.manage'), async (req, _r, a) => AT.decideLeave(a, id(req), parse(z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().max(500).optional() }), req.body)), ATT);
+  add('POST', '/mf/leave-requests/:id/cancel', perm('mf.leave.request'), async (req, _r, a) => AT.cancelLeave(a, id(req)), ATT);
+  SY.registerMutation('attendance_event', {
+    permission: 'mf.attendance.record', flag: 'mf.module.attendance',
+    apply: async (actor, m) => { const r = await AT.recordEvent(actor, parse(attZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.event._id), data: { flags: r.event.flags } }; },
+  });
+  SY.registerMutation('attendance_selfie', {
+    permission: 'mf.attendance.record', flag: 'mf.module.attendance',
+    apply: async (actor, m) => ({ entityId: await AT.linkSelfie(actor, String(m.payload.eventClientId ?? m.payload.clientId ?? ''), String(m.payload.mediaId ?? m.payload.photoMediaId ?? '')) }),
+  });
 
   // ---- devices, health, audit
   add('GET', '/mf/devices', perm('mf.device.manage'), async (req, _r, a) => M.listDevices(a, q(req).status));

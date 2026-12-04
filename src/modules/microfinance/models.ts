@@ -185,3 +185,21 @@ export const MfTrackToken = () =>
   mfModel('MfTrackToken', new Schema({ userId: String, sessionId: String, deviceId: String, hash: { type: String, index: true }, expiresAt: Date, revokedAt: Date, createdAt: Date }, opts('mf_tracking_tokens')));
 export const MfTrackIncident = () =>
   mfModel('MfTrackIncident', new Schema({ userId: String, branchId: String, kind: String, date: String, openedAt: Date, resolvedAt: Date }, opts('mf_tracking_incidents')));
+export const MfAttEvent = () =>
+  mfModel(
+    'MfAttEvent',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, userId: String, branchId: String, type: String, at: Date, deviceTime: Date, receivedAt: Date, businessDate: String,
+        geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, mock: Boolean, geoUnavailableReason: String, photoMediaId: String, flags: [String], correctedBy: String, reason: String,
+      },
+      opts('mf_attendance_events'),
+    ),
+  );
+export const MfAttOverride = () =>
+  mfModel('MfAttOverride', new Schema({ userId: String, date: String, status: String, reason: String, by: String, at: Date }, opts('mf_attendance_overrides')));
+export const MfLeave = () =>
+  mfModel(
+    'MfLeave',
+    new Schema({ clientId: String, userId: String, branchId: String, from: String, to: String, reason: String, status: { type: String, default: 'pending' }, decidedBy: String, decidedAt: Date, decisionReason: String, createdAt: Date }, opts('mf_leave_requests')),
+  );
