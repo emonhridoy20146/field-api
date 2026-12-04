@@ -2,18 +2,19 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { payloadHash, withIdempotency, type IdempotencyModel } from '../../core/idempotency/index.js';
 import type { MfActor } from './auth.js';
-import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
+import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
 import { customerDetail, scopeFilter } from './customers.js';
 import { loanDto } from './loan-view.js';
 import { collectionDto } from './collections.js';
 import { visitDto, noteDto } from './visits.js';
+import { promiseDto } from './promises.js';
 import { getSettings, flagsFor } from './settings.js';
 import { permissionSet, hasAllBranches } from './rbac.js';
 export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
 
 const PAGE = 500;
-const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note'] as const;
+const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note', 'promise'] as const;
 type Entity = (typeof ENTITIES)[number];
 const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
@@ -42,6 +43,8 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
     for (const v of await MfVisit().find({ _id: { $in: ids } }).lean()) if (v.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(v.branchId as string))) out.set(String(v._id), await visitDto(v));
   } else if (entity === 'note') {
     for (const n of await MfNote().find({ _id: { $in: ids } }).lean()) if (inScope(n.branchId as string)) out.set(String(n._id), await noteDto(n));
+  } else if (entity === 'promise') {
+    for (const p of await MfPromise().find({ _id: { $in: ids } }).lean()) if (p.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await promiseDto(p));
   } else if (entity === 'branch') {
     for (const b of await MfBranch().find({ _id: { $in: ids } }).lean()) if (inScope(String(b._id))) out.set(String(b._id), { id: String(b._id), code: b.code, name: nm(b.name), active: !!b.active, ...(b.location?.lat != null ? { location: { lat: b.location.lat, lng: b.location.lng } } : {}) });
   } else if (entity === 'staff') {
@@ -60,7 +63,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise() }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
   if (stageName === 'customer') Object.assign(f, scope);
@@ -73,6 +76,10 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   }
   if (stageName === 'visit') {
     f.businessDate = { $gte: new Date(ctx().clock.now().getTime() - 60 * 86400_000).toISOString().slice(0, 10) };
+    if (actor.role === 'mf_field_staff') f.userId = actor.id;
+    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  }
+  if (stageName === 'promise') {
     if (actor.role === 'mf_field_staff') f.userId = actor.id;
     else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
   }

@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo promises (roadmap A7, second part: FR-MF-120…124; no contract change)
+- `POST/GET /mf/promises`, `POST /mf/promises/{id}/cancel`, gated by `mf.module.promises`. Date from today to `mf.promises.maxDaysAhead`, amount > 0, one open promise per loan (a new one supersedes it, history kept), follow-up via `followUpOf` (attempt + 1). `withoutFollowUp=true` lists broken promises nobody followed up.
+- Nightly job `mf.promises` (00:30 Dhaka): open promises past date + `mf.promises.graceDays` become `kept` / `partially_kept` / `broken` from counted collections on the loan since the promise was made (`paidTowardPoisha`); audited `mf.promise.kept|broken`.
+- The customer's `promiseCycle` (`open | broken | partial | resolved`, with promise id, date and amount) is recomputed from the latest non-superseded promise on every change and travels in the customer feed.
+- Sync: mutations `promise`, `promise_cancel`; entity `promise` in bootstrap and pull. Indexes migration `20261204-0003`.
+- Tests: `mf-promises.test.ts` (6) with a frozen clock across the 17th/18th/22nd/24th. Still in A7: contact attempts, MF media, pin proposals.
 ### Added — Ashar Alo visits and notes (roadmap A7, first half: FR-MF-100…104; no contract change)
 - `POST/GET /mf/visits`, `GET /mf/visits/{id}`, `POST /mf/visits/{id}/checkout` (by id or clientId), `GET/POST /mf/customers/{id}/notes`, `PATCH /mf/notes/{id}` (author, 15 minutes). Gated by `mf.module.visits`. Idempotent by `clientId`; outcome must be in `mf.visits.outcomes`; flags `far_from_pin` (with `distanceToPinM`), `mock_location`, `no_location`, `same_day_repeat` — a warning, never blocking.
 - Sync: mutation types `visit`, `visit_checkout`, `note`; entities `visit` (60 days; own for staff, branch for managers) and `note` in bootstrap and pull.
