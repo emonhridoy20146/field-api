@@ -2,6 +2,9 @@ import type { ModuleManifest } from '../../core/module/types.js';
 import type { Migration } from '../../core/db/migrations.js';
 import { mfConn } from './db.js';
 import { microfinanceRoutes } from './routes.js';
+import { integrityCheck } from './collections.js';
+import { recordAudit } from './audit.js';
+import { ctx } from '../../core/context/index.js';
 
 /**
  * Ashar Alo (microfinance), ADR-MF-001..016. Owner approval 2026-12-03 (ADR-MF-015) lifted the reservation.
@@ -28,6 +31,20 @@ const mfIndexes: Migration = {
   },
 };
 
+const mfCollectionIndexes: Migration = {
+  id: '20261204-0002-mf-collection-indexes',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_collections').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_collections').createIndex({ receiptNo: 1 }, { unique: true, sparse: true });
+    await d.collection('mf_collections').createIndex({ loanId: 1, businessDate: 1 });
+    await d.collection('mf_collections').createIndex({ branchId: 1, businessDate: -1 });
+    await d.collection('mf_collections').createIndex({ collectorId: 1, businessDate: -1 });
+    await d.collection('mf_collections').createIndex({ status: 1, branchId: 1 });
+    await d.collection('mf_collections').createIndex({ transactionRef: 1 }, { sparse: true });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -51,5 +68,19 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes],
+  // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
+  // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
+  jobs: [
+    {
+      name: 'mf.integrity',
+      schedule: '30 2 * * *',
+      heavy: true,
+      handler: async () => {
+        if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
+        const r = await integrityCheck();
+        for (const m of r.mismatches) await recordAudit({ actorId: 'system', action: 'mf.loan.balance_mismatch', entity: 'loan', entityId: m.loanId, after: m });
+      },
+    },
+  ],
 };

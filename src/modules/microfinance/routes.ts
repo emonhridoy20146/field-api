@@ -13,6 +13,7 @@ import { MfAuditRow } from './models.js';
 import * as CU from './customers.js';
 import * as LO from './loans.js';
 import * as SY from './sync.js';
+import * as CO from './collections.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -236,6 +237,36 @@ export function mfRoutes(app: FastifyInstance) {
     const keys = new Map<string, boolean>();
     const has = async (k: string) => (keys.has(k) ? keys.get(k)! : (keys.set(k, await A.can(req, k)), keys.get(k)!));
     return SY.push(a, b.mutations, has);
+  });
+
+  // ---- collections (flag mf.module.collections; MF-4)
+  const COL = { subFlag: 'mf.module.collections' };
+  const geoZ = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean(), at: z.string(), provider: z.enum(['gps', 'network', 'fused']).optional() });
+  const collectionZ = z.object({
+    clientId: z.string().min(8), customerId: z.string(), loanId: z.string().optional(), amountPoisha: z.number().int(), method: z.string().min(2).max(30), transactionRef: z.string().max(80).optional(),
+    payerName: z.string().max(120).optional(), note: z.string().max(500).optional(), receiptNo: z.string().min(4).max(60), physicalReceiptNo: z.string().max(40).optional(), recordedAt: z.string(), deviceTime: z.string(),
+    geo: geoZ.optional(), geoUnavailableReason: z.enum(['permission_denied', 'location_off', 'timeout', 'no_fix']).optional(), photoMediaId: z.string().optional(), visitClientId: z.string().optional(),
+  });
+  add('POST', '/mf/collections', perm('mf.collection.record'), async (req, reply, a) => {
+    const r = await CO.recordCollection(a, parse(collectionZ, req.body));
+    reply.code(r.replayed ? 200 : 201);
+    return CO.collectionDto(r.collection);
+  }, COL);
+  add('GET', '/mf/collections', perm('mf.collection.view'), async (req, _r, a) => CO.listCollections(a, q(req), limitZ(req)), COL);
+  add('GET', '/mf/collections/conflicts', perm('mf.collection.resolve'), async (req, _r, a) => CO.listConflicts(a, limitZ(req), q(req).cursor), COL);
+  add('GET', '/mf/collections/:id', perm('mf.collection.view'), async (req, _r, a) => CO.getCollection(a, id(req)), COL);
+  add('GET', '/mf/collections/:id/receipt', perm('mf.collection.view'), async (req, _r, a) => CO.receiptOf(a, id(req)), COL);
+  add('POST', '/mf/collections/:id/void', { anyOf: ['mf.collection.void', 'mf.collection.record'] }, async (req, _r, a) => CO.voidCollection(a, id(req), parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason, await A.can(req, 'mf.collection.void')), COL);
+  add('POST', '/mf/collections/:id/resolve', perm('mf.collection.resolve'), async (req, _r, a) => CO.resolveCollection(a, id(req), parse(z.object({ action: z.enum(['apply_to_loan', 'apply_anyway', 'refund', 'void']), loanId: z.string().optional(), note: z.string().min(5).max(500), proofMediaId: z.string().optional() }), req.body)), COL);
+  add('POST', '/mf/receipt-blocks', perm('mf.collection.record'), async (req, _r, a) => CO.allocateReceiptBlock(a, parse(z.object({ deviceId: z.string().min(3), businessDate: dateZ(), size: z.number().int().min(10).max(500).optional() }), req.body)), COL);
+  // the same record through the sync dispatcher (offline-first): a conflict is an answer, not an error
+  SY.registerMutation('collection', {
+    permission: 'mf.collection.record',
+    flag: 'mf.module.collections',
+    apply: async (actor, m) => {
+      const r = await CO.recordCollection(actor, parse(collectionZ, { ...m.payload, clientId: m.mutationId }));
+      return { entityId: String(r.collection._id), ...(r.conflict ? { conflict: { code: r.conflict.code } } : {}), data: { receiptNo: r.collection.receiptNo, outstandingAfterPoisha: r.collection.outstandingAfterPoisha, flags: r.collection.flags } };
+    },
   });
 
   // ---- devices, health, audit
