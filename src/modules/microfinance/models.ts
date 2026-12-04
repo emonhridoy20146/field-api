@@ -203,3 +203,8 @@ export const MfLeave = () =>
     'MfLeave',
     new Schema({ clientId: String, userId: String, branchId: String, from: String, to: String, reason: String, status: { type: String, default: 'pending' }, decidedBy: String, decidedAt: Date, decisionReason: String, createdAt: Date }, opts('mf_leave_requests')),
   );
+
+export const MfNotification = () =>
+  mfModel('MfNotification', new Schema({ userId: String, type: String, title: String, body: String, link: String, readAt: Date, createdAt: Date }, opts('mf_notifications')));
+export const MfNotice = () =>
+  mfModel('MfNotice', new Schema({ title: Schema.Types.Mixed, body: Schema.Types.Mixed, branchIds: [String], roles: [String], requireAck: { type: Boolean, default: false }, recipientIds: [String], acks: [{ userId: String, at: Date }], createdBy: String, createdAt: Date }, opts('mf_notices')));
