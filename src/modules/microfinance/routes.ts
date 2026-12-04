@@ -20,6 +20,7 @@ import * as PN from './pins.js';
 import * as MD from './media.js';
 import * as AT from './attendance.js';
 import * as LC from './location.js';
+import * as RP from './reports.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -357,6 +358,9 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/tracking/status', perm('mf.location.view'), async (req, _r, a) => LC.status(a, q(req).branchId), LOC);
   add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
+  add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
+  add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));
+  add('GET', '/mf/reports/collections', perm('mf.report.view'), async (req, _r, a) => RP.collectionsReport(a, q(req)));
   const ATT = { subFlag: 'mf.module.attendance' };
   const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional(), selfieMediaId: z.string().optional() });
   add('POST', '/mf/attendance/events', perm('mf.attendance.record'), async (req, reply, a) => { const r = await AT.recordEvent(a, parse(attZ, req.body)); reply.code(r.replayed ? 200 : 201); return AT.eventDto(r.event); }, ATT);

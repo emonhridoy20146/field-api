@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo dashboard and reports, first slice (roadmap A9a, FR-MF-200…202; contract already in 1.66.0)
+- `GET /mf/dashboard/overview` (outstanding, collected today, broken promises, collection conflicts, each with the list it counts), `GET /mf/reports/portfolio` (active-loan outstanding by branch) and `GET /mf/reports/collections` (counted collections by day, staff or method). `mf.report.view`, branch scope. Not yet: ageing, snapshots, collection sheet, staff performance, promises, me, exports, inbox, notifications, search.
 ### Added — Ashar Alo location and tracking health (roadmap A8, second part: FR-MF-170…174; no contract change)
 - `POST /mf/location/points` (≤ 500): a point is stored only while the user is on duty at its time (last attendance event that day is work-in or break-end; breaks count only with `mf.location.trackDuringBreak`); nothing on duty in the batch → `422 OFF_DUTY` and nothing is kept; earlier points of a mixed batch are dropped and counted. `POST /mf/location/tracking-token` (24 h, bound to user, device and session, rotates, dies with logout) accepted as `Authorization: Tracking <token>` on the location routes only. `POST /mf/location/state`, `POST /mf/location/heartbeat`.
 - `GET /mf/location/latest` (on-duty staff, freshness), `/route` (day's points), `/tracking/status` (`gps_off` after `gpsOffAlertMin`, `tracking_lost` after `silentAlertMin`), `/tracking/gaps`. Watchdog job `mf.tracking.watchdog` (every 5 min) opens one incident per user, kind and day, audited. Points expire after 90 days (TTL index). Gated by `mf.module.location`; indexes migration `20261204-0006`.
