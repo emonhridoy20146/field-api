@@ -2,7 +2,7 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { businessDate } from '../../core/time/index.js';
 import type { MfActor } from './auth.js';
-import { MfBranch, MfCollection, MfLoan, MfPromise, MfUser } from './models.js';
+import { MfBranch, MfCollection, MfLoan, MfPinProposal, MfPromise, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
 
 /** FR-MF-200…208. Branch scope only (reports are office numbers); money is poisha integers; everything is counted from the same rows the lists show. */
@@ -58,12 +58,13 @@ export async function overview(actor: MfActor, q: { branchId?: string }) {
     MfCollection().find({ ...f, counted: true, businessDate: today }, { amountPoisha: 1 }).lean() as unknown as Promise<Amt[]>,
     MfPromise().countDocuments({ ...f, status: 'broken' }),
   ]);
-  const conflicts = await MfCollection().countDocuments({ ...f, status: 'conflict' });
+  const [conflicts, pinsWaiting] = await Promise.all([MfCollection().countDocuments({ ...f, status: 'conflict' }), MfPinProposal().countDocuments({ ...f, status: 'pending' })]);
   return {
     date: today,
-    outstanding: { poisha: p.totals.outstandingPoisha, loans: p.totals.loans, link: '/mf/loans' },
-    collectedToday: { poisha: sum(todayRows), count: todayRows.length, link: `/mf/collections?from=${today}&to=${today}` },
-    brokenPromises: { count: brokenPromises, link: '/mf/promises?status=broken' },
-    collectionConflicts: { count: conflicts, link: '/mf/collections/conflicts' },
+    collections: { todayPoisha: sum(todayRows), count: todayRows.length, link: `/mf/collections?from=${today}&to=${today}` },
+    portfolio: { outstandingPoisha: p.totals.outstandingPoisha, loans: p.totals.loans, link: '/mf/loans' },
+    promises: { brokenCount: brokenPromises, link: '/mf/promises?status=broken' },
+    pinsWaiting,
+    conflicts,
   };
 }
