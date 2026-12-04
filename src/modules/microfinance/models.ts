@@ -59,3 +59,41 @@ export const MfChange = () =>
   mfModel('MfChange', new Schema({ seq: Number, userIds: [String], branchId: String, fanoutBranchId: String, entity: String, entityId: String, op: String, reason: String, at: Date }, opts('mf_sync_changes')));
 export const MfJobRow = () =>
   mfModel('MfJobRow', new Schema({ _id: String, lastRunKey: String, lockedUntil: Date, lastStartedAt: Date, lastFinishedAt: Date, lastError: String, runs: Number }, opts('mf_jobs')));
+
+export const MfCustomer = () =>
+  mfModel(
+    'MfCustomer',
+    new Schema(
+      {
+        branchId: String, code: String, memberNo: String, name: text, fatherName: String, motherName: String, phone: String,
+        phones: [{ number: String, label: String, of: String, addedBy: String, addedAt: Date }],
+        address: { line: String, village: String, union: String, upazila: String, district: String },
+        nid: String, nidLast4: String, nidHash: String,
+        guarantor: { name: String, phone: String, address: String, relation: String },
+        location: { type: { type: String }, coordinates: [Number] }, locationStatus: { type: String, default: 'missing' }, locationSource: String, locationSetAt: Date,
+        assigneeId: { type: String, default: null }, status: { type: String, default: 'active' }, closedReason: String,
+        payState: { type: String, default: 'onTrack' }, promiseCycle: { state: { type: String, default: 'none' } },
+        totals: { activeLoans: Number, outstandingPoisha: Number, arrearsPoisha: Number, maturedUnpaid: Boolean, daysOverdue: Number, nextDueDate: String, dueTodayPoisha: Number },
+        searchText: String, note: String, createdBy: String, createdAt: Date, updatedAt: Date, version: { type: Number, default: 1 },
+      },
+      opts('mf_customers'),
+    ),
+  );
+export const MfLoan = () =>
+  mfModel(
+    'MfLoan',
+    new Schema(
+      {
+        customerId: String, branchId: String, loanNo: String, bookLoanNo: String, openingReceivablePoisha: Number, receivableAsOf: String,
+        principalPoisha: Number, takenOn: String, maturityDate: String, plan: Schema.Types.Mixed,
+        adjustmentsPoisha: { type: Number, default: 0 }, paidPoisha: { type: Number, default: 0 }, outstandingPoisha: Number, lastCollectionAt: Date,
+        status: { type: String, default: 'active' }, statusReason: String, statusBy: String, statusAt: Date, writtenOffPoisha: { type: Number, default: 0 },
+        note: String, createdBy: String, createdAt: Date, updatedAt: Date, version: { type: Number, default: 1 },
+      },
+      opts('mf_loans'),
+    ),
+  );
+export const MfAdjustmentRow = () =>
+  mfModel('MfAdjustmentRow', new Schema({ loanId: String, customerId: String, branchId: String, amountPoisha: Number, kind: String, reason: String, by: String, at: Date }, opts('mf_loan_adjustments')));
+export const MfCustomerHistory = () =>
+  mfModel('MfCustomerHistory', new Schema({ customerId: String, field: String, before: Schema.Types.Mixed, after: Schema.Types.Mixed, reason: String, by: String, at: Date }, opts('mf_customer_history')));

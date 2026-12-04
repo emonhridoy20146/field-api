@@ -148,3 +148,5 @@ SMS receipts (FR-COL-012), broadcasts (FR-NOT-005), leave (FR-ATT-008), staff-in
 **2026-12-04 (contract 1.66.0):** Ashar Alo (microfinance) MF-1: A1 core refactor merged (1.65.1, token audience, store parameters, core/push, shared/domain); A2 contract published (139 `/mf/*` operations, 118 `Mf*` schemas); A3 module skeleton next. CLAUDE.md rule 11 updated (ADR-MF-015).
 
 **2026-12-04:** Ashar Alo A3 module skeleton (identity, RBAC, branches, users, settings, flags, devices, audit chain, isolation suite) implemented; flag OFF on every environment until the owner turns it on in staging.
+
+**2026-12-04:** Ashar Alo A4 (customers and loans) implemented behind `mf.module.customers`; MF-2 acceptance 1–4 covered by integration tests.

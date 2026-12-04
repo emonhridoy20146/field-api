@@ -10,6 +10,8 @@ import * as A from './auth.js';
 import * as M from './admin.js';
 import * as S from './settings.js';
 import { MfAuditRow } from './models.js';
+import * as CU from './customers.js';
+import * as LO from './loans.js';
 
 const MASTER_FLAG = 'module.microfinance';
 type Access = 'public' | 'self' | { permission: string } | { anyOf: string[] };
@@ -20,6 +22,8 @@ const reasonZ = z.object({ reason: z.string().max(500).optional() }).partial();
 const id = (req: FastifyRequest) => (req.params as { id: string }).id;
 const q = (req: FastifyRequest) => req.query as Record<string, string | undefined>;
 const limitZ = (req: FastifyRequest) => Math.min(100, Math.max(1, Number(q(req).limit ?? 25) || 25));
+const limitZ1000 = (req: FastifyRequest) => Math.min(1000, Math.max(1, Number(q(req).limit ?? 25) || 25));
+const dateZ = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const ifMatch = (req: FastifyRequest) => parseIfMatch(req.headers['if-match'] as string | undefined);
 
 /**
@@ -27,7 +31,7 @@ const ifMatch = (req: FastifyRequest) => parseIfMatch(req.headers['if-match'] as
  * tokens only (a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH). Permission keys are MF keys, never Howlader's.
  */
 export function mfRoutes(app: FastifyInstance) {
-  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; flagOptional?: boolean } = {}) => {
+  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; flagOptional?: boolean; subFlag?: string } = {}) => {
     app.route({
       method, url,
       // `self` marks it as an implemented route for `pnpm openapi:lint`; the real guard is below.
@@ -45,6 +49,7 @@ export function mfRoutes(app: FastifyInstance) {
             if (!ok) throw new AppError('FORBIDDEN', { permission: keys.join('|') });
           }
         }
+        if (extra.subFlag && actor && !(await S.flagsFor(actor.branchIds[0] ?? null))[extra.subFlag]) throw new AppError('FEATURE_DISABLED', { flag: extra.subFlag });
         const out = await h(req, reply, actor as A.MfActor);
         if (reply.sent) return reply;
         if (out === undefined) return reply.code(reply.statusCode === 200 ? 204 : reply.statusCode).send();
@@ -157,6 +162,63 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/shifts', 'self', async () => M.listShifts());
   add('POST', '/mf/shifts', perm('mf.settings.manage'), async (req, reply, a) => { reply.code(201); return M.upsertShift(a, null, parse(shiftZ, req.body)); });
   add('PATCH', '/mf/shifts/:id', perm('mf.settings.manage'), async (req, _r, a) => M.upsertShift(a, id(req), parse(shiftZ.partial(), req.body)));
+
+  // ---- customers and loans (flag mf.module.customers; MF-2)
+  const CF = { subFlag: 'mf.module.customers' };
+  const phoneZ = z.string().min(6).max(30);
+  const addrZ = z.object({ line: z.string().min(1).max(300), village: z.string().max(100).optional(), union: z.string().max(100).optional(), upazila: z.string().max(100).optional(), district: z.string().max(100).optional() });
+  const guarZ = z.object({ name: z.string().min(1).max(200), phone: phoneZ, address: z.string().min(1).max(300), relation: z.string().max(60).optional() });
+  const planZ = z.object({ instalmentAmountPoisha: z.number().int().positive(), frequency: z.enum(['daily', 'weekly', 'monthly']), firstDueDate: dateZ(), weeklyDay: z.enum(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']).optional() });
+  const loanZ = z.object({ openingReceivablePoisha: z.number().int().positive(), receivableAsOf: dateZ().optional(), takenOn: dateZ(), maturityDate: dateZ(), principalPoisha: z.number().int().positive().optional(), plan: planZ.optional(), bookLoanNo: z.string().max(40).optional(), note: z.string().max(500).optional() });
+  const custZ = z.object({ branchId: z.string(), name: nameZ, fatherName: z.string().min(1).max(200), motherName: z.string().min(1).max(200), phone: phoneZ, address: addrZ, nid: z.string().max(30).optional(), guarantor: guarZ, memberNo: z.string().max(40).optional(), note: z.string().max(500).optional(), assigneeId: z.string().optional(), loan: loanZ });
+  const idemKey = (req: FastifyRequest) => {
+    const k = req.headers['idempotency-key'];
+    if (typeof k !== 'string' || k.length < 8) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'Idempotency-Key', message: 'required' }] });
+    return k;
+  };
+  add('GET', '/mf/customers', perm('mf.customer.view'), async (req, _r, a) => CU.listCustomers(a, q(req), limitZ1000(req)), CF);
+  add('GET', '/mf/customers/map', perm('mf.customer.view'), async (req, _r, a) => CU.customerMap(a, q(req)), CF);
+  add('POST', '/mf/customers/duplicates-check', perm('mf.customer.create'), async (req, _r, a) => CU.checkDuplicates(a, parse(z.object({ nid: z.string().optional(), phone: z.string().optional(), guarantorPhone: z.string().optional() }), req.body)), CF);
+  add('POST', '/mf/customers/assign', perm('mf.customer.edit'), async (req, reply, a) => {
+    const b = parse(z.object({ customerIds: z.array(z.string()).min(1).max(500), assigneeId: z.string().nullable() }), req.body);
+    await CU.setAssignee(a, b.customerIds, b.assigneeId);
+    reply.code(204);
+  }, CF);
+  add('POST', '/mf/customers', perm('mf.customer.create'), async (req, reply, a) => {
+    const r = await CU.createCustomer(a, parse(custZ, req.body), idemKey(req));
+    if (r.replayed) reply.header('Idempotent-Replayed', 'true');
+    reply.code(r.replayed ? 200 : 201);
+    return r.body;
+  }, CF);
+  add('GET', '/mf/customers/:id', perm('mf.customer.view'), async (req, reply, a) => {
+    const c = await CU.getCustomer(a, id(req), await A.can(req, 'mf.customer.nid.view'));
+    reply.header('ETag', etag(c.version));
+    return c;
+  }, CF);
+  add('PATCH', '/mf/customers/:id', perm('mf.customer.edit'), async (req, _r, a) =>
+    CU.patchCustomer(a, id(req), parse(z.object({ name: nameZ, fatherName: z.string().min(1), motherName: z.string().min(1), phone: phoneZ, address: addrZ, nid: z.string(), guarantor: guarZ, memberNo: z.string(), note: z.string().max(500), reason: z.string().max(500) }).partial(), req.body), ifMatch(req)), CF);
+  add('POST', '/mf/customers/:id/close', perm('mf.customer.edit'), async (req, _r, a) => CU.closeCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500), code: z.enum(['entered_by_mistake', 'left_area', 'deceased', 'other']) }), req.body)), CF);
+  add('POST', '/mf/customers/:id/reopen', perm('mf.customer.edit'), async (req, _r, a) => CU.reopenCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason), CF);
+  add('POST', '/mf/customers/:id/transfer', perm('mf.customer.edit'), async (req, _r, a) => CU.transferCustomer(a, id(req), parse(z.object({ toBranchId: z.string(), reason: z.string().min(5).max(500) }), req.body)), CF);
+  add('GET', '/mf/customers/:id/timeline', perm('mf.customer.view'), async (req, _r, a) => CU.customerTimeline(a, id(req)), CF);
+  add('GET', '/mf/customers/:id/history', perm('mf.customer.view'), async (req, _r, a) => CU.customerHistory(a, id(req)), CF);
+  add('POST', '/mf/customers/:id/phones', perm('mf.customer.phone.manage'), async (req, _r, a) => CU.addPhones(a, id(req), parse(z.object({ numbers: z.array(z.object({ number: phoneZ, label: z.string().max(20), of: z.enum(['customer', 'guarantor']) })).min(1).max(5) }), req.body).numbers), CF);
+  add('DELETE', '/mf/customers/:id/phones/:number', perm('mf.customer.phone.manage'), async (req, _r, a) => CU.removePhone(a, id(req), decodeURIComponent((req.params as { number: string }).number)), CF);
+  add('PUT', '/mf/customers/:id/assignee', perm('mf.customer.edit'), async (req, _r, a) => {
+    await CU.setAssignee(a, [id(req)], parse(z.object({ assigneeId: z.string().nullable() }), req.body).assigneeId);
+    return CU.getCustomer(a, id(req), false);
+  }, CF);
+  add('POST', '/mf/customers/:id/location', perm('mf.pin.approve'), async (req, _r, a) => CU.setLocation(a, id(req), parse(z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }), req.body)), CF);
+  add('DELETE', '/mf/customers/:id/location', perm('mf.pin.approve'), async (req, _r, a) => CU.setLocation(a, id(req), null, parse(z.object({ reason: z.string().min(5).max(500) }), req.body ?? { reason: q(req).reason }).reason), CF);
+
+  add('GET', '/mf/loans', perm('mf.loan.view'), async (req, _r, a) => LO.listLoans(a, q(req), limitZ(req)), CF);
+  add('POST', '/mf/loans', perm('mf.loan.manage'), async (req, reply, a) => { idemKey(req); reply.code(201); return LO.createLoan(a, parse(loanZ.extend({ customerId: z.string() }), req.body)); }, CF);
+  add('GET', '/mf/loans/:id', perm('mf.loan.view'), async (req, _r, a) => LO.getLoan(a, id(req)), CF);
+  add('PATCH', '/mf/loans/:id', perm('mf.loan.manage'), async (req, _r, a) => LO.patchLoan(a, id(req), parse(z.object({ maturityDate: dateZ().optional(), plan: planZ.optional(), bookLoanNo: z.string().max(40).optional(), note: z.string().max(500).optional(), reason: z.string().min(5).max(500) }), req.body), ifMatch(req)), CF);
+  add('POST', '/mf/loans/:id/adjustments', perm('mf.loan.adjust'), async (req, _r, a) => { idemKey(req); return LO.adjustLoan(a, id(req), parse(z.object({ amountPoisha: z.number().int(), kind: z.enum(['correction', 'charge', 'waiver', 'other']), reason: z.string().min(10).max(500) }), req.body)); }, CF);
+  for (const act of ['close', 'write-off', 'cancel', 'reopen'] as const)
+    add('POST', `/mf/loans/:id/${act}`, perm('mf.loan.adjust'), async (req, _r, a) => LO.changeLoanStatus(a, id(req), act, parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason), CF);
+  add('GET', '/mf/loans/:id/schedule', perm('mf.loan.view'), async (req, _r, a) => LO.loanSchedule(a, id(req)), CF);
 
   // ---- devices, health, audit
   add('GET', '/mf/devices', perm('mf.device.manage'), async (req, _r, a) => M.listDevices(a, q(req).status));

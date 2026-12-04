@@ -318,3 +318,7 @@ Atlas M10 is enough for launch; plan M20 at > 60 staff or when working set > 2 G
 - Atlas cloud backup: snapshots every 6 h, retained 7 days; daily retained 30 days; weekly 12 weeks; monthly 12 months; continuous PITR 48 h (M10+).
 - Object storage: bucket versioning ON, replication to second region/provider (proposed).
 - **Monthly restore drill** (`scripts/restore-drill.sh` + runbook): restore latest snapshot to staging cluster, run `scripts/verify-restore.ts` (counts, latest collection timestamp, hash chain of audit log), record result in `docs/runbooks/restore-log.md`.
+
+### Ashar Alo (database `MF_DB_NAME`, collections `mf_*`): customers and loans (A4)
+`mf_customers`, `mf_loans`, `mf_loan_adjustments` (append-only), `mf_customer_history`; counters `cust:{branch}` and `loan:{branch}:{year}` in `mf_counters`. Field list and indexes: ashar-alo `docs/05-data-model.md §2.3`. Derived caches on the customer (`totals`, `payState`, `status`, `searchText`) are refreshed after every change of its loans. Migration of the A3 index set to cover these collections is a follow-up (the A4 queries are small; indexes are added before the pilot, MF-8).
+
