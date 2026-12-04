@@ -82,6 +82,17 @@ describe('MF-7: dashboard and reports', () => {
     expect(ov.portfolio.outstandingPoisha).toBe(1_450_000);
     expect(ov.collections.todayPoisha).toBe(50_000);
   });
+  it('collection sheet, staff performance and promises report add up to the same receipt', async () => {
+    const sheet = (await bm.get(MF('/reports/collection-sheet?date=2026-11-15&userId=' + (await fsA.get(MF('/auth/me'))).body.id))).body;
+    expect(sheet.totals).toEqual({ count: 1, totalPoisha: 50_000 });
+    expect(sheet.rows[0].receiptNo).toBe('AA-GLC-FSA-261115-1001');
+    const perf = (await bm.get(MF('/reports/staff-performance?month=2026-11'))).body;
+    expect(perf.totals).toEqual({ receipts: 1, collectedPoisha: 50_000 });
+    expect(perf.rows[0].collectedPoisha).toBe(50_000);
+    const pr = (await bm.get(MF('/reports/promises?month=2026-11'))).body;
+    expect(pr.totals.count).toBe(0);
+    expect((await bm.get(MF('/reports/promises?month=nope'))).status).toBe(400);
+  });
   it('rejects a bad range or group, and field staff have no report key', async () => {
     expect((await bm.get(MF('/reports/collections?from=2026-11-16&to=2026-11-15'))).status).toBe(400);
     expect((await bm.get(MF('/reports/collections?groupBy=zzz'))).status).toBe(400);

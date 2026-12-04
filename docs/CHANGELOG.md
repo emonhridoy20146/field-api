@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo reports, second slice (roadmap A9b, FR-MF-203…205)
+- `GET /mf/reports/collection-sheet` (one staff day, every counted receipt), `/staff-performance?month=` and `/promises?month=` (kept / partly kept / broken with promised vs paid). All reports now also answer `rows` (the contract `MfReportRows`), next to the earlier keys. Not yet: ageing, snapshots, `/me`, exports.
 ### Changed — Ashar Alo dashboard overview follows the contract (A9a)
 - `GET /mf/dashboard/overview` returns `collections`, `portfolio`, `promises`, `pinsWaiting` and `conflicts` (the `MfDashboardOverview` names) instead of the first draft names from the previous entry.
 ### Added — Ashar Alo dashboard and reports, first slice (roadmap A9a, FR-MF-200…202; contract already in 1.66.0)
