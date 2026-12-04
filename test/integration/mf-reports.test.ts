@@ -79,8 +79,8 @@ describe('MF-7: dashboard and reports', () => {
     const meth = (await bm.get(MF('/reports/collections?from=2026-11-15&to=2026-11-15&groupBy=method'))).body;
     expect(meth.items).toEqual([{ key: 'cash', count: 1, totalPoisha: 50_000 }]);
     const ov = (await bm.get(MF('/dashboard/overview'))).body;
-    expect(ov.outstanding.poisha).toBe(1_450_000);
-    expect(ov.collectedToday.poisha).toBe(50_000);
+    expect(ov.portfolio.outstandingPoisha).toBe(1_450_000);
+    expect(ov.collections.todayPoisha).toBe(50_000);
   });
   it('rejects a bad range or group, and field staff have no report key', async () => {
     expect((await bm.get(MF('/reports/collections?from=2026-11-16&to=2026-11-15'))).status).toBe(400);
