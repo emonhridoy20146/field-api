@@ -55,7 +55,11 @@ export interface TickOptions {
  */
 export class JobScheduler {
   private timer: NodeJS.Timeout | null = null;
-  constructor(private readonly jobs: JobDef[]) {}
+  constructor(
+    private readonly jobs: JobDef[],
+    /** Lease store; Microfinance may pass a model on its own connection. Default: the shared `jobs` collection. */
+    private readonly store: typeof JobModel = JobModel,
+  ) {}
 
   /** Jobs whose latest slot is due at `at`, quick ones first, with that slot. */
   due(at: Date): { job: JobDef; slot: Date }[] {
@@ -92,8 +96,8 @@ export class JobScheduler {
 
   private async runIfFree(job: JobDef, key: string, budgetMs?: number): Promise<boolean> {
     const now = ctx().clock.now();
-    await JobModel.updateOne({ _id: job.name }, { $setOnInsert: { lastRunKey: null } }, { upsert: true });
-    const claimed = await JobModel.findOneAndUpdate(
+    await this.store.updateOne({ _id: job.name }, { $setOnInsert: { lastRunKey: null } }, { upsert: true });
+    const claimed = await this.store.findOneAndUpdate(
       {
         _id: job.name,
         $and: [{ $or: [{ lastRunKey: null }, { lastRunKey: { $lt: key } }] }, { $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] }],
@@ -103,10 +107,10 @@ export class JobScheduler {
     if (!claimed) return false;
     try {
       await job.handler(budgetMs !== undefined ? { budgetMs } : {});
-      await JobModel.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastFinishedAt: ctx().clock.now(), lastError: null }, $inc: { runs: 1 } });
+      await this.store.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastFinishedAt: ctx().clock.now(), lastError: null }, $inc: { runs: 1 } });
     } catch (err) {
       ctx().logger.error({ err, job: job.name }, 'job failed');
-      await JobModel.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastError: String(err) } });
+      await this.store.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastError: String(err) } });
     }
     return true;
   }

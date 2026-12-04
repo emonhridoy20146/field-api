@@ -3,6 +3,15 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — contract 1.65.1 (Ashar Alo prerequisite A1; ADR-MF-015, ADR-MF-011; no behaviour change for Howlader)
+- **Token audience:** access tokens keep `aud: "fos"`; verification now checks the audience explicitly, treats a legacy token without `aud` as `fos`, and answers a token of another audience with **401 `TOKEN_AUDIENCE_MISMATCH`** (new error code, no Howlader client ever sends one).
+- **Core helpers take a store parameter** (default = today's behaviour): `withIdempotency(..., store)`, `recordChange(s)(..., session, target)` / `nextSeq(..., target)` (`FeedTarget`), `JobScheduler(jobs, store)`.
+- **FCM transport moved** `modules/notifications/{fcm,push}.ts` → `core/push/`; the old paths re-export, tests unchanged.
+- **Business-agnostic rules moved** to `src/shared/domain/` (`promise-cycle`, `late`, `geo-filter`, `stop-detection`); the old module paths re-export, tests unchanged.
+- **dependency-cruiser:** `microfinance` may not import Howlader modules and no Howlader module may import `microfinance`.
+- **CLAUDE.md** rule 11: the microfinance reservation is lifted by the owner (ADR-MF-015); MF module rules live in the ashar-alo repo.
+- Test: `src/core/__tests__/jwt-audience.test.ts`.
+
 #### Fixed (owner report 2026-12-03: collections "not accepted — VALIDATION_FAILED"; FR-COL-002, ADR-012, ADR-018)
 - **Receipt numbers are matched by the collector's whole prefix**, not split by a fixed `{BRANCH}-{STAFF}` pattern: ERP staff codes with a `-` or longer than 10 characters (e.g. `EMP-00007`) made every receipt fail, even from server-issued blocks.
 - **An offline-series receipt (`…-YYMMDD-OFF001`) is accepted under any well-formed prefix**, including the phone's device prefix (`DEV-XXXXXX`) used when no block reached it for the day. The collector comes from the token, so the label is never a reason to drop money.

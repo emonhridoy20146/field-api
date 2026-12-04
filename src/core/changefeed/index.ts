@@ -25,8 +25,15 @@ const changeSchema = new Schema(
 );
 export const ChangeModel = model('SyncChange', changeSchema);
 
-export async function nextSeq(name: string, session?: ClientSession, by = 1): Promise<number> {
-  const doc = await CounterModel.findOneAndUpdate({ _id: name }, { $inc: { value: by } }, { upsert: true, new: true, session });
+/** Where a feed lives: Howlader's by default; Microfinance passes its own models (`mf_sync_changes`, own counters). */
+export interface FeedTarget {
+  changes: typeof ChangeModel;
+  counters: typeof CounterModel;
+}
+const howlader: FeedTarget = { changes: ChangeModel, counters: CounterModel };
+
+export async function nextSeq(name: string, session?: ClientSession, by = 1, target: FeedTarget = howlader): Promise<number> {
+  const doc = await target.counters.findOneAndUpdate({ _id: name }, { $inc: { value: by } }, { upsert: true, new: true, session });
   return doc!.value;
 }
 
@@ -41,15 +48,15 @@ export interface ChangeInput {
   reason?: string;
 }
 
-export async function recordChanges(changes: ChangeInput[], session?: ClientSession): Promise<void> {
+export async function recordChanges(changes: ChangeInput[], session?: ClientSession, target: FeedTarget = howlader): Promise<void> {
   const real = changes
     .map((c) => ({ ...c, userIds: c.userIds.filter((u): u is string => !!u) }))
     .filter((c) => c.userIds.length > 0 || !!c.fanoutBranchId);
   if (!real.length) return;
-  const last = await nextSeq('sync_seq', session, real.length);
+  const last = await nextSeq('sync_seq', session, real.length, target);
   const first = last - real.length + 1;
   const at = ctx().clock.now();
-  await ChangeModel.insertMany(
+  await target.changes.insertMany(
     real.map((c, i) => ({
       seq: first + i,
       userIds: [...new Set(c.userIds)],
@@ -65,7 +72,7 @@ export async function recordChanges(changes: ChangeInput[], session?: ClientSess
   );
 }
 
-export const recordChange = (c: ChangeInput, session?: ClientSession) => recordChanges([c], session);
+export const recordChange = (c: ChangeInput, session?: ClientSession, target?: FeedTarget) => recordChanges([c], session, target);
 
 export async function currentSeq(): Promise<number> {
   const c = await CounterModel.findById('sync_seq').lean();

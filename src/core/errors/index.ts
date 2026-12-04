@@ -3,6 +3,7 @@ export type ErrorCode =
   | 'VALIDATION_FAILED'
   | 'UNAUTHENTICATED'
   | 'TOKEN_EXPIRED'
+  | 'TOKEN_AUDIENCE_MISMATCH'
   | 'INVALID_CREDENTIALS'
   | 'REFRESH_REUSED'
   | 'FORBIDDEN'
@@ -28,6 +29,7 @@ const titles: Record<ErrorCode, { en: string; bn: string }> = {
   VALIDATION_FAILED: { en: 'Validation failed', bn: 'তথ্য সঠিক নয়' },
   UNAUTHENTICATED: { en: 'Authentication required', bn: 'লগইন প্রয়োজন' },
   TOKEN_EXPIRED: { en: 'Access token expired', bn: 'সেশনের মেয়াদ শেষ' },
+  TOKEN_AUDIENCE_MISMATCH: { en: 'This token is not valid for this service', bn: 'এই টোকেন এই সেবার জন্য বৈধ নয়' },
   INVALID_CREDENTIALS: { en: 'Invalid phone/username or password', bn: 'ফোন/ইউজারনেম বা পাসওয়ার্ড ভুল' },
   REFRESH_REUSED: { en: 'Session revoked, please log in again', bn: 'সেশন বাতিল হয়েছে, আবার লগইন করুন' },
   FORBIDDEN: { en: 'You do not have permission for this action', bn: 'এই কাজের অনুমতি নেই' },
@@ -54,6 +56,7 @@ const defaultStatus: Record<ErrorCode, number> = {
   VALIDATION_FAILED: 400,
   UNAUTHENTICATED: 401,
   TOKEN_EXPIRED: 401,
+  TOKEN_AUDIENCE_MISMATCH: 401,
   INVALID_CREDENTIALS: 401,
   REFRESH_REUSED: 401,
   FORBIDDEN: 403,
