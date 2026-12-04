@@ -1,6 +1,6 @@
 import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
-import { IdempotencyModel, payloadHash, withIdempotency } from '../../core/idempotency/index.js';
+import { payloadHash, withIdempotency, type IdempotencyModel } from '../../core/idempotency/index.js';
 import type { MfActor } from './auth.js';
 import { MfBranch, MfChange, MfCounter, MfCustomer, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
