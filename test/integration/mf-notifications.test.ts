@@ -15,14 +15,6 @@ const login = async (phone: string, password = PW, deviceId?: string) => {
   const r = await t.app.inject({ method: 'POST', url: MF('/auth/login'), payload: { login: phone, password, ...(deviceId ? { deviceId } : {}) } });
   return r;
 };
-const idem = () => ({ 'idempotency-key': randomUUID() });
-const body = (over: Record<string, unknown> = {}) => ({
-  branchId: branchA, name: { bn: 'রহিমা বেগম' }, fatherName: 'আব্দুল করিম', motherName: 'জোবেদা খাতুন', phone: '01700000011',
-  address: { line: 'চরকাজল, গলাচিপা', upazila: 'Galachipa', district: 'Patuakhali' }, nid: '1990123456789',
-  guarantor: { name: 'মোঃ সেলিম', phone: '01700000012', address: 'চরকাজল' },
-  loan: { openingReceivablePoisha: 1_500_000, takenOn: '2026-08-01', maturityDate: '2027-07-31', plan: { instalmentAmountPoisha: 50_000, frequency: 'weekly', firstDueDate: '2026-12-17' } },
-  ...over,
-});
 
 beforeAll(async () => {
   t = await createTestApp({ now: '2026-11-15T04:00:00Z', env: { MF_DB_NAME: `mf_${randomUUID().replace(/-/g, '').slice(0, 16)}` } });
