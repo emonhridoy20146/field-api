@@ -172,6 +172,19 @@ export const MfMedia = () =>
     new Schema({ ownerId: String, branchId: String, kind: String, contentType: String, sizeBytes: Number, sha256: String, key: String, capturedAt: Date, status: { type: String, default: 'pending' }, createdAt: Date, confirmedAt: Date }, opts('mf_media')),
   );
 
+export const MfLocPoint = () =>
+  mfModel(
+    'MfLocPoint',
+    new Schema({ userId: String, branchId: String, deviceId: String, t: Date, lat: Number, lng: Number, acc: Number, mock: Boolean, bat: Number, chg: Boolean, spd: Number, hdg: Number, act: String, createdAt: Date }, opts('mf_location_points')),
+  );
+export const MfTrackState = () =>
+  mfModel('MfTrackState', new Schema({ userId: String, branchId: String, deviceId: String, at: Date, state: String, details: Schema.Types.Mixed, createdAt: Date }, opts('mf_tracking_states')));
+export const MfTrackBeat = () =>
+  mfModel('MfTrackBeat', new Schema({ userId: { type: String, unique: true }, branchId: String, deviceId: String, at: Date, data: Schema.Types.Mixed }, opts('mf_tracking_beats')));
+export const MfTrackToken = () =>
+  mfModel('MfTrackToken', new Schema({ userId: String, sessionId: String, deviceId: String, hash: { type: String, index: true }, expiresAt: Date, revokedAt: Date, createdAt: Date }, opts('mf_tracking_tokens')));
+export const MfTrackIncident = () =>
+  mfModel('MfTrackIncident', new Schema({ userId: String, branchId: String, kind: String, date: String, openedAt: Date, resolvedAt: Date }, opts('mf_tracking_incidents')));
 export const MfAttEvent = () =>
   mfModel(
     'MfAttEvent',

@@ -33,7 +33,7 @@ declare module 'fastify' {
   }
 }
 
-const roleOf = (r: string): MfRole => {
+export const roleOf = (r: string): MfRole => {
   if (!(MF_ROLES as readonly string[]).includes(r)) throw new AppError('UNAUTHENTICATED');
   return r as MfRole;
 };
