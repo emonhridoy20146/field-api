@@ -14,6 +14,7 @@ import * as CU from './customers.js';
 import * as LO from './loans.js';
 import * as SY from './sync.js';
 import * as CO from './collections.js';
+import * as VI from './visits.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -267,6 +268,30 @@ export function mfRoutes(app: FastifyInstance) {
       const r = await CO.recordCollection(actor, parse(collectionZ, { ...m.payload, clientId: m.mutationId }));
       return { entityId: String(r.collection._id), ...(r.conflict ? { conflict: { code: r.conflict.code } } : {}), data: { receiptNo: r.collection.receiptNo, outstandingAfterPoisha: r.collection.outstandingAfterPoisha, flags: r.collection.flags } };
     },
+  });
+
+  // ---- visits and notes (flag mf.module.visits; MF-5)
+  const VIS = { subFlag: 'mf.module.visits' };
+  const visitZ = z.object({ clientId: z.string().min(8), customerId: z.string(), outcome: z.string().max(40).optional(), note: z.string().max(1000).optional(), checkInAt: z.string().optional(), checkOutAt: z.string().optional(), geo: geoZ.optional() });
+  const noteZ = z.object({ clientId: z.string().min(8), category: z.string().min(1).max(40), text: z.string().min(1).max(1000) });
+  add('POST', '/mf/visits', perm('mf.visit.record'), async (req, reply, a) => { const r = await VI.recordVisit(a, parse(visitZ, req.body)); reply.code(r.replayed ? 200 : 201); return VI.visitDto(r.visit); }, VIS);
+  add('GET', '/mf/visits', perm('mf.visit.view'), async (req, _r, a) => VI.listVisits(a, q(req), limitZ(req)), VIS);
+  add('GET', '/mf/visits/:id', perm('mf.visit.view'), async (req, _r, a) => VI.getVisit(a, id(req)), VIS);
+  add('POST', '/mf/visits/:id/checkout', perm('mf.visit.record'), async (req, _r, a) => VI.checkoutVisit(a, id(req), parse(z.object({ checkOutAt: z.string().optional() }).passthrough(), req.body ?? {}).checkOutAt), VIS);
+  add('GET', '/mf/customers/:id/notes', perm('mf.note.view'), async (req, _r, a) => VI.listNotes(a, id(req), 20, q(req).cursor), VIS);
+  add('POST', '/mf/customers/:id/notes', perm('mf.note.create'), async (req, reply, a) => { const r = await VI.addNote(a, id(req), parse(noteZ, req.body)); reply.code(r.replayed ? 200 : 201); return VI.noteDto(r.note); }, VIS);
+  add('PATCH', '/mf/notes/:id', perm('mf.note.create'), async (req, _r, a) => VI.patchNote(a, id(req), parse(z.object({ category: z.string().max(40).optional(), text: z.string().max(1000).optional() }), req.body)), VIS);
+  SY.registerMutation('visit', {
+    permission: 'mf.visit.record', flag: 'mf.module.visits',
+    apply: async (actor, m) => { const r = await VI.recordVisit(actor, parse(visitZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.visit._id), data: { flags: r.visit.flags } }; },
+  });
+  SY.registerMutation('visit_checkout', {
+    permission: 'mf.visit.record', flag: 'mf.module.visits',
+    apply: async (actor, m) => { const v = await VI.checkoutVisit(actor, String(m.payload.visitClientId ?? m.payload.visitId ?? ''), typeof m.payload.checkOutAt === 'string' ? m.payload.checkOutAt : undefined); return { entityId: v.id }; },
+  });
+  SY.registerMutation('note', {
+    permission: 'mf.note.create', flag: 'mf.module.visits',
+    apply: async (actor, m) => { const r = await VI.addNote(actor, String(m.payload.customerId ?? ''), parse(noteZ, { clientId: m.mutationId, category: m.payload.category ?? 'general', text: m.payload.text ?? m.payload.body })); return { entityId: String(r.note._id) }; },
   });
 
   // ---- devices, health, audit

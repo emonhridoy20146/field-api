@@ -115,3 +115,21 @@ export const MfCollection = () =>
   );
 export const MfReceiptBlock = () =>
   mfModel('MfReceiptBlock', new Schema({ userId: String, deviceId: String, businessDate: String, prefix: String, fromSeq: Number, toSeq: Number, createdAt: Date }, opts('mf_receipt_blocks')));
+
+export const MfVisit = () =>
+  mfModel(
+    'MfVisit',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, userId: String, outcome: String, note: String,
+        geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, distanceToPinM: Number, flags: [String],
+        checkInAt: Date, checkOutAt: Date, businessDate: String, receivedAt: Date, photos: [{ mediaId: String }],
+      },
+      opts('mf_visits'),
+    ),
+  );
+export const MfNote = () =>
+  mfModel(
+    'MfNote',
+    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, category: String, text: String, createdBy: String, createdAt: Date, updatedAt: Date }, opts('mf_notes')),
+  );
