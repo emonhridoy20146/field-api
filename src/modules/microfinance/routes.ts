@@ -21,6 +21,7 @@ import * as MD from './media.js';
 import * as AT from './attendance.js';
 import * as LC from './location.js';
 import * as RP from './reports.js';
+import * as NT from './notifications.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -358,6 +359,11 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/tracking/status', perm('mf.location.view'), async (req, _r, a) => LC.status(a, q(req).branchId), LOC);
   add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
+  add('GET', '/mf/notifications', 'self', async (req, _r, a) => NT.list(a, q(req)));
+  add('POST', '/mf/notifications/read', 'self', async (req, reply, a) => { await NT.markRead(a, parse(z.object({ ids: z.array(z.string()).max(200).optional(), all: z.boolean().optional() }), req.body)); reply.code(204); });
+  add('GET', '/mf/notices', 'self', async (_req, _r, a) => NT.mine(a));
+  add('POST', '/mf/notices', perm('mf.notice.broadcast'), async (req, reply, a) => { reply.code(201); return NT.create(a, parse(z.object({ title: z.object({ bn: z.string().max(200), en: z.string().max(200).optional() }), body: z.object({ bn: z.string().max(4000), en: z.string().max(4000).optional() }), branchIds: z.array(z.string()).optional(), roles: z.array(z.string()).optional(), requireAck: z.boolean().optional() }), req.body)); });
+  add('GET', '/mf/notices/:id/recipients', perm('mf.notice.broadcast'), async (req, _r, a) => NT.recipients(a, id(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));
   add('GET', '/mf/reports/collection-sheet', perm('mf.report.view'), async (req, _r, a) => RP.collectionSheet(a, q(req)));

@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo notifications and notices, first slice (roadmap A9c, FR-MF-185/186)
+- `GET /mf/notifications` (own, cursor, `unread` count) and `POST /mf/notifications/read` (ids or all); `GET /mf/notices` (addressed to me), `POST /mf/notices` (`mf.notice.broadcast`, branch and role targeting, `requireAck`; each recipient also gets a notification) and `GET /mf/notices/{id}/recipients`. An internal `notify()` is the one place other modules add a notification (bodies carry no phone or NID). Not yet: FCM push sends, notice acknowledgement (the contract has no ack route; to be added contract-first), reminder jobs.
 ### Added — Ashar Alo reports, second slice (roadmap A9b, FR-MF-203…205)
 - `GET /mf/reports/collection-sheet` (one staff day, every counted receipt), `/staff-performance?month=` and `/promises?month=` (kept / partly kept / broken with promised vs paid). All reports now also answer `rows` (the contract `MfReportRows`), next to the earlier keys. Not yet: ageing, snapshots, `/me`, exports.
 ### Changed — Ashar Alo dashboard overview follows the contract (A9a)
