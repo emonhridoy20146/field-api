@@ -97,3 +97,21 @@ export const MfAdjustmentRow = () =>
   mfModel('MfAdjustmentRow', new Schema({ loanId: String, customerId: String, branchId: String, amountPoisha: Number, kind: String, reason: String, by: String, at: Date }, opts('mf_loan_adjustments')));
 export const MfCustomerHistory = () =>
   mfModel('MfCustomerHistory', new Schema({ customerId: String, field: String, before: Schema.Types.Mixed, after: Schema.Types.Mixed, reason: String, by: String, at: Date }, opts('mf_customer_history')));
+
+export const MfCollection = () =>
+  mfModel(
+    'MfCollection',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, collectorId: String,
+        amountPoisha: Number, method: String, transactionRef: String, payerName: String, note: String, receiptNo: { type: String, unique: true, sparse: true }, physicalReceiptNo: String,
+        geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, geoUnavailableReason: String, photoMediaId: String, visitClientId: String,
+        recordedAt: Date, deviceTime: Date, receivedAt: Date, businessDate: String, status: String, counted: Boolean, flags: [String], outstandingAfterPoisha: Number,
+        conflictCode: String, resolution: { action: String, by: String, at: Date, note: String, proofMediaId: String, loanId: String }, void: { by: String, at: Date, reason: String },
+        events: [{ at: Date, by: String, kind: String, note: String }],
+      },
+      opts('mf_collections'),
+    ),
+  );
+export const MfReceiptBlock = () =>
+  mfModel('MfReceiptBlock', new Schema({ userId: String, deviceId: String, businessDate: String, prefix: String, fromSeq: Number, toSeq: Number, createdAt: Date }, opts('mf_receipt_blocks')));

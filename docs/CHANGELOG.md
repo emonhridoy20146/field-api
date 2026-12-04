@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo collections (roadmap A6, FR-MF-070…080; no contract change, the routes were declared in 1.66.0)
+- `POST /mf/collections` (idempotent by `clientId`; replay answers 200 with the same row, same key + other payload `409 IDEMPOTENCY_MISMATCH`), `GET /mf/collections` (date/branch/collector/method/status/flag filters, totals by method and collector), `GET /mf/collections/{id}`, `/receipt`, `/conflicts`, `POST /{id}/void` and `/{id}/resolve`, `POST /mf/receipt-blocks`. Gated by `mf.module.collections`.
+- Loan outstanding moves with every counted collection (`$inc` on `paidPoisha`, outstanding recomputed, paid-off flips back on void/adjust); a collection for a closed/missing loan, closed customer or out-of-scope customer is stored as a **conflict** (never dropped) and resolved by `apply_to_loan`, `apply_anyway`, `refund` (proof) or `void`. Flags: `far_from_pin`, `mock_location`, `no_location`, `clock_skew`, `late_sync`, `duplicate_txn_ref`, `large_amount`, `same_day_repeat`, `overpaid`. A taken receipt number answers 422 `RECEIPT_NO_TAKEN` and leaves the loan untouched.
+- Sync: mutation type `collection` through the push dispatcher (conflict = answer, not error); entity `collection` in bootstrap (last 60 days; own for staff, branch for managers) and pull (collector + branch fan-out).
+- Job `mf.integrity` (02:30 Dhaka): recomputes every active loan's outstanding from its parts; differences are audited as `mf.loan.balance_mismatch` (the inbox item comes with MF-7). Indexes migration `20261204-0002`.
+- Tests: `mf-collections.test.ts` (10).
 ### Added — Ashar Alo sync (roadmap A5; contract 1.67.0, additive: `MfSyncBootstrap.feedSeq`)
 - **Change feed** `mf_sync_changes` (own counters, the core helper pointed at the MF models): every MF write path records its entity — customers and loans (branch fan-out) after every change, branches, staff, holidays and shifts; a transfer writes a tombstone for the old branch.
 - **`GET /mf/sync/bootstrap`**: staged snapshot (branches → staff → shifts → holidays → customers → loans), keyset-paged, only the user's scope, NID never in the feed without `mf.customer.nid.view`; returns `feedSeq`, the position where the first pull starts.

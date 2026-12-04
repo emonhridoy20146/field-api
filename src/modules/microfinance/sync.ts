@@ -2,16 +2,17 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { payloadHash, withIdempotency, type IdempotencyModel } from '../../core/idempotency/index.js';
 import type { MfActor } from './auth.js';
-import { MfBranch, MfChange, MfCounter, MfCustomer, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
+import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
 import { customerDetail, scopeFilter } from './customers.js';
 import { loanDto } from './loan-view.js';
+import { collectionDto } from './collections.js';
 import { getSettings, flagsFor } from './settings.js';
 import { permissionSet, hasAllBranches } from './rbac.js';
 export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
 
 const PAGE = 500;
-const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan'] as const;
+const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection'] as const;
 type Entity = (typeof ENTITIES)[number];
 const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
@@ -34,6 +35,8 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
     const scope = await scopeFilter(actor);
     const custIds = new Set((await MfCustomer().find({ ...scope }, { _id: 1 }).lean()).map((c) => String(c._id)));
     for (const l of await MfLoan().find({ _id: { $in: ids } }).lean()) if (inScope(l.branchId as string) && custIds.has(l.customerId as string)) out.set(String(l._id), await loanDto(l));
+  } else if (entity === 'collection') {
+    for (const c of await MfCollection().find({ _id: { $in: ids } }).lean()) if (c.collectorId === actor.id || (actor.role !== 'mf_field_staff' && inScope(c.branchId as string))) out.set(String(c._id), await collectionDto(c));
   } else if (entity === 'branch') {
     for (const b of await MfBranch().find({ _id: { $in: ids } }).lean()) if (inScope(String(b._id))) out.set(String(b._id), { id: String(b._id), code: b.code, name: nm(b.name), active: !!b.active, ...(b.location?.lat != null ? { location: { lat: b.location.lat, lng: b.location.lng } } : {}) });
   } else if (entity === 'staff') {
@@ -52,11 +55,17 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection() }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
   if (stageName === 'customer') Object.assign(f, scope);
   if (stageName === 'branch' && !hasAllBranches(actor.role)) f._id = { ...(f._id as object), $in: actor.branchIds };
+  if (stageName === 'collection') {
+    // the snapshot carries the last 60 days; the phone's own are always there, a manager also sees the branch
+    f.businessDate = { $gte: new Date(ctx().clock.now().getTime() - 60 * 86400_000).toISOString().slice(0, 10) };
+    if (actor.role === 'mf_field_staff') f.collectorId = actor.id;
+    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  }
   if (stageName === 'loan') f.branchId = hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds };
   const ids = (await model.find(f, { _id: 1 }).sort({ _id: 1 }).limit(PAGE + 1).lean()).map((r) => String(r._id));
   const page = ids.slice(0, PAGE);
