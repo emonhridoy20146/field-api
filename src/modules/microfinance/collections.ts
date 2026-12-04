@@ -36,7 +36,7 @@ export interface CollectionInput {
   visitClientId?: string;
 }
 
-const distanceM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+export const distanceM = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
   const r = Math.PI / 180, R = 6371000;
   const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
   const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;

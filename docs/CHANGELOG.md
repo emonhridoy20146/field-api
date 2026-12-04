@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo visits and notes (roadmap A7, first half: FR-MF-100…104; no contract change)
+- `POST/GET /mf/visits`, `GET /mf/visits/{id}`, `POST /mf/visits/{id}/checkout` (by id or clientId), `GET/POST /mf/customers/{id}/notes`, `PATCH /mf/notes/{id}` (author, 15 minutes). Gated by `mf.module.visits`. Idempotent by `clientId`; outcome must be in `mf.visits.outcomes`; flags `far_from_pin` (with `distanceToPinM`), `mock_location`, `no_location`, `same_day_repeat` — a warning, never blocking.
+- Sync: mutation types `visit`, `visit_checkout`, `note`; entities `visit` (60 days; own for staff, branch for managers) and `note` in bootstrap and pull.
+- Tests: `mf-visits.test.ts` (8). Still in A7: contact attempts, MF media, promises, pin proposals.
 ### Added — Ashar Alo collections (roadmap A6, FR-MF-070…080; no contract change, the routes were declared in 1.66.0)
 - `POST /mf/collections` (idempotent by `clientId`; replay answers 200 with the same row, same key + other payload `409 IDEMPOTENCY_MISMATCH`), `GET /mf/collections` (date/branch/collector/method/status/flag filters, totals by method and collector), `GET /mf/collections/{id}`, `/receipt`, `/conflicts`, `POST /{id}/void` and `/{id}/resolve`, `POST /mf/receipt-blocks`. Gated by `mf.module.collections`.
 - Loan outstanding moves with every counted collection (`$inc` on `paidPoisha`, outstanding recomputed, paid-off flips back on void/adjust); a collection for a closed/missing loan, closed customer or out-of-scope customer is stored as a **conflict** (never dropped) and resolved by `apply_to_loan`, `apply_anyway`, `refund` (proof) or `void`. Flags: `far_from_pin`, `mock_location`, `no_location`, `clock_skew`, `late_sync`, `duplicate_txn_ref`, `large_amount`, `same_day_repeat`, `overpaid`. A taken receipt number answers 422 `RECEIPT_NO_TAKEN` and leaves the loan untouched.
