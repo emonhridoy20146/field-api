@@ -358,7 +358,7 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
   const ATT = { subFlag: 'mf.module.attendance' };
-  const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional() });
+  const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional(), selfieMediaId: z.string().optional() });
   add('POST', '/mf/attendance/events', perm('mf.attendance.record'), async (req, reply, a) => { const r = await AT.recordEvent(a, parse(attZ, req.body)); reply.code(r.replayed ? 200 : 201); return AT.eventDto(r.event); }, ATT);
   add('GET', '/mf/attendance/events', { anyOf: ['mf.attendance.record', 'mf.attendance.view'] }, async (req, _r, a) => AT.events(a, q(req)), ATT);
   add('GET', '/mf/attendance/me/today', perm('mf.attendance.record'), async (_req, _r, a) => AT.today(a), ATT);
@@ -377,7 +377,7 @@ export function mfRoutes(app: FastifyInstance) {
   });
   SY.registerMutation('attendance_selfie', {
     permission: 'mf.attendance.record', flag: 'mf.module.attendance',
-    apply: async (actor, m) => ({ entityId: await AT.linkSelfie(actor, String(m.payload.eventClientId ?? m.payload.clientId ?? ''), String(m.payload.mediaId ?? m.payload.photoMediaId ?? '')) }),
+    apply: async (actor, m) => ({ entityId: await AT.linkSelfie(actor, String(m.payload.eventClientId ?? m.payload.clientId ?? ''), String(m.payload.mediaId ?? m.payload.selfieMediaId ?? m.payload.photoMediaId ?? '')) }),
   });
 
   // ---- devices, health, audit
