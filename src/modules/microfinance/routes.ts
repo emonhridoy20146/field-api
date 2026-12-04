@@ -17,6 +17,7 @@ import * as CO from './collections.js';
 import * as VI from './visits.js';
 import * as PR from './promises.js';
 import * as PN from './pins.js';
+import * as MD from './media.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -285,7 +286,12 @@ export function mfRoutes(app: FastifyInstance) {
   add('PATCH', '/mf/notes/:id', perm('mf.note.create'), async (req, _r, a) => VI.patchNote(a, id(req), parse(z.object({ category: z.string().max(40).optional(), text: z.string().max(1000).optional() }), req.body)), VIS);
   SY.registerMutation('visit', {
     permission: 'mf.visit.record', flag: 'mf.module.visits',
-    apply: async (actor, m) => { const r = await VI.recordVisit(actor, parse(visitZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.visit._id), data: { flags: r.visit.flags } }; },
+    apply: async (actor, m) => {
+      // op `update` with `photoMediaIds`: the phone links its confirmed photos to a visit it already sent
+      if (m.op === 'update') return { entityId: await VI.linkVisitPhotos(actor, String(m.payload.clientId ?? ''), ((m.payload.photoMediaIds as string[] | undefined) ?? []).map(String)) };
+      const r = await VI.recordVisit(actor, parse(visitZ, { ...m.payload, clientId: m.mutationId }));
+      return { entityId: String(r.visit._id), data: { flags: r.visit.flags } };
+    },
   });
   SY.registerMutation('visit_checkout', {
     permission: 'mf.visit.record', flag: 'mf.module.visits',
@@ -329,6 +335,13 @@ export function mfRoutes(app: FastifyInstance) {
     flag: 'mf.module.visits',
     apply: async (actor, m) => { const r = await PN.recordContact(actor, { ...(m.payload as Record<string, never>), clientId: m.mutationId, customerId: String(m.payload.customerId ?? ''), channel: String(m.payload.channel ?? ''), at: String(m.payload.at ?? m.clientTime) }); return { entityId: r.id }; },
   });
+
+  // ---- media (camera photos; MF-5): presigned PUT under the `mf/` prefix
+  const origin = (req: FastifyRequest) => (typeof req.headers.origin === 'string' ? req.headers.origin : undefined);
+  const mediaUploadZ = z.object({ kind: z.string(), contentType: z.string(), sizeBytes: z.number().int(), sha256: z.string(), capturedAt: z.string() });
+  add('POST', '/mf/media/upload-url', 'self', async (req, _r, a) => MD.mfUploadUrl(a, parse(mediaUploadZ, req.body), origin(req)));
+  add('POST', '/mf/media/:id/confirm', 'self', async (req, _r, a) => MD.mfConfirm(a, id(req)));
+  add('GET', '/mf/media/:id/url', 'self', async (req, _r, a) => MD.mfSignedUrl(a, id(req), origin(req)));
 
   // ---- devices, health, audit
   add('GET', '/mf/devices', perm('mf.device.manage'), async (req, _r, a) => M.listDevices(a, q(req).status));

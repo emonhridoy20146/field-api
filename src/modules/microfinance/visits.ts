@@ -11,6 +11,7 @@ import { iso } from './loan-view.js';
 import { MfCustomer, MfNote, MfUser, MfVisit } from './models.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
+import { ownsMedia } from './media.js';
 
 /** FR-MF-100..106. Visits and notes are idempotent by `clientId` (= the sync mutationId); a repeat returns the stored row. */
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
@@ -68,6 +69,19 @@ export async function recordVisit(actor: MfActor, b: VisitIn): Promise<{ visit: 
   await recordMfChange({ entity: 'visit', entityId: String(doc._id), op: 'upsert', branchId: cust.branchId, fanoutBranchId: undefined, userIds: [actor.id] });
   await fanoutUpsert('visit', String(doc._id), cust.branchId);
   return { visit: doc, replayed: false };
+}
+
+/** The phone links its confirmed photos to a visit it already sent (`visit` with op `update`). */
+export async function linkVisitPhotos(actor: MfActor, visitClientId: string, mediaIds: string[]) {
+  const v = await MfVisit().findOne({ clientId: visitClientId });
+  if (!v || v.userId !== actor.id) throw new AppError('NOT_FOUND');
+  for (const id of mediaIds) if (!(await ownsMedia(actor, id))) throw bad('photoMediaIds', 'not your upload');
+  const have = new Set((v.photos ?? []).map((p: { mediaId: string }) => p.mediaId));
+  for (const id of mediaIds) if (!have.has(id)) v.photos.push({ mediaId: id });
+  await v.save();
+  await recordMfChange({ entity: 'visit', entityId: String(v._id), op: 'upsert', branchId: v.branchId, fanoutBranchId: undefined, userIds: [actor.id] });
+  await fanoutUpsert('visit', String(v._id), v.branchId);
+  return String(v._id);
 }
 
 /** Check-out by the visit's id or its clientId (the phone only knows the clientId until the first answer). */

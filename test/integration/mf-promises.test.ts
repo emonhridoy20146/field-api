@@ -112,7 +112,8 @@ describe('MF-5b: promises', () => {
     await relogin();
     const broken = (await bm.get(MF(`/promises?status=broken&withoutFollowUp=true`))).body.items[0];
     expect(broken).toBeTruthy();
-    const fu = await fsA.post(MF('/promises'), promise({ promisedDate: '2026-11-21', followUpOf: broken.id, promisedAmountPoisha: 30_000 }));
+    // the phone may know the broken promise only by its clientId
+    const fu = await fsA.post(MF('/promises'), promise({ promisedDate: '2026-11-21', followUpOf: broken.clientId, promisedAmountPoisha: 30_000 }));
     expect(fu.body.attempt).toBe(2);
     expect(fu.body.followUpOf).toBe(broken.id);
     expect((await bm.get(MF(`/promises?status=broken&withoutFollowUp=true`))).body.items).toHaveLength(0);
