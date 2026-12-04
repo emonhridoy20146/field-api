@@ -34,7 +34,9 @@ function k() {
   return keys;
 }
 
-export async function signAccessToken(claims: AccessClaims, now: Date, ttlSec: number): Promise<{ token: string; expiresAt: Date }> {
+export type TokenAudience = 'fos' | 'mf';
+
+export async function signAccessToken(claims: AccessClaims, now: Date, ttlSec: number, audience: TokenAudience = 'fos'): Promise<{ token: string; expiresAt: Date }> {
   const iat = Math.floor(now.getTime() / 1000);
   const exp = iat + ttlSec;
   const token = await new SignJWT({ sid: claims.sid, role: claims.role })
@@ -43,19 +45,20 @@ export async function signAccessToken(claims: AccessClaims, now: Date, ttlSec: n
     .setIssuedAt(iat)
     .setExpirationTime(exp)
     .setIssuer('field-api')
-    .setAudience('fos')
+    .setAudience(audience)
     .sign(k().priv);
   return { token, expiresAt: new Date(exp * 1000) };
 }
 
-export async function verifyAccessToken(token: string, now: Date): Promise<AccessClaims> {
+/**
+ * Verifies signature, issuer and expiry, then the audience (ADR-MF-002). A legacy token without `aud` counts as `fos`;
+ * a token for another audience answers 401 TOKEN_AUDIENCE_MISMATCH so a Howlader token never works on /mf and back.
+ */
+export async function verifyAccessToken(token: string, now: Date, expected: TokenAudience = 'fos'): Promise<AccessClaims> {
   try {
-    const { payload } = await jwtVerify(token, k().pub, {
-      issuer: 'field-api',
-      audience: 'fos',
-      currentDate: now,
-      algorithms: [ALG],
-    });
+    const { payload } = await jwtVerify(token, k().pub, { issuer: 'field-api', currentDate: now, algorithms: [ALG] });
+    const aud = payload.aud === undefined ? 'fos' : Array.isArray(payload.aud) ? payload.aud[0] : payload.aud;
+    if (aud !== expected) throw new AppError('TOKEN_AUDIENCE_MISMATCH', { expected, got: aud });
     if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') throw new AppError('UNAUTHENTICATED');
     return { sub: payload.sub, sid: payload.sid, role: payload.role as Role };
   } catch (e) {

@@ -952,7 +952,7 @@ GET /api/v1/admin/summary            If-None-Match: W/"…"   → 304 when nothi
 | HTTP | code | Meaning / client behaviour |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | `details.fields[]` per field; show inline. |
-| 401 | `UNAUTHENTICATED` / `TOKEN_EXPIRED` | Refresh then retry once. With a tracking token (1.49.0): `details.reason` `TRACKING_TOKEN_INVALID` / `TRACKING_TOKEN_EXPIRED` / `TRACKING_TOKEN_NOT_ALLOWED`; never refresh from the native service, keep points buffered. |
+| 401 | `UNAUTHENTICATED` / `TOKEN_EXPIRED` / `TOKEN_AUDIENCE_MISMATCH` (1.65.1: a token of another business, e.g. an Ashar Alo `aud: mf` token on a Howlader route; do not refresh) | Refresh then retry once. With a tracking token (1.49.0): `details.reason` `TRACKING_TOKEN_INVALID` / `TRACKING_TOKEN_EXPIRED` / `TRACKING_TOKEN_NOT_ALLOWED`; never refresh from the native service, keep points buffered. |
 | 401 | `INVALID_CREDENTIALS` | Show generic message. |
 | 401 | `REFRESH_REUSED` | Session family revoked → force login. |
 | 403 | `FORBIDDEN` | Missing permission (`details.permission`). |

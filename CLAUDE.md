@@ -18,7 +18,7 @@ Read before coding: `docs/01-system-analysis.md` → `docs/02-requirements.md` �
 8. **Time:** store UTC; compute business dates with `core/time` (Asia/Dhaka). Never use `new Date()` directly in domain code — inject the clock.
 9. **Plan length is never hardcoded.** No month arithmetic for "final due date"; use ERP `finalDueDate` / max schedule date.
 10. **API versioning:** `/api/v1` is additive-only. Removing/renaming fields or changing meaning needs `/api/v2` and an ADR.
-11. **Microfinance:** do not implement anything under `microfinance` — reserved (FR-MF-001).
+11. **Microfinance (Ashar Alo, ADR-MF-015, owner approval 2026-12-03):** implemented only in `src/modules/microfinance/**` under `/api/v1/mf/*`, following the MF module rules in the `ashar-alo` repo (`docs/04-architecture.md §2–3`, `docs/08-decisions.md`). MF tokens carry `aud: "mf"`; MF code uses `core/` and `shared/` only, never a Howlader module (and the reverse), enforced by dependency-cruiser. Do not change Howlader behaviour for MF.
 12. **Location:** never accept or store points outside duty hours.
 
 ## 3. Security rules

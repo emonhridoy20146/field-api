@@ -50,13 +50,15 @@ export async function withIdempotency<T>(
   key: string,
   hash: string,
   fn: () => Promise<{ statusCode: number; body: T; entityId?: string }>,
+  /** Record store; Microfinance passes its own (`mf_idempotency_records`, own connection). Default: Howlader's. */
+  store: typeof IdempotencyModel = IdempotencyModel,
 ): Promise<IdempotentResult<T>> {
   const id = `${scope}:${key}`;
   try {
-    await IdempotencyModel.create({ _id: id, scope, payloadHash: hash, createdAt: ctx().clock.now() });
+    await store.create({ _id: id, scope, payloadHash: hash, createdAt: ctx().clock.now() });
   } catch (e) {
     if (!isDuplicateKey(e)) throw e;
-    const existing = await IdempotencyModel.findById(id).lean();
+    const existing = await store.findById(id).lean();
     if (!existing) throw e;
     if (existing.payloadHash !== hash) throw new AppError('IDEMPOTENCY_MISMATCH', { idempotencyKey: key });
     if (existing.state !== 'done') throw new AppError('INVALID_STATE', { reason: 'REQUEST_IN_PROGRESS' });
@@ -64,13 +66,13 @@ export async function withIdempotency<T>(
   }
   try {
     const res = await fn();
-    await IdempotencyModel.updateOne(
+    await store.updateOne(
       { _id: id },
       { $set: { state: 'done', statusCode: res.statusCode, response: res.body, entityId: res.entityId } },
     );
     return { ...res, replayed: false };
   } catch (err) {
-    await IdempotencyModel.deleteOne({ _id: id, state: 'pending' });
+    await store.deleteOne({ _id: id, state: 'pending' });
     throw err;
   }
 }
