@@ -93,6 +93,15 @@ describe('MF-7: dashboard and reports', () => {
     expect(pr.totals.count).toBe(0);
     expect((await bm.get(MF('/reports/promises?month=nope'))).status).toBe(400);
   });
+  it('search finds the customer and the receipt in scope, needs 2 characters, and hides parts without the view key', async () => {
+    const s = (await bm.get(MF('/search?q=' + encodeURIComponent('রহিমা')))).body;
+    expect(s.customers.length).toBe(1);
+    const rc = (await bm.get(MF('/search?q=AA-GLC-FSA-261115-1001'))).body;
+    expect(rc.receipts).toHaveLength(1);
+    expect(rc.receipts[0].amountPoisha).toBe(50_000);
+    expect((await bm.get(MF('/search?q=a'))).status).toBe(400);
+    expect((await fsA.get(MF('/search?q=AA-GLC-FSA-261115-1001'))).body.staff).toEqual([]);
+  });
   it('rejects a bad range or group, and field staff have no report key', async () => {
     expect((await bm.get(MF('/reports/collections?from=2026-11-16&to=2026-11-15'))).status).toBe(400);
     expect((await bm.get(MF('/reports/collections?groupBy=zzz'))).status).toBe(400);

@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo search (roadmap A9e, FR-MF-207)
+- `GET /mf/search?q=` (2+ characters): customers, staff and receipts (by exact receipt number) inside the caller branches; each part only when the caller holds its view key (`mf.customer.view`, `mf.user.view`, `mf.collection.view`). No contract change.
 ### Added — Ashar Alo notice acknowledgement (A9d, FR-MF-186; contract 1.68.0, additive)
 - `POST /mf/notices/{id}/ack`: a recipient acknowledges a notice (idempotent; a non-recipient gets 404). `GET /mf/notices/{id}/recipients` shows who has acknowledged. Notes for the clients: pin 1.68.0 when you use the ack route.
 ### Added — Ashar Alo notifications and notices, first slice (roadmap A9c, FR-MF-185/186)
