@@ -165,3 +165,9 @@ export const MfContactAttempt = () =>
     'MfContactAttempt',
     new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, userId: String, channel: String, outcome: String, target: String, phoneIndex: Number, durationSec: Number, note: String, at: Date, receivedAt: Date }, opts('mf_contact_attempts')),
   );
+
+export const MfMedia = () =>
+  mfModel(
+    'MfMedia',
+    new Schema({ ownerId: String, branchId: String, kind: String, contentType: String, sizeBytes: Number, sha256: String, key: String, capturedAt: Date, status: { type: String, default: 'pending' }, createdAt: Date, confirmedAt: Date }, opts('mf_media')),
+  );

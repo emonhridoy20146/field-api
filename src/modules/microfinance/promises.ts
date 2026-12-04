@@ -61,10 +61,12 @@ export async function createPromise(actor: MfActor, b: PromiseIn): Promise<{ pro
   const maxAhead = (await settingValue<number>('mf.promises.maxDaysAhead', cust.branchId)) ?? 60;
   if (b.promisedDate < today || b.promisedDate > addDays(today, maxAhead)) throw bad('promisedDate', `from today to ${maxAhead} days ahead`);
   let attempt = 1;
+  let followUpId: string | undefined;
   if (b.followUpOf) {
-    const prev = await MfPromise().findById(b.followUpOf);
+    const prev = (await MfPromise().findOne({ clientId: b.followUpOf })) ?? (/^[0-9a-f]{24}$/i.test(b.followUpOf) ? await MfPromise().findById(b.followUpOf) : null);
     if (!prev || prev.customerId !== b.customerId) throw bad('followUpOf', 'not a promise of this customer');
     attempt = (prev.attempt ?? 1) + 1;
+    followUpId = String(prev._id); // stored as the server id whichever id the phone knew
   }
   // one open promise per loan: a new one supersedes it, the history stays
   for (const old of await MfPromise().find({ loanId: String(loan._id), status: 'open' })) {
@@ -74,7 +76,7 @@ export async function createPromise(actor: MfActor, b: PromiseIn): Promise<{ pro
   }
   const doc = await MfPromise().create({
     clientId: b.clientId, payloadHash: hash, customerId: b.customerId, loanId: String(loan._id), branchId: cust.branchId, userId: actor.id, promisedDate: b.promisedDate,
-    promisedAmountPoisha: b.promisedAmountPoisha, note: b.note, followUpOf: b.followUpOf, attempt, createdAt: now, geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined,
+    promisedAmountPoisha: b.promisedAmountPoisha, note: b.note, followUpOf: followUpId, attempt, createdAt: now, geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined,
   });
   await recordAudit({ actorId: actor.id, action: 'mf.promise.created', entity: 'promise', entityId: String(doc._id), after: { loanId: doc.loanId, promisedDate: b.promisedDate, promisedAmountPoisha: b.promisedAmountPoisha, attempt } });
   await changed(doc);
