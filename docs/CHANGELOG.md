@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo notice acknowledgement (A9d, FR-MF-186; contract 1.68.0, additive)
+- `POST /mf/notices/{id}/ack`: a recipient acknowledges a notice (idempotent; a non-recipient gets 404). `GET /mf/notices/{id}/recipients` shows who has acknowledged. Notes for the clients: pin 1.68.0 when you use the ack route.
 ### Added — Ashar Alo notifications and notices, first slice (roadmap A9c, FR-MF-185/186)
 - `GET /mf/notifications` (own, cursor, `unread` count) and `POST /mf/notifications/read` (ids or all); `GET /mf/notices` (addressed to me), `POST /mf/notices` (`mf.notice.broadcast`, branch and role targeting, `requireAck`; each recipient also gets a notification) and `GET /mf/notices/{id}/recipients`. An internal `notify()` is the one place other modules add a notification (bodies carry no phone or NID). Not yet: FCM push sends, notice acknowledgement (the contract has no ack route; to be added contract-first), reminder jobs.
 ### Added — Ashar Alo reports, second slice (roadmap A9b, FR-MF-203…205)

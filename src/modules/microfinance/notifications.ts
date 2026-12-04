@@ -71,3 +71,14 @@ export async function recipients(actor: MfActor, id: string) {
   const acked = new Map((n.acks ?? []).map((a: { userId: string; at?: Date }) => [a.userId, a.at]));
   return { items: users.map((u) => ({ userId: String(u._id), name: u.name ?? null, employeeCode: u.employeeCode ?? '', acked: acked.has(String(u._id)), ...(acked.get(String(u._id)) ? { ackedAt: iso(acked.get(String(u._id)) as Date) } : {}) })) };
 }
+
+/** FR-MF-186: only a recipient can acknowledge; a second call changes nothing and answers the same notice. */
+export async function ack(actor: MfActor, id: string) {
+  const n = await MfNotice().findOne({ _id: id, recipientIds: actor.id });
+  if (!n) throw new AppError('NOT_FOUND');
+  if (!(n.acks ?? []).some((a: { userId: string }) => a.userId === actor.id)) {
+    n.acks.push({ userId: actor.id, at: ctx().clock.now() });
+    await n.save();
+  }
+  return noticeDto(n.toObject(), actor.id);
+}

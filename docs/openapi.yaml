@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.67.0
+  version: 1.68.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.68.0 (additive; FR-MF-186, Ashar Alo): POST /mf/notices/{id}/ack (self) acknowledges a notice addressed to the
+    caller; idempotent. `MfNotice.acked` then reads true.
     1.65.0 (additive; FR-CUS-025, ADR-081, owner request 2026-12-03): a customer's secondary address. One text address
     kept in FOS next to the ERP `address` (which is unchanged and stays labelled ERP). `CustomerListItem` (so the
     detail, list, search list and the sync `customer` item) adds `secondaryAddress` and `secondaryAddressPending`.
@@ -7131,6 +7133,28 @@ paths:
         '401':
           $ref: '#/components/responses/Problem'
         '403':
+          $ref: '#/components/responses/Problem'
+  /mf/notices/{id}/ack:
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfNoticeAck
+      summary: Acknowledge a notice
+      description: 'Any signed-in MF user the notice is addressed to. Idempotent: a second call answers 200 with the same notice. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfNotice'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
           $ref: '#/components/responses/Problem'
   /mf/notices/{id}/recipients:
     get:
