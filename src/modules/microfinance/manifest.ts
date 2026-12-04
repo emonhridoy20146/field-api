@@ -4,6 +4,7 @@ import { mfConn } from './db.js';
 import { microfinanceRoutes } from './routes.js';
 import { integrityCheck } from './collections.js';
 import { evaluatePromises } from './promises.js';
+import { autoClose } from './attendance.js';
 import { recordAudit } from './audit.js';
 import { ctx } from '../../core/context/index.js';
 
@@ -73,6 +74,17 @@ const mfPinIndexes: Migration = {
   },
 };
 
+const mfAttIndexes: Migration = {
+  id: '20261204-0005-mf-attendance-indexes',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_attendance_events').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_attendance_events').createIndex({ userId: 1, businessDate: 1, at: 1 });
+    await d.collection('mf_attendance_overrides').createIndex({ userId: 1, date: 1 }, { unique: true });
+    await d.collection('mf_leave_requests').createIndex({ userId: 1, status: 1, from: 1 });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -96,10 +108,19 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes, mfAttIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
+    {
+      // FR-MF-163: users still on duty after shift end + autoCloseAfterMin get a flagged work_out
+      name: 'mf.attendance.autoClose',
+      schedule: '*/15 * * * *',
+      handler: async () => {
+        if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
+        await autoClose();
+      },
+    },
     {
       // FR-MF-122: 00:30 Dhaka, open promises past their date become kept / partially kept / broken
       name: 'mf.promises',

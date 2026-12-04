@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo attendance and leave (roadmap A8, first part: FR-MF-160…166; no contract change)
+- `POST/GET /mf/attendance/events` (idempotent by `clientId`; the state machine flags `duplicate`, `out_of_order`, `mock_location`, `no_location`, `clock_skew`, `far_from_branch` and never refuses), `GET /mf/attendance/me/{today,month,shift}`, `GET /mf/attendance/days`, `POST /mf/attendance/corrections` (adds an event flagged `corrected`; the original stays), `PUT /mf/attendance/days/{userId}/{date}/override` (reason ≥ 5, audited), leave requests (create, list, decide, withdraw while pending). Gated by `mf.module.attendance`; exempt users (`mf.attendance.exempt`) cannot give attendance.
+- A day is derived from events, `mf.attendance.defaultShift` (start, end, weekly off, late grace, break limit), holidays, approved leave and an override: `present`, `late` (+ minutes), `absent`, `off`, `holiday`, `leave`; break minutes and over-break minutes. Dhaka time throughout.
+- Job `mf.attendance.autoClose` (every 15 min): after shift end + `mf.attendance.autoCloseAfterMin` a work-out flagged `auto_closed` is added.
+- Sync: mutations `attendance_event`, `attendance_selfie` (links the photo), entity `attendance_day` (id `userId:date`) in pull. Indexes migration `20261204-0005`.
+- Tests: `mf-attendance.test.ts` (8) with a frozen clock. Still in A8: location points, tracking token, state events, heartbeat, watchdog, live map and route (A8b).
 ### Added — Ashar Alo media (roadmap A7, last part: FR-MF-103; no contract change)
 - `POST /mf/media/upload-url` (kinds `visit_photo`, `collection_photo`, `location_proof`, `refund_proof`, `selfie`; JPEG/WebP ≤ 1 MB; sha256; presigned PUT under the `mf/` prefix; the same file from the same owner is one row), `POST /mf/media/{id}/confirm`, `GET /mf/media/{id}/url` (owner, or non-field-staff in the branch; 404 before confirm). No gallery kind exists. Retention preview/purge come with hardening (MF-8).
 - Sync: `visit` with op `update` and `photoMediaIds` links the phone's own confirmed uploads to a visit it already sent (a media id that is not the caller's is rejected).

@@ -171,3 +171,22 @@ export const MfMedia = () =>
     'MfMedia',
     new Schema({ ownerId: String, branchId: String, kind: String, contentType: String, sizeBytes: Number, sha256: String, key: String, capturedAt: Date, status: { type: String, default: 'pending' }, createdAt: Date, confirmedAt: Date }, opts('mf_media')),
   );
+
+export const MfAttEvent = () =>
+  mfModel(
+    'MfAttEvent',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, userId: String, branchId: String, type: String, at: Date, deviceTime: Date, receivedAt: Date, businessDate: String,
+        geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, mock: Boolean, geoUnavailableReason: String, photoMediaId: String, flags: [String], correctedBy: String, reason: String,
+      },
+      opts('mf_attendance_events'),
+    ),
+  );
+export const MfAttOverride = () =>
+  mfModel('MfAttOverride', new Schema({ userId: String, date: String, status: String, reason: String, by: String, at: Date }, opts('mf_attendance_overrides')));
+export const MfLeave = () =>
+  mfModel(
+    'MfLeave',
+    new Schema({ clientId: String, userId: String, branchId: String, from: String, to: String, reason: String, status: { type: String, default: 'pending' }, decidedBy: String, decidedAt: Date, decisionReason: String, createdAt: Date }, opts('mf_leave_requests')),
+  );

@@ -10,6 +10,7 @@ import { collectionDto } from './collections.js';
 import { visitDto, noteDto } from './visits.js';
 import { promiseDto } from './promises.js';
 import { pinDto } from './pins.js';
+import { dayOf } from './attendance.js';
 import { getSettings, flagsFor } from './settings.js';
 import { permissionSet, hasAllBranches } from './rbac.js';
 export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
@@ -48,6 +49,15 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
     for (const p of await MfPromise().find({ _id: { $in: ids } }).lean()) if (p.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await promiseDto(p));
   } else if (entity === 'pin_proposal') {
     for (const p of await MfPinProposal().find({ _id: { $in: ids } }).lean()) if (p.proposedBy === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await pinDto(p));
+  } else if (entity === 'attendance_day') {
+    // id = `${userId}:${date}`: my own day, or a day of someone in my scope
+    for (const id of ids) {
+      const [uid, date] = id.split(':') as [string, string];
+      const u = uid === actor.id ? null : await MfUser().findById(uid).lean();
+      const own = uid === actor.id;
+      if (!own && (actor.role === 'mf_field_staff' || !u || !(hasAllBranches(actor.role) || (u.branchIds ?? []).some((b: string) => actor.branchIds.includes(b))))) continue;
+      out.set(id, { ...(await dayOf(uid, own ? (actor.branchIds[0] ?? '') : ((u?.branchIds ?? [])[0] ?? ''), date)) });
+    }
   } else if (entity === 'branch') {
     for (const b of await MfBranch().find({ _id: { $in: ids } }).lean()) if (inScope(String(b._id))) out.set(String(b._id), { id: String(b._id), code: b.code, name: nm(b.name), active: !!b.active, ...(b.location?.lat != null ? { location: { lat: b.location.lat, lng: b.location.lng } } : {}) });
   } else if (entity === 'staff') {
