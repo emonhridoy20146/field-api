@@ -16,6 +16,7 @@ import * as SY from './sync.js';
 import * as CO from './collections.js';
 import * as VI from './visits.js';
 import * as PR from './promises.js';
+import * as PN from './pins.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -308,6 +309,25 @@ export function mfRoutes(app: FastifyInstance) {
   SY.registerMutation('promise_cancel', {
     permission: 'mf.promise.create', flag: 'mf.module.promises',
     apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined); return { entityId: p.id }; },
+  });
+
+  // ---- pin proposals (flag mf.module.customers) and contact attempts (sync only)
+  const pinZ = z.object({ clientId: z.string().min(8), method: z.enum(['gps', 'map']), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), mock: z.boolean(), accuracyM: z.number().min(0).optional(), note: z.string().max(300).optional(), photoMediaId: z.string().optional() });
+  add('POST', '/mf/customers/:id/pin-proposals', perm('mf.pin.propose'), async (req, reply, a) => {
+    const r = await PN.proposePin(a, id(req), parse(pinZ, req.body));
+    reply.code(r.replayed ? 200 : 201);
+    return { proposal: await PN.pinDto(r.proposal), applied: r.applied, direct: r.direct };
+  }, CF);
+  add('GET', '/mf/pin-proposals', perm('mf.pin.approve'), async (req, _r, a) => PN.listPins(a, q(req)), CF);
+  add('GET', '/mf/pin-proposals/mine', perm('mf.pin.propose'), async (req, _r, a) => PN.listPins(a, q(req), true), CF);
+  add('POST', '/mf/pin-proposals/:id/decision', perm('mf.pin.approve'), async (req, _r, a) => PN.decidePin(a, id(req), parse(z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().max(500).optional() }), req.body)), CF);
+  SY.registerMutation('pin_proposal', {
+    permission: 'mf.pin.propose', flag: 'mf.module.customers',
+    apply: async (actor, m) => { const r = await PN.proposePin(actor, String(m.payload.customerId ?? ''), parse(pinZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.proposal._id), data: { applied: r.applied, direct: r.direct } }; },
+  });
+  SY.registerMutation('contact_attempt', {
+    flag: 'mf.module.visits',
+    apply: async (actor, m) => { const r = await PN.recordContact(actor, { ...(m.payload as Record<string, never>), clientId: m.mutationId, customerId: String(m.payload.customerId ?? ''), channel: String(m.payload.channel ?? ''), at: String(m.payload.at ?? m.clientTime) }); return { entityId: r.id }; },
   });
 
   // ---- devices, health, audit

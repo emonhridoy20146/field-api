@@ -61,6 +61,18 @@ const mfPromiseIndexes: Migration = {
   },
 };
 
+const mfPinIndexes: Migration = {
+  id: '20261204-0004-mf-pin-contact-indexes',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_pin_proposals').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_pin_proposals').createIndex({ customerId: 1, status: 1 });
+    await d.collection('mf_pin_proposals').createIndex({ branchId: 1, status: 1 });
+    await d.collection('mf_contact_attempts').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_contact_attempts').createIndex({ customerId: 1, at: -1 });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -84,7 +96,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
