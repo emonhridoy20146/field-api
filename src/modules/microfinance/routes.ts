@@ -360,6 +360,9 @@ export function mfRoutes(app: FastifyInstance) {
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));
+  add('GET', '/mf/reports/collection-sheet', perm('mf.report.view'), async (req, _r, a) => RP.collectionSheet(a, q(req)));
+  add('GET', '/mf/reports/staff-performance', perm('mf.report.view'), async (req, _r, a) => RP.staffPerformance(a, q(req)));
+  add('GET', '/mf/reports/promises', perm('mf.report.view'), async (req, _r, a) => RP.promisesReport(a, q(req)));
   add('GET', '/mf/reports/collections', perm('mf.report.view'), async (req, _r, a) => RP.collectionsReport(a, q(req)));
   const ATT = { subFlag: 'mf.module.attendance' };
   const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional(), selfieMediaId: z.string().optional() });
