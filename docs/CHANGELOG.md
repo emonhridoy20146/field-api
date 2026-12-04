@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo pin proposals and contact attempts (roadmap A7, third part: FR-MF-105, 140…142; no contract change)
+- `POST /mf/customers/{id}/pin-proposals`, `GET /mf/pin-proposals` (approver queue), `/mine`, `POST /mf/pin-proposals/{id}/decision` (reject needs a reason). Rule: an approver (`mf.pin.approve`) sets the pin directly; a customer with no pin takes the staff pin at once (`when_missing`); a move of an existing pin waits for an approver and a newer proposal supersedes the older pending one. A mock location and a GPS fix worse than `mf.customers.pinMaxAccuracyM` are refused. Idempotent by `clientId`.
+- Sync: mutation `pin_proposal` (decisions reach the phone as `pin_proposal` feed items, own for staff, branch for managers) and `contact_attempt` (channel, outcome, target, phone index; never the number). Indexes migration `20261204-0004`.
+- Tests: `mf-pins.test.ts` (6). Still in A7: MF media (presign/confirm/signed GET).
 ### Added — Ashar Alo promises (roadmap A7, second part: FR-MF-120…124; no contract change)
 - `POST/GET /mf/promises`, `POST /mf/promises/{id}/cancel`, gated by `mf.module.promises`. Date from today to `mf.promises.maxDaysAhead`, amount > 0, one open promise per loan (a new one supersedes it, history kept), follow-up via `followUpOf` (attempt + 1). `withoutFollowUp=true` lists broken promises nobody followed up.
 - Nightly job `mf.promises` (00:30 Dhaka): open promises past date + `mf.promises.graceDays` become `kept` / `partially_kept` / `broken` from counted collections on the loan since the promise was made (`paidTowardPoisha`); audited `mf.promise.kept|broken`.

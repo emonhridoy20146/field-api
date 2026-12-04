@@ -147,3 +147,21 @@ export const MfPromise = () =>
       opts('mf_promises'),
     ),
   );
+
+export const MfPinProposal = () =>
+  mfModel(
+    'MfPinProposal',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, proposedBy: String, method: String, lat: Number, lng: Number,
+        accuracyM: Number, mock: Boolean, note: String, photoMediaId: String, currentLat: Number, currentLng: Number, distanceM: Number, status: { type: String, default: 'pending' },
+        decidedBy: String, decidedAt: Date, reason: String, direct: Boolean, createdAt: Date,
+      },
+      opts('mf_pin_proposals'),
+    ),
+  );
+export const MfContactAttempt = () =>
+  mfModel(
+    'MfContactAttempt',
+    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, userId: String, channel: String, outcome: String, target: String, phoneIndex: Number, durationSec: Number, note: String, at: Date, receivedAt: Date }, opts('mf_contact_attempts')),
+  );
