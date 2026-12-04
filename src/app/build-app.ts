@@ -125,7 +125,10 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
   app.addHook('onRequest', async (req) => {
     req.headers['x-request-id'] = String(req.id);
     const h = req.headers.authorization;
-    if (h?.startsWith('Bearer ')) {
+    // /mf/* authenticates its own `aud: mf` tokens (microfinance module); Howlader's pipeline never reads them (ADR-MF-002).
+    if (req.url.startsWith('/api/v1/mf/')) {
+      // no Howlader user on MF routes
+    } else if (h?.startsWith('Bearer ')) {
       try {
         const claims = await verifyAccessToken(h.slice(7), ctx.clock.now());
         const user = await ctx.ports.loadAuthUser?.(claims);

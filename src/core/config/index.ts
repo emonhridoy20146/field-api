@@ -20,6 +20,8 @@ const schema = z
     COOKIE_DOMAIN: z.string().optional(),
     MONGODB_URI: z.string().default('mongodb://localhost:27017/?replicaSet=rs0'),
     MONGODB_DB_NAME: z.string().default('field_ops'),
+    /** Ashar Alo (ADR-MF-003): own database on the same cluster; MF collections never live in MONGODB_DB_NAME. */
+    MF_DB_NAME: z.string().default('ashar_alo'),
     // ADR-063: each process (each Vercel function instance) keeps at most this many Mongo connections, and
     // closes one idle for this long. The driver default (100, never idle-closed) let busy hours open hundreds of
     // connections across instances and hit the Atlas connection limit.
