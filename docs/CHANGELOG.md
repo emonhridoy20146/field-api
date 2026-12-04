@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — contract 1.66.0 (Ashar Alo `/api/v1/mf/*`; roadmap A2, ADR-MF-015; contract only, nothing implemented yet)
+- **139 operations** on **13 tags** (`mf-auth`, `mf-admin`, `mf-customers`, `mf-loans`, `mf-collections`, `mf-field`, `mf-attendance`, `mf-location`, `mf-sync`, `mf-media`, `mf-notifications`, `mf-reports`, `mf-audit`) and **118 `Mf*` schemas**, from the ashar-alo outline (`docs/06-api-contract-outline.md`). Additive: no Howlader path or schema changed.
+- Every MF path is gated by `module.microfinance` and needs an `aud: mf` token (`TOKEN_AUDIENCE_MISMATCH` otherwise); `POST /mf/auth/exchange` takes a Howlader token. Money fields are poisha integers (`MfMoney`); `Idempotency-Key` on collection, customer, loan and adjustment creates; `If-Match` on PATCHes.
+- Docs: `05-api-contract.md §3.10` (examples, new MF error codes), `02-requirements.md §4.17` (FR-MF-* rows and the `mf.*` permission catalog), `08-decisions.md` (ADR-MF-001..016 mirrored).
+- **Notes for the clients (ashar-alo, admin-web):** generate `packages/mf_api_client` / admin-web MF types from the `mf-*` tags only; nothing answers yet (routes land with A3, flag off by default).
+
 ### Changed — contract 1.65.1 (Ashar Alo prerequisite A1; ADR-MF-015, ADR-MF-011; no behaviour change for Howlader)
 - **Token audience:** access tokens keep `aud: "fos"`; verification now checks the audience explicitly, treats a legacy token without `aud` as `fos`, and answers a token of another audience with **401 `TOKEN_AUDIENCE_MISMATCH`** (new error code, no Howlader client ever sends one).
 - **Core helpers take a store parameter** (default = today's behaviour): `withIdempotency(..., store)`, `recordChange(s)(..., session, target)` / `nextSeq(..., target)` (`FeedTarget`), `JobScheduler(jobs, store)`.

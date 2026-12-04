@@ -947,6 +947,34 @@ GET /api/v1/admin/summary            If-None-Match: W/"…"   → 304 when nothi
 ```
 `collections` is field money recorded on phones; `erpPosted` is the ERP's own figure as of `erp.erpFetchedAt` — show them apart, never summed.
 
+### 3.10 Microfinance — Ashar Alo (1.66.0, FR-MF-*, ADR-MF-001..016)
+
+All paths under `/api/v1/mf/*`, tags `mf-*`, schemas prefixed `Mf`. Separate identity: tokens carry `aud: "mf"`; a Howlader token on `/mf/*` (except `POST /mf/auth/exchange`) and an MF token on any Howlader route answer `401 TOKEN_AUDIENCE_MISMATCH`. `module.microfinance` off → `403 FEATURE_DISABLED` on every `/mf` path except `GET /mf/meta/app-config` (`enabled: false`). Full outline: ashar-alo `docs/06-api-contract-outline.md`; `openapi.yaml` wins.
+
+New error codes (MF): `NID_DUPLICATE` 409, `BRANCH_IN_USE` 409, `BRANCH_CODE_LOCKED` 409, `LOAN_NOT_ACTIVE` 409, `ACTIVE_LOAN_LIMIT` 422, `NOT_LINKED` 404, `OFF_DUTY` 422 (added to the server with the module; reused: the codes in §4).
+
+Exchange (admin-web, linked admin):
+```http
+POST /api/v1/mf/auth/exchange
+Authorization: Bearer <Howlader access token, aud fos>
+
+200 { "accessToken": "…(aud mf)", "expiresIn": 900, "user": { "id": "…", "role": "mf_super_admin", "branches": [ … ], "permissions": [ … ], "flags": { … } } }   + Set-Cookie: mf_rt=…; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/mf/auth
+404 { "code": "NOT_LINKED" }
+```
+
+Offline collection through sync (idempotent by `mutationId` = entity `clientId`):
+```http
+POST /api/v1/mf/sync/push
+Authorization: Bearer <MF access token>
+
+{ "mutations": [ { "mutationId": "0193b1e2-7c4d-7a10-9f2e-3b8f6a1c2d01", "entity": "collection", "op": "create", "clientTime": "2026-12-10T05:12:44Z",
+    "payload": { "clientId": "0193b1e2-7c4d-7a10-9f2e-3b8f6a1c2d01", "customerId": "6758…", "loanId": "6758…", "amountPoisha": 50000, "method": "cash",
+      "receiptNo": "AA-GLC-FS007-261210-0012", "recordedAt": "2026-12-10T05:12:40Z", "deviceTime": "2026-12-10T05:12:40Z" } } ] }
+
+200 { "results": [ { "mutationId": "0193b1e2-…", "status": "applied", "entityId": "6759…", "data": { "status": "received", "outstandingAfterPoisha": 1200000, "flags": [] } } ], "serverTime": "2026-12-10T05:13:02Z" }
+```
+A retry with the same `mutationId` and payload → `"status": "replayed"`; same id, different amount → `"status": "rejected", "code": "IDEMPOTENCY_MISMATCH"`.
+
 ## 4. Error codes
 
 | HTTP | code | Meaning / client behaviour |
