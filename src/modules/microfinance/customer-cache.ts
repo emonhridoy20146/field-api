@@ -1,7 +1,7 @@
 import { ctx } from '../../core/context/index.js';
 import { payStateOf } from './domain/loan.js';
 import type { MfDoc } from './db.js';
-import { MfCustomer, MfLoan } from './models.js';
+import { MfCustomer, MfLoan, MfPromise } from './models.js';
 import { loanView, today } from './loan-view.js';
 import { fanoutUpsert } from './feed.js';
 
@@ -25,6 +25,12 @@ export async function refreshCustomer(customerId: string): Promise<void> {
     nextDueDate: nextDue,
     dueTodayPoisha,
   };
+  // FR-MF-123: the cycle comes from the latest promise that was not superseded or cancelled
+  const last = (await MfPromise().find({ customerId, status: { $nin: ['superseded', 'cancelled'] } }).sort({ createdAt: -1 }).limit(1).lean())[0];
+  const cycleState: Record<string, string> = { open: 'open', broken: 'broken', partially_kept: 'partial', kept: 'resolved' };
+  c.promiseCycle = last
+    ? { state: cycleState[last.status as string] ?? 'none', promiseId: String(last._id), promisedDate: last.promisedDate, promisedAmountPoisha: last.promisedAmountPoisha }
+    : { state: 'none' };
   if (c.status !== 'closed') c.status = active.length ? 'active' : 'inactive';
   c.searchText = searchText(c.toObject(), loans.flatMap((l) => [l.loanNo as string, ...(l.bookLoanNo ? [l.bookLoanNo as string] : [])]));
   c.updatedAt = ctx().clock.now();

@@ -72,7 +72,7 @@ export const MfCustomer = () =>
         guarantor: { name: String, phone: String, address: String, relation: String },
         location: { type: { type: String }, coordinates: [Number] }, locationStatus: { type: String, default: 'missing' }, locationSource: String, locationSetAt: Date,
         assigneeId: { type: String, default: null }, status: { type: String, default: 'active' }, closedReason: String,
-        payState: { type: String, default: 'onTrack' }, promiseCycle: { state: { type: String, default: 'none' } },
+        payState: { type: String, default: 'onTrack' }, promiseCycle: { state: { type: String, default: 'none' }, promiseId: String, promisedDate: String, promisedAmountPoisha: Number },
         totals: { activeLoans: Number, outstandingPoisha: Number, arrearsPoisha: Number, maturedUnpaid: Boolean, daysOverdue: Number, nextDueDate: String, dueTodayPoisha: Number },
         searchText: String, note: String, createdBy: String, createdAt: Date, updatedAt: Date, version: { type: Number, default: 1 },
       },
@@ -132,4 +132,18 @@ export const MfNote = () =>
   mfModel(
     'MfNote',
     new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, category: String, text: String, createdBy: String, createdAt: Date, updatedAt: Date }, opts('mf_notes')),
+  );
+
+export const MfPromise = () =>
+  mfModel(
+    'MfPromise',
+    new Schema(
+      {
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, userId: String,
+        promisedDate: String, promisedAmountPoisha: Number, note: String, status: { type: String, default: 'open' }, followUpOf: String, attempt: { type: Number, default: 1 },
+        paidTowardPoisha: { type: Number, default: 0 }, createdAt: Date, evaluatedAt: Date, cancelReason: String,
+        geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date },
+      },
+      opts('mf_promises'),
+    ),
   );

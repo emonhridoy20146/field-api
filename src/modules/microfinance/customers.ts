@@ -46,7 +46,7 @@ async function listItem(c: MfDoc) {
     location: c.locationStatus === 'ok' && c.location?.coordinates?.length === 2 ? { status: 'ok', point: { lat: c.location.coordinates[1], lng: c.location.coordinates[0] } } : { status: 'missing' },
     status: c.status, payState: c.payState as PayState,
     totals: { activeLoans: c.totals?.activeLoans ?? 0, outstandingPoisha: c.totals?.outstandingPoisha ?? 0, arrearsPoisha: c.totals?.arrearsPoisha ?? 0, daysOverdue: c.totals?.daysOverdue ?? 0, maturedUnpaid: !!c.totals?.maturedUnpaid, nextDueDate: c.totals?.nextDueDate ?? null, dueTodayPoisha: c.totals?.dueTodayPoisha ?? 0 },
-    promiseCycle: { state: c.promiseCycle?.state ?? 'none' },
+    promiseCycle: { state: c.promiseCycle?.state ?? 'none', ...(c.promiseCycle?.promiseId ? { promiseId: c.promiseCycle.promiseId, promisedDate: c.promiseCycle.promisedDate, promisedAmountPoisha: c.promiseCycle.promisedAmountPoisha } : {}) },
     activity: { visitedToday: false, paidThisMonthPoisha: 0 },
     ...(c.assigneeId ? { assignee: await userRef(c.assigneeId) } : {}), updatedAt: iso(c.updatedAt),
   };

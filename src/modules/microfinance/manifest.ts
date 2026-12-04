@@ -3,6 +3,7 @@ import type { Migration } from '../../core/db/migrations.js';
 import { mfConn } from './db.js';
 import { microfinanceRoutes } from './routes.js';
 import { integrityCheck } from './collections.js';
+import { evaluatePromises } from './promises.js';
 import { recordAudit } from './audit.js';
 import { ctx } from '../../core/context/index.js';
 
@@ -45,6 +46,21 @@ const mfCollectionIndexes: Migration = {
   },
 };
 
+const mfPromiseIndexes: Migration = {
+  id: '20261204-0003-mf-visit-note-promise-indexes',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_visits').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_visits').createIndex({ branchId: 1, businessDate: -1 });
+    await d.collection('mf_visits').createIndex({ userId: 1, customerId: 1, businessDate: 1 });
+    await d.collection('mf_notes').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_notes').createIndex({ customerId: 1, createdAt: -1 });
+    await d.collection('mf_promises').createIndex({ clientId: 1 }, { unique: true });
+    await d.collection('mf_promises').createIndex({ loanId: 1, status: 1 });
+    await d.collection('mf_promises').createIndex({ status: 1, promisedDate: 1 });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -68,10 +84,19 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
+    {
+      // FR-MF-122: 00:30 Dhaka, open promises past their date become kept / partially kept / broken
+      name: 'mf.promises',
+      schedule: '30 0 * * *',
+      handler: async () => {
+        if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
+        await evaluatePromises();
+      },
+    },
     {
       name: 'mf.integrity',
       schedule: '30 2 * * *',

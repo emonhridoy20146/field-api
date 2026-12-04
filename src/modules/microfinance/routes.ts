@@ -15,6 +15,7 @@ import * as LO from './loans.js';
 import * as SY from './sync.js';
 import * as CO from './collections.js';
 import * as VI from './visits.js';
+import * as PR from './promises.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -292,6 +293,21 @@ export function mfRoutes(app: FastifyInstance) {
   SY.registerMutation('note', {
     permission: 'mf.note.create', flag: 'mf.module.visits',
     apply: async (actor, m) => { const r = await VI.addNote(actor, String(m.payload.customerId ?? ''), parse(noteZ, { clientId: m.mutationId, category: m.payload.category ?? 'general', text: m.payload.text ?? m.payload.body })); return { entityId: String(r.note._id) }; },
+  });
+
+  // ---- promises (flag mf.module.promises; MF-5)
+  const PRO = { subFlag: 'mf.module.promises' };
+  const promiseZ = z.object({ clientId: z.string().min(8), customerId: z.string(), loanId: z.string().optional(), promisedDate: dateZ(), promisedAmountPoisha: z.number().int(), note: z.string().max(500).optional(), followUpOf: z.string().optional(), geo: geoZ.optional() });
+  add('POST', '/mf/promises', perm('mf.promise.create'), async (req, reply, a) => { const r = await PR.createPromise(a, parse(promiseZ, req.body)); reply.code(r.replayed ? 200 : 201); return PR.promiseDto(r.promise); }, PRO);
+  add('GET', '/mf/promises', perm('mf.promise.view'), async (req, _r, a) => PR.listPromises(a, q(req), limitZ(req)), PRO);
+  add('POST', '/mf/promises/:id/cancel', perm('mf.promise.create'), async (req, _r, a) => PR.cancelPromise(a, id(req), parse(z.object({ reason: z.string().max(500).optional() }), req.body ?? {}).reason), PRO);
+  SY.registerMutation('promise', {
+    permission: 'mf.promise.create', flag: 'mf.module.promises',
+    apply: async (actor, m) => { const r = await PR.createPromise(actor, parse(promiseZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.promise._id) }; },
+  });
+  SY.registerMutation('promise_cancel', {
+    permission: 'mf.promise.create', flag: 'mf.module.promises',
+    apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined); return { entityId: p.id }; },
   });
 
   // ---- devices, health, audit
