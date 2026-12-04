@@ -208,3 +208,6 @@ export const MfNotification = () =>
   mfModel('MfNotification', new Schema({ userId: String, type: String, title: String, body: String, link: String, readAt: Date, createdAt: Date }, opts('mf_notifications')));
 export const MfNotice = () =>
   mfModel('MfNotice', new Schema({ title: Schema.Types.Mixed, body: Schema.Types.Mixed, branchIds: [String], roles: [String], requireAck: { type: Boolean, default: false }, recipientIds: [String], acks: [{ userId: String, at: Date }], createdBy: String, createdAt: Date }, opts('mf_notices')));
+
+export const MfInboxItem = () =>
+  mfModel('MfInboxItem', new Schema({ type: String, severity: String, status: { type: String, default: 'open' }, title: String, link: String, branchId: String, dedupeKey: String, snoozedUntil: Date, resolvedBy: String, resolvedAt: Date, createdAt: Date }, opts('mf_inbox')));

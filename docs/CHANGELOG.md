@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo inbox (roadmap A9f, FR-MF-208)
+- `GET /mf/inbox` (status open by default, snoozed items return when their time passes), `POST /mf/inbox/{id}/resolve`, `POST /mf/inbox/{id}/snooze` (`mf.inbox.view`, sub-flag `mf.module.inbox`, branch scope). Internal `raise()` adds one open item per dedupe key; the first producer is a collection conflict (`mf.collection.conflict`). Not yet: producers for tracking incidents, broken promises, loan balance mismatch, failed sync. No contract change.
 ### Added — Ashar Alo search (roadmap A9e, FR-MF-207)
 - `GET /mf/search?q=` (2+ characters): customers, staff and receipts (by exact receipt number) inside the caller branches; each part only when the caller holds its view key (`mf.customer.view`, `mf.user.view`, `mf.collection.view`). No contract change.
 ### Added — Ashar Alo notice acknowledgement (A9d, FR-MF-186; contract 1.68.0, additive)

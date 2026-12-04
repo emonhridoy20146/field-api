@@ -23,6 +23,7 @@ import * as LC from './location.js';
 import * as RP from './reports.js';
 import * as NT from './notifications.js';
 import * as SE from './search.js';
+import * as IB from './inbox.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -366,6 +367,10 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/notices', perm('mf.notice.broadcast'), async (req, reply, a) => { reply.code(201); return NT.create(a, parse(z.object({ title: z.object({ bn: z.string().max(200), en: z.string().max(200).optional() }), body: z.object({ bn: z.string().max(4000), en: z.string().max(4000).optional() }), branchIds: z.array(z.string()).optional(), roles: z.array(z.string()).optional(), requireAck: z.boolean().optional() }), req.body)); });
   add('POST', '/mf/notices/:id/ack', 'self', async (req, _r, a) => NT.ack(a, id(req)));
   add('GET', '/mf/notices/:id/recipients', perm('mf.notice.broadcast'), async (req, _r, a) => NT.recipients(a, id(req)));
+  const INB = { subFlag: 'mf.module.inbox' };
+  add('GET', '/mf/inbox', perm('mf.inbox.view'), async (req, _r, a) => IB.list(a, q(req)), INB);
+  add('POST', '/mf/inbox/:id/resolve', perm('mf.inbox.view'), async (req, _r, a) => IB.resolve(a, id(req)), INB);
+  add('POST', '/mf/inbox/:id/snooze', perm('mf.inbox.view'), async (req, _r, a) => IB.snooze(a, id(req), parse(z.object({ until: z.string() }), req.body).until), INB);
   add('GET', '/mf/search', 'self', async (req, _r, a) => SE.search(a, q(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));
