@@ -13,6 +13,7 @@ import { settingValue } from './settings.js';
 import { insertLoan, validateLoanInput, type LoanCreate } from './loans.js';
 import { iso as isoOf, loanDto, today } from './loan-view.js';
 import { refreshCustomer } from './customer-cache.js';
+import { fanoutDelete } from './feed.js';
 export { refreshCustomer };
 
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
@@ -55,13 +56,13 @@ async function userRef(id: string) {
   return u ? { id, name: nm(u.name), employeeCode: u.employeeCode ?? '' } : undefined;
 }
 
-export async function customerDetail(actor: MfActor, c: MfDoc, canNid: boolean) {
+export async function customerDetail(actor: MfActor, c: MfDoc, canNid: boolean, audit = true) {
   const base = await listItem(c);
   const loans = await MfLoan().find({ customerId: String(c._id) }).sort({ takenOn: -1 }).lean();
   let nid: string | null = null;
   if (canNid && c.nid) {
     nid = c.nid;
-    await auditNidView(actor, String(c._id));
+    if (audit) await auditNidView(actor, String(c._id));
   }
   return {
     ...base, motherName: c.motherName ?? '', address: { line: c.address?.line ?? '', ...(c.address?.village ? { village: c.address.village } : {}), ...(c.address?.union ? { union: c.address.union } : {}), ...(c.address?.upazila ? { upazila: c.address.upazila } : {}), ...(c.address?.district ? { district: c.address.district } : {}) },
@@ -303,6 +304,8 @@ export async function transferCustomer(actor: MfActor, id: string, b: { toBranch
   c.version = (c.version ?? 1) + 1;
   await c.save();
   await MfLoan().updateMany({ customerId: id }, { $set: { branchId: b.toBranchId } });
+  await fanoutDelete('customer', id, from);
+  for (const l of await MfLoan().find({ customerId: id }, { _id: 1 }).lean()) await fanoutDelete('loan', String(l._id), from);
   await MfCustomerHistory().create({ customerId: id, field: 'branchId', before: from, after: b.toBranchId, reason: b.reason, by: actor.id, at: ctx().clock.now() });
   await recordAudit({ actorId: actor.id, action: 'mf.customer.transferred', entity: 'customer', entityId: id, before: { branchId: from }, after: { branchId: b.toBranchId }, meta: { reason: b.reason } });
   return customerDetail(actor, (await MfCustomer().findById(id))!.toObject(), false);

@@ -3,6 +3,7 @@ import { payStateOf } from './domain/loan.js';
 import type { MfDoc } from './db.js';
 import { MfCustomer, MfLoan } from './models.js';
 import { loanView, today } from './loan-view.js';
+import { fanoutUpsert } from './feed.js';
 
 // ---------- derived caches (FR-MF-047): totals, pay state, status, search text
 export async function refreshCustomer(customerId: string): Promise<void> {
@@ -28,6 +29,8 @@ export async function refreshCustomer(customerId: string): Promise<void> {
   c.searchText = searchText(c.toObject(), loans.flatMap((l) => [l.loanNo as string, ...(l.bookLoanNo ? [l.bookLoanNo as string] : [])]));
   c.updatedAt = ctx().clock.now();
   await c.save();
+  await fanoutUpsert('customer', customerId, c.branchId);
+  for (const l of loans) await fanoutUpsert('loan', String(l._id), l.branchId as string);
 }
 
 export function searchText(c: MfDoc, loanNos: string[]): string {

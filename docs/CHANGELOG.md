@@ -3,6 +3,15 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo sync (roadmap A5; contract 1.67.0, additive: `MfSyncBootstrap.feedSeq`)
+- **Change feed** `mf_sync_changes` (own counters, the core helper pointed at the MF models): every MF write path records its entity — customers and loans (branch fan-out) after every change, branches, staff, holidays and shifts; a transfer writes a tombstone for the old branch.
+- **`GET /mf/sync/bootstrap`**: staged snapshot (branches → staff → shifts → holidays → customers → loans), keyset-paged, only the user's scope, NID never in the feed without `mf.customer.nid.view`; returns `feedSeq`, the position where the first pull starts.
+- **`GET /mf/sync/pull`**: changes after the cursor with `me`, `settings` (app subset), `flags`, `permissions`; a record that left the user's scope arrives as a delete; a cursor below the resync floor answers `410 CURSOR_EXPIRED`.
+- **`POST /mf/sync/push`**: up to 50 mutations; an entity registry (`registerMutation`) so each phase adds its own types (collections in MF-4, visits/notes/promises in MF-5); idempotent by `mutationId` (replayed / same id with another payload → `rejected IDEMPOTENCY_MISMATCH`); results `applied | replayed | conflict | rejected`, a failure is never dropped. No mutation type is registered yet: unknown entities answer `rejected UNKNOWN_ENTITY`.
+- **Device sync state** (last seen, app version, pending count reported by the phone) on the device row; **version gate**: an `ashar-alo` app below `mf.app.minVersion` gets `426 UPGRADE_REQUIRED` on sync.
+- Tests: `mf-sync.test.ts` (8).
+- **Notes for the clients (ashar-alo):** pin 1.67.0; start the first pull at `feedSeq` of the first bootstrap page.
+
 ### Added — Ashar Alo customers and loans (roadmap A4; contract 1.66.0, routes already in the contract; flag `mf.module.customers`, default OFF)
 - **Customers** (`/mf/customers…`): create with the first loan in one call (idempotent by `Idempotency-Key`, per-branch code `GLC-000123`), duplicates (`409 NID_DUPLICATE` with the existing id only if in scope, same-mobile warning `PHONE_IN_USE`, guarantor mobile ≠ customer mobile), edit with a reason for name, father's name and NID (field history, `If-Match`), close / reopen (`entered_by_mistake` cancels loans), transfer between branches, assignee (single and bulk), extra phones (max 5 per side), admin pin set/delete, map pins, timeline and history, list with filters, search (father's name, Bangla-digit mobile, loan no., NID last 4), cursor or offset paging with exact totals.
 - **Loans** (`/mf/loans…`): create (`ACTIVE_LOAN_LIMIT`), number `GLC-26-00001` from a per-branch per-year atomic counter, optional instalment plan with a derived schedule (daily/weekly/monthly, holidays optional), derived arrears / missed / due today / matured unpaid on the Dhaka business day, append-only adjustments (reason ≥ 10 characters), close / write-off / cancel / reopen with rules and audit.
