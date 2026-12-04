@@ -83,6 +83,7 @@ New module: `pnpm new:module <name>`, then follow the checklist in `CLAUDE.md §
 | `COOKIE_DOMAIN` | parent domain for refresh cookie |
 | `MONGODB_URI` | Atlas connection string (SRV) |
 | `MONGODB_DB_NAME` | database name |
+| `MF_DB_NAME` | Ashar Alo database on the same cluster (default `ashar_alo`; ADR-MF-003). Staging seed: `MF_SEED_PASSWORD=… pnpm seed:mf` |
 | `MONGODB_MAX_POOL_SIZE` | Mongo connections per process (default 10, 1–100; ADR-063) |
 | `MONGODB_MAX_IDLE_MS` | close a Mongo connection idle this long (default 60000; ADR-063) |
 | `JWT_PRIVATE_KEY` | EdDSA/ES256 private key (PEM, base64) |

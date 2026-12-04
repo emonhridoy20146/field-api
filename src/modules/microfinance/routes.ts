@@ -1,0 +1,182 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { AppError } from '../../core/errors/index.js';
+import { ctx } from '../../core/context/index.js';
+import { etag, parse, parseIfMatch } from '../../core/http/index.js';
+import type { FastifyPluginAsync } from 'fastify';
+import type { RoutePluginOptions } from '../../core/module/types.js';
+import { MF_ROLES } from './catalog.js';
+import * as A from './auth.js';
+import * as M from './admin.js';
+import * as S from './settings.js';
+import { MfAuditRow } from './models.js';
+
+const MASTER_FLAG = 'module.microfinance';
+type Access = 'public' | 'self' | { permission: string } | { anyOf: string[] };
+type H = (req: FastifyRequest, reply: FastifyReply, a: A.MfActor) => Promise<unknown>;
+
+const nameZ = z.object({ bn: z.string().min(1).max(200), en: z.string().max(200).optional() });
+const reasonZ = z.object({ reason: z.string().max(500).optional() }).partial();
+const id = (req: FastifyRequest) => (req.params as { id: string }).id;
+const q = (req: FastifyRequest) => req.query as Record<string, string | undefined>;
+const limitZ = (req: FastifyRequest) => Math.min(100, Math.max(1, Number(q(req).limit ?? 25) || 25));
+const ifMatch = (req: FastifyRequest) => parseIfMatch(req.headers['if-match'] as string | undefined);
+
+/**
+ * MF routes (ADR-MF-002): every route sits behind the master flag `module.microfinance` and authenticates `aud: mf`
+ * tokens only (a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH). Permission keys are MF keys, never Howlader's.
+ */
+export function mfRoutes(app: FastifyInstance) {
+  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; flagOptional?: boolean } = {}) => {
+    app.route({
+      method, url,
+      // `self` marks it as an implemented route for `pnpm openapi:lint`; the real guard is below.
+      config: { access: 'self', ...(extra.rateLimit ? { rateLimit: extra.rateLimit } : {}) },
+      handler: async (req, reply) => {
+        if (!extra.flagOptional && !(await ctx().ports.flagEnabled?.(MASTER_FLAG, null))) throw new AppError('FEATURE_DISABLED', { flag: MASTER_FLAG });
+        let actor: A.MfActor | undefined;
+        if (access !== 'public') {
+          actor = await A.authenticate(req);
+          if (actor.mustChangePassword && !extra.allowPasswordChange) throw new AppError('PASSWORD_CHANGE_REQUIRED');
+          if (typeof access === 'object') {
+            const keys = 'permission' in access ? [access.permission] : access.anyOf;
+            let ok = false;
+            for (const k of keys) if (await A.can(req, k)) ok = true;
+            if (!ok) throw new AppError('FORBIDDEN', { permission: keys.join('|') });
+          }
+        }
+        const out = await h(req, reply, actor as A.MfActor);
+        if (reply.sent) return reply;
+        if (out === undefined) return reply.code(reply.statusCode === 200 ? 204 : reply.statusCode).send();
+        return out;
+      },
+    });
+  };
+  const perm = (permission: string): Access => ({ permission });
+  const cookie = (reply: FastifyReply, token: string, exp: Date) =>
+    reply.setCookie(A.COOKIE, token, { httpOnly: true, secure: ctx().config.NODE_ENV !== 'test' && ctx().config.NODE_ENV !== 'development', sameSite: 'strict', path: '/api/v1/mf/auth', expires: exp });
+  const authOut = (reply: FastifyReply, o: Awaited<ReturnType<typeof A.login>> | Awaited<ReturnType<typeof A.refresh>>) => {
+    const { refreshToken, refreshTokenExpiresAt, client, ...rest } = o as typeof o & { client: string };
+    if (client === 'web') {
+      cookie(reply, refreshToken, refreshTokenExpiresAt);
+      return rest;
+    }
+    return { ...rest, refreshToken };
+  };
+
+  // ---- meta, auth
+  add('GET', '/mf/meta/app-config', 'public', async () => {
+    const on = !!(await ctx().ports.flagEnabled?.(MASTER_FLAG, null));
+    if (!on) return { enabled: false };
+    const nameBn = await S.settingValue<string>('mf.org.nameBn', null);
+    const nameEn = await S.settingValue<string>('mf.org.nameEn', null);
+    return { enabled: true, minVersion: await S.settingValue<string>('mf.app.minVersion', null), org: { nameBn, nameEn } };
+  }, { flagOptional: true });
+  add('POST', '/mf/auth/login', 'public', async (req, reply) => {
+    const b = parse(z.object({ login: z.string().min(1), password: z.string().min(1), deviceId: z.string().optional(), device: z.object({ model: z.string().optional(), os: z.string().optional(), appVersion: z.string().optional() }).optional() }), req.body);
+    return authOut(reply, await A.login(b, req.ip));
+  }, { rateLimit: { max: () => (ctx().config.NODE_ENV === 'test' ? 1000 : 10), timeWindow: '1 minute' } });
+  add('POST', '/mf/auth/refresh', 'public', async (req, reply) => {
+    const b = parse(z.object({ refreshToken: z.string().optional() }), req.body ?? {});
+    const out = await A.refresh(b.refreshToken ?? req.cookies?.[A.COOKIE]);
+    return authOut(reply, b.refreshToken ? { ...out, client: 'app' } : out);
+  }, { rateLimit: { max: () => (ctx().config.NODE_ENV === 'test' ? 1000 : 30), timeWindow: '1 minute' } });
+  add('POST', '/mf/auth/exchange', 'public', async (req, reply) => {
+    const out = await A.exchange(req.headers.authorization);
+    cookie(reply, out.refreshToken, out.refreshTokenExpiresAt);
+    const { refreshToken: _r, refreshTokenExpiresAt: _e, ...rest } = out;
+    void _r; void _e;
+    return rest;
+  }, { rateLimit: { max: () => (ctx().config.NODE_ENV === 'test' ? 1000 : 30), timeWindow: '1 minute' } });
+  add('POST', '/mf/auth/logout', 'self', async (req, reply, a) => {
+    await A.logout(a);
+    reply.clearCookie(A.COOKIE, { path: '/api/v1/mf/auth' });
+    reply.code(204);
+  }, { allowPasswordChange: true });
+  add('POST', '/mf/auth/password/change', 'self', async (req, reply, a) => {
+    const b = parse(z.object({ current: z.string().min(1), next: z.string().min(8).max(200) }), req.body);
+    await A.changePassword(a, b.current, b.next);
+    reply.code(204);
+  }, { allowPasswordChange: true });
+  add('GET', '/mf/auth/me', 'self', async (_req, _reply, a) => A.meOf(a), { allowPasswordChange: true });
+  add('GET', '/mf/auth/sessions', 'self', async (req, _r, a) => {
+    const uid = q(req).userId;
+    if (uid && uid !== a.id && !(await A.can(req, 'mf.device.manage'))) throw new AppError('FORBIDDEN', { permission: 'mf.device.manage' });
+    return A.listSessions(a, uid ?? a.id);
+  });
+  add('DELETE', '/mf/auth/sessions/:id', 'self', async (req, reply, a) => {
+    await A.revokeSession(a, id(req), await A.can(req, 'mf.device.manage'));
+    reply.code(204);
+  });
+
+  // ---- users
+  const userBody = z.object({ name: nameZ, phone: z.string().min(6), username: z.string().min(3).max(40).optional(), role: z.enum(MF_ROLES), branchIds: z.array(z.string()).min(1), employeeCode: z.string().min(1).max(40) });
+  add('GET', '/mf/users', perm('mf.user.view'), async (req, _r, a) => M.listUsers(a, { ...q(req), limit: limitZ(req) }));
+  add('POST', '/mf/users', perm('mf.user.manage'), async (req, reply, a) => { reply.code(201); return M.createUser(a, parse(userBody, req.body)); });
+  add('GET', '/mf/users/:id', perm('mf.user.view'), async (req, reply, a) => { const u = await M.getUser(a, id(req)); return u; });
+  add('PATCH', '/mf/users/:id', perm('mf.user.manage'), async (req, reply, a) => {
+    const b = parse(userBody.partial().extend({ linkedFosUserId: z.string().nullable().optional() }), req.body);
+    return M.patchUser(a, id(req), b, ifMatch(req));
+  });
+  add('POST', '/mf/users/:id/reset-password', perm('mf.user.manage'), async (req, _r, a) => M.resetPassword(a, id(req), parse(reasonZ, req.body ?? {}).reason));
+  add('POST', '/mf/users/:id/deactivate', perm('mf.user.manage'), async (req, reply, a) => { await M.setActive(a, id(req), false, parse(reasonZ, req.body ?? {}).reason); reply.code(204); });
+  add('POST', '/mf/users/:id/activate', perm('mf.user.manage'), async (req, reply, a) => { await M.setActive(a, id(req), true, parse(reasonZ, req.body ?? {}).reason); reply.code(204); });
+
+  // ---- rbac
+  add('GET', '/mf/rbac/permissions', perm('mf.rbac.view'), async () => M.permissionCatalog());
+  add('GET', '/mf/rbac/users/:id/effective', perm('mf.rbac.view'), async (req, _r, a) => M.effectiveOf(a, id(req)));
+  const ovZ = z.object({ role: z.enum(MF_ROLES).optional(), key: z.string().min(1), effect: z.enum(['allow', 'deny', 'inherit']), reason: z.string().min(3).max(500) });
+  add('PUT', '/mf/rbac/overrides/branch/:id', perm('mf.rbac.manage'), async (req, reply, a) => { await M.setOverride(a, 'branch', id(req), parse(ovZ, req.body)); reply.code(204); });
+  add('PUT', '/mf/rbac/overrides/user/:id', perm('mf.rbac.manage'), async (req, reply, a) => { await M.setOverride(a, 'user', id(req), parse(ovZ, req.body)); reply.code(204); });
+
+  // ---- branches
+  const branchBody = z.object({ code: z.string().min(2).max(12).regex(/^[A-Za-z0-9-]+$/), name: nameZ, address: z.string().max(300).optional(), phone: z.string().max(30).optional(), district: z.string().max(80).optional(), upazila: z.string().max(80).optional(), defaultShiftId: z.string().optional(), weeklyOffDays: z.array(z.string()).optional() });
+  add('GET', '/mf/branches', perm('mf.branch.view'), async (_req, _r, a) => M.listBranches(a));
+  add('POST', '/mf/branches', perm('mf.branch.manage'), async (req, reply, a) => { reply.code(201); return M.createBranch(a, parse(branchBody, req.body)); });
+  add('GET', '/mf/branches/:id', perm('mf.branch.view'), async (req, reply, a) => { const b = await M.getBranch(a, id(req)); reply.header('ETag', etag(b.version)); return b; });
+  add('PATCH', '/mf/branches/:id', perm('mf.branch.manage'), async (req, _r, a) => M.patchBranch(a, id(req), parse(branchBody.partial().extend({ active: z.boolean().optional() }), req.body), ifMatch(req)));
+  add('PUT', '/mf/branches/:id/location', perm('mf.branch.manage'), async (req, _r, a) => M.setBranchLocation(a, id(req), parse(z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }), req.body)));
+
+  // ---- settings, flags
+  add('GET', '/mf/settings', 'self', async (req) => S.getSettings({ appOnly: !(await A.can(req, 'mf.settings.manage')) }));
+  add('PATCH', '/mf/settings', perm('mf.settings.manage'), async (req, reply, a) => {
+    const b = parse(z.object({ values: z.record(z.unknown()).optional(), branchOverrides: z.array(z.object({ branchId: z.string(), key: z.string(), value: z.unknown().refine((v) => v !== undefined) })).optional(), reason: z.string().max(500).optional() }), req.body);
+    const out = await S.patchSettings(a.id, b, ifMatch(req));
+    reply.header('ETag', etag(out.version));
+    return out;
+  });
+  add('GET', '/mf/feature-flags', perm('mf.flag.manage'), async () => S.listFlags());
+  add('PUT', '/mf/feature-flags/:key', perm('mf.flag.manage'), async (req, _r, a) =>
+    S.setFlag(a.id, (req.params as { key: string }).key, parse(z.object({ enabled: z.boolean(), branchId: z.string().optional(), reason: z.string().min(3).max(500) }), req.body)));
+
+  // ---- holidays, shifts
+  add('GET', '/mf/holidays', 'self', async () => M.listHolidays());
+  add('POST', '/mf/holidays', perm('mf.settings.manage'), async (req, reply, a) => { reply.code(201); return M.addHoliday(a, parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), name: nameZ, branchIds: z.array(z.string()).optional() }), req.body)); });
+  add('DELETE', '/mf/holidays/:id', perm('mf.settings.manage'), async (req, reply, a) => { await M.deleteHoliday(a, id(req)); reply.code(204); });
+  const shiftZ = z.object({ name: nameZ, startTime: z.string().regex(/^\d{2}:\d{2}$/), endTime: z.string().regex(/^\d{2}:\d{2}$/), graceMin: z.number().int().min(0).max(240), breakMin: z.number().int().min(0).max(480), active: z.boolean().optional() });
+  add('GET', '/mf/shifts', 'self', async () => M.listShifts());
+  add('POST', '/mf/shifts', perm('mf.settings.manage'), async (req, reply, a) => { reply.code(201); return M.upsertShift(a, null, parse(shiftZ, req.body)); });
+  add('PATCH', '/mf/shifts/:id', perm('mf.settings.manage'), async (req, _r, a) => M.upsertShift(a, id(req), parse(shiftZ.partial(), req.body)));
+
+  // ---- devices, health, audit
+  add('GET', '/mf/devices', perm('mf.device.manage'), async (req, _r, a) => M.listDevices(a, q(req).status));
+  add('POST', '/mf/devices/:id/approve', perm('mf.device.manage'), async (req, _r, a) => M.decideDevice(a, id(req), 'approved'));
+  add('POST', '/mf/devices/:id/unbind', perm('mf.device.manage'), async (req, _r, a) => M.decideDevice(a, id(req), 'unbound'));
+  add('GET', '/mf/system/health', perm('mf.settings.manage'), async () => M.health());
+  add('GET', '/mf/audit', perm('mf.audit.view'), async (req) => {
+    const f = q(req);
+    const filter: Record<string, unknown> = {};
+    for (const k of ['action', 'entity', 'entityId'] as const) if (f[k]) filter[k] = f[k];
+    if (f.actorId) filter.actorId = f.actorId;
+    if (f.from || f.to) filter.at = { ...(f.from ? { $gte: new Date(`${f.from}T00:00:00+06:00`) } : {}), ...(f.to ? { $lt: new Date(new Date(`${f.to}T00:00:00+06:00`).getTime() + 86_400_000) } : {}) };
+    if (f.cursor) filter.seq = { $lt: Number(f.cursor) };
+    const lim = limitZ(req);
+    const rows = await MfAuditRow().find(filter).sort({ seq: -1 }).limit(lim + 1).lean();
+    const items = rows.slice(0, lim).map((r) => ({ id: String(r._id), at: r.at, actor: r.actorId ? { id: r.actorId } : undefined, action: r.action, entity: r.entity, entityId: r.entityId ?? undefined, before: r.before ?? undefined, after: r.after ?? undefined }));
+    return { items, nextCursor: rows.length > lim ? String(rows[lim - 1]!.seq) : null };
+  });
+}
+
+export const microfinanceRoutes: FastifyPluginAsync<RoutePluginOptions> = async (app) => {
+  mfRoutes(app);
+};

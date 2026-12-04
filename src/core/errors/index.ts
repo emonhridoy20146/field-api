@@ -18,6 +18,12 @@ export type ErrorCode =
   | 'PRECONDITION_FAILED'
   | 'PAYLOAD_TOO_LARGE'
   | 'OFF_DUTY'
+  | 'NOT_LINKED'
+  | 'ACTIVE_LOAN_LIMIT'
+  | 'LOAN_NOT_ACTIVE'
+  | 'BRANCH_CODE_LOCKED'
+  | 'BRANCH_IN_USE'
+  | 'NID_DUPLICATE'
   | 'BUSINESS_RULE'
   | 'ACCOUNT_LOCKED'
   | 'UPGRADE_REQUIRED'
@@ -43,6 +49,12 @@ const titles: Record<ErrorCode, { en: string; bn: string }> = {
   CURSOR_EXPIRED: { en: 'Sync cursor expired, full resync required', bn: 'পুরো সিঙ্ক প্রয়োজন' },
   PRECONDITION_FAILED: { en: 'Resource changed, reload and retry', bn: 'তথ্য পরিবর্তিত হয়েছে, আবার লোড করুন' },
   PAYLOAD_TOO_LARGE: { en: 'Payload too large', bn: 'ডেটা অনেক বড়' },
+  NID_DUPLICATE: { en: 'NID already used by another customer', bn: 'এই NID অন্য গ্রাহকের আছে' },
+  BRANCH_IN_USE: { en: 'Branch still has active users or loans', bn: 'শাখায় সক্রিয় ব্যবহারকারী বা ঋণ আছে' },
+  BRANCH_CODE_LOCKED: { en: 'Branch code is already used in numbers and cannot change', bn: 'শাখার কোড আর বদলানো যাবে না' },
+  LOAN_NOT_ACTIVE: { en: 'The loan is not active', bn: 'ঋণটি সক্রিয় নয়' },
+  ACTIVE_LOAN_LIMIT: { en: 'Too many active loans for this customer', bn: 'গ্রাহকের সক্রিয় ঋণের সীমা পার হয়েছে' },
+  NOT_LINKED: { en: 'No linked account in this business', bn: 'এই ব্যবসায় সংযুক্ত অ্যাকাউন্ট নেই' },
   OFF_DUTY: { en: 'Outside duty hours', bn: 'ডিউটির সময়ের বাইরে' },
   BUSINESS_RULE: { en: 'Business rule violated', bn: 'নিয়ম অনুযায়ী অনুমোদিত নয়' },
   ACCOUNT_LOCKED: { en: 'Account temporarily locked', bn: 'অ্যাকাউন্ট সাময়িকভাবে লক' },
@@ -71,6 +83,12 @@ const defaultStatus: Record<ErrorCode, number> = {
   PRECONDITION_FAILED: 412,
   PAYLOAD_TOO_LARGE: 413,
   OFF_DUTY: 422,
+  NOT_LINKED: 404,
+  ACTIVE_LOAN_LIMIT: 422,
+  LOAN_NOT_ACTIVE: 409,
+  BRANCH_CODE_LOCKED: 409,
+  BRANCH_IN_USE: 409,
+  NID_DUPLICATE: 409,
   BUSINESS_RULE: 422,
   ACCOUNT_LOCKED: 423,
   UPGRADE_REQUIRED: 426,

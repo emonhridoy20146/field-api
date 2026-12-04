@@ -3,6 +3,14 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo `microfinance` module skeleton (roadmap A3; contract 1.66.0, no contract change; flag `module.microfinance` stays OFF and locked until `microfinance.legalApproved`)
+- **Own database** `MF_DB_NAME` (default `ashar_alo`, same cluster, own mongoose connection) with `mf_users`, `mf_sessions`, `mf_branches`, `mf_devices`, `mf_settings`, `mf_feature_flags`, `mf_holidays`, `mf_shifts`, `mf_rbac_overrides`, `mf_audit_logs` (hash chain), `mf_counters`, `mf_idempotency_records`, `mf_sync_changes`, `mf_jobs`; indexes by migration `20261204-0001-mf-indexes`.
+- **Identity** (`/mf/auth/*`): login by phone or username (5 failures lock 15 min → 423), device approval for every role except `mf.devices.multiDeviceRoles`, refresh rotation with reuse detection (`REFRESH_REUSED`), logout, password change, sessions, `me` (permissions, branch flags), and **exchange** of a Howlader token for the linked MF account (`NOT_LINKED` 404). Tokens carry `aud: mf`; the Howlader pipeline never reads `/mf/*` tokens and `/mf/*` never accepts a Howlader token except on exchange (`TOKEN_AUDIENCE_MISMATCH`).
+- **MF RBAC** (`mf.*` catalog, 47 keys, `neverFor`, branch and user overrides, effective view with source), **branches** (code lock, `BRANCH_IN_USE`), **users** (multi-branch, only a super admin manages SA/AM/BM, last super admin protected, link to a Howlader user, super admin only), **settings registry** (typed, validated, per-branch where allowed, versioned, audited), **sub-flags** (default OFF, per branch), **holidays, shifts, devices, system health, audit list**.
+- New error codes in the server: `NID_DUPLICATE`, `BRANCH_IN_USE`, `BRANCH_CODE_LOCKED`, `LOAN_NOT_ACTIVE`, `ACTIVE_LOAN_LIMIT`, `NOT_LINKED`.
+- Staging seed `pnpm seed:mf` (needs `MF_SEED_PASSWORD`): 2 branches, 4 fake users. Isolation suite `test/integration/mf-isolation.test.ts` (13 tests).
+- Howlader behaviour unchanged: the auth hook skips `/api/v1/mf/*`; MF permission keys are not in any Howlader manifest.
+
 ### Added — contract 1.66.0 (Ashar Alo `/api/v1/mf/*`; roadmap A2, ADR-MF-015; contract only, nothing implemented yet)
 - **139 operations** on **13 tags** (`mf-auth`, `mf-admin`, `mf-customers`, `mf-loans`, `mf-collections`, `mf-field`, `mf-attendance`, `mf-location`, `mf-sync`, `mf-media`, `mf-notifications`, `mf-reports`, `mf-audit`) and **118 `Mf*` schemas**, from the ashar-alo outline (`docs/06-api-contract-outline.md`). Additive: no Howlader path or schema changed.
 - Every MF path is gated by `module.microfinance` and needs an `aud: mf` token (`TOKEN_AUDIENCE_MISMATCH` otherwise); `POST /mf/auth/exchange` takes a Howlader token. Money fields are poisha integers (`MfMoney`); `Idempotency-Key` on collection, customer, loan and adjustment creates; `If-Match` on PATCHes.
