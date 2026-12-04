@@ -5,6 +5,7 @@ import { microfinanceRoutes } from './routes.js';
 import { integrityCheck } from './collections.js';
 import { evaluatePromises } from './promises.js';
 import { autoClose } from './attendance.js';
+import { watchdog } from './location.js';
 import { recordAudit } from './audit.js';
 import { ctx } from '../../core/context/index.js';
 
@@ -85,6 +86,19 @@ const mfAttIndexes: Migration = {
   },
 };
 
+const mfLocIndexes: Migration = {
+  id: '20261204-0006-mf-location-indexes',
+  async up() {
+    const d = mfConn().db!;
+    // FR-MF-174: points expire after `mf.location.retentionDays` (default 90); the TTL index is created for the default and an admin can change it
+    await d.collection('mf_location_points').createIndex({ createdAt: 1 }, { expireAfterSeconds: 90 * 86400 });
+    await d.collection('mf_location_points').createIndex({ userId: 1, t: -1 });
+    await d.collection('mf_tracking_states').createIndex({ userId: 1, at: -1 });
+    await d.collection('mf_tracking_tokens').createIndex({ hash: 1 });
+    await d.collection('mf_tracking_incidents').createIndex({ userId: 1, kind: 1, date: 1 });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -108,10 +122,19 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes, mfAttIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes, mfAttIndexes, mfLocIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
+    {
+      // FR-MF-173: GPS-off / silent incidents for staff on duty
+      name: 'mf.tracking.watchdog',
+      schedule: '*/5 * * * *',
+      handler: async () => {
+        if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
+        await watchdog();
+      },
+    },
     {
       // FR-MF-163: users still on duty after shift end + autoCloseAfterMin get a flagged work_out
       name: 'mf.attendance.autoClose',

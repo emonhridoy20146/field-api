@@ -19,6 +19,7 @@ import * as PR from './promises.js';
 import * as PN from './pins.js';
 import * as MD from './media.js';
 import * as AT from './attendance.js';
+import * as LC from './location.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -39,7 +40,7 @@ const ifMatch = (req: FastifyRequest) => parseIfMatch(req.headers['if-match'] as
  * tokens only (a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH). Permission keys are MF keys, never Howlader's.
  */
 export function mfRoutes(app: FastifyInstance) {
-  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; flagOptional?: boolean; subFlag?: string } = {}) => {
+  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; tracking?: boolean; flagOptional?: boolean; subFlag?: string } = {}) => {
     app.route({
       method, url,
       // `self` marks it as an implemented route for `pnpm openapi:lint`; the real guard is below.
@@ -48,7 +49,7 @@ export function mfRoutes(app: FastifyInstance) {
         if (!extra.flagOptional && !(await ctx().ports.flagEnabled?.(MASTER_FLAG, null))) throw new AppError('FEATURE_DISABLED', { flag: MASTER_FLAG });
         let actor: A.MfActor | undefined;
         if (access !== 'public') {
-          actor = await A.authenticate(req);
+          actor = extra.tracking ? await LC.authenticateTracking(req) : await A.authenticate(req);
           if (actor.mustChangePassword && !extra.allowPasswordChange) throw new AppError('PASSWORD_CHANGE_REQUIRED');
           if (typeof access === 'object') {
             const keys = 'permission' in access ? [access.permission] : access.anyOf;
