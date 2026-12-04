@@ -363,6 +363,7 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/notifications/read', 'self', async (req, reply, a) => { await NT.markRead(a, parse(z.object({ ids: z.array(z.string()).max(200).optional(), all: z.boolean().optional() }), req.body)); reply.code(204); });
   add('GET', '/mf/notices', 'self', async (_req, _r, a) => NT.mine(a));
   add('POST', '/mf/notices', perm('mf.notice.broadcast'), async (req, reply, a) => { reply.code(201); return NT.create(a, parse(z.object({ title: z.object({ bn: z.string().max(200), en: z.string().max(200).optional() }), body: z.object({ bn: z.string().max(4000), en: z.string().max(4000).optional() }), branchIds: z.array(z.string()).optional(), roles: z.array(z.string()).optional(), requireAck: z.boolean().optional() }), req.body)); });
+  add('POST', '/mf/notices/:id/ack', 'self', async (req, _r, a) => NT.ack(a, id(req)));
   add('GET', '/mf/notices/:id/recipients', perm('mf.notice.broadcast'), async (req, _r, a) => NT.recipients(a, id(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));

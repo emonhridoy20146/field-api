@@ -71,6 +71,16 @@ describe('MF-7: notifications and notices', () => {
     expect(rec.length).toBeGreaterThan(0);
     expect(rec.every((x: { acked: boolean }) => x.acked === false)).toBe(true);
   });
+  it('acknowledging is idempotent, only for a recipient, and shows in the recipients list', async () => {
+    const r = await bm.post(MF('/notices'), { title: { bn: 'নোটিশ ২' }, body: { bn: 'দ্বিতীয়' }, requireAck: true });
+    const a1 = await fsA.post(MF(`/notices/${r.body.id}/ack`), {});
+    expect(a1.status).toBe(200);
+    expect(a1.body.acked).toBe(true);
+    expect((await fsA.post(MF(`/notices/${r.body.id}/ack`), {})).body.acked).toBe(true);
+    const rec = (await bm.get(MF(`/notices/${r.body.id}/recipients`))).body.items;
+    expect(rec.filter((x: { acked: boolean }) => x.acked)).toHaveLength(1);
+    expect((await fsA.post(MF('/notices/000000000000000000000000/ack'), {})).status).toBe(404);
+  });
   it('validates: a Bangla title is required; field staff cannot broadcast; read needs ids or all', async () => {
     expect((await bm.post(MF('/notices'), { title: { bn: ' ' }, body: { bn: 'x' } })).status).toBe(400);
     expect((await fsA.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' } })).status).toBe(403);
