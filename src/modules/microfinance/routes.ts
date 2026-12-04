@@ -19,6 +19,7 @@ import * as PR from './promises.js';
 import * as PN from './pins.js';
 import * as MD from './media.js';
 import * as AT from './attendance.js';
+import * as LC from './location.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -39,7 +40,7 @@ const ifMatch = (req: FastifyRequest) => parseIfMatch(req.headers['if-match'] as
  * tokens only (a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH). Permission keys are MF keys, never Howlader's.
  */
 export function mfRoutes(app: FastifyInstance) {
-  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; flagOptional?: boolean; subFlag?: string } = {}) => {
+  const add = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, access: Access, h: H, extra: { rateLimit?: { max: () => number; timeWindow: string }; allowPasswordChange?: boolean; tracking?: boolean; flagOptional?: boolean; subFlag?: string } = {}) => {
     app.route({
       method, url,
       // `self` marks it as an implemented route for `pnpm openapi:lint`; the real guard is below.
@@ -48,7 +49,7 @@ export function mfRoutes(app: FastifyInstance) {
         if (!extra.flagOptional && !(await ctx().ports.flagEnabled?.(MASTER_FLAG, null))) throw new AppError('FEATURE_DISABLED', { flag: MASTER_FLAG });
         let actor: A.MfActor | undefined;
         if (access !== 'public') {
-          actor = await A.authenticate(req);
+          actor = extra.tracking ? await LC.authenticateTracking(req) : await A.authenticate(req);
           if (actor.mustChangePassword && !extra.allowPasswordChange) throw new AppError('PASSWORD_CHANGE_REQUIRED');
           if (typeof access === 'object') {
             const keys = 'permission' in access ? [access.permission] : access.anyOf;
@@ -344,6 +345,17 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/media/:id/confirm', 'self', async (req, _r, a) => MD.mfConfirm(a, id(req)));
   add('GET', '/mf/media/:id/url', 'self', async (req, _r, a) => MD.mfSignedUrl(a, id(req), origin(req)));
 
+  // ---- location and tracking (flag mf.module.location; MF-6): points need an on-duty user; the native service uses `Tracking` tokens
+  const LOC = { subFlag: 'mf.module.location', tracking: true };
+  const pointZ = z.object({ t: z.string(), lat: z.number(), lng: z.number(), acc: z.number(), mock: z.boolean(), bat: z.number().optional(), chg: z.boolean().optional(), spd: z.number().optional(), hdg: z.number().optional(), alt: z.number().optional(), act: z.string().optional() });
+  add('POST', '/mf/location/tracking-token', perm('mf.attendance.record'), async (_req, _r, a) => LC.issueTrackingToken(a), LOC);
+  add('POST', '/mf/location/points', perm('mf.attendance.record'), async (req, _r, a) => LC.ingest(a, parse(z.object({ deviceId: z.string().min(3), points: z.array(pointZ).max(500), states: z.array(z.record(z.unknown())).optional() }), req.body)), LOC);
+  add('POST', '/mf/location/state', perm('mf.attendance.record'), async (req, _r, a) => LC.recordStates(a, a.deviceId ?? '', parse(z.object({ states: z.array(z.record(z.unknown())).max(100) }), req.body).states), LOC);
+  add('POST', '/mf/location/heartbeat', perm('mf.attendance.record'), async (req, reply, a) => { await LC.heartbeat(a, parse(z.record(z.unknown()), req.body ?? {})); reply.code(204); }, LOC);
+  add('GET', '/mf/location/latest', perm('mf.location.view'), async (req, _r, a) => LC.latest(a, q(req).branchId), LOC);
+  add('GET', '/mf/location/route', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.route(a, q(req)), LOC);
+  add('GET', '/mf/tracking/status', perm('mf.location.view'), async (req, _r, a) => LC.status(a, q(req).branchId), LOC);
+  add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
   const ATT = { subFlag: 'mf.module.attendance' };
   const attZ = z.object({ clientId: z.string().min(8), type: z.string(), at: z.string(), deviceTime: z.string(), mock: z.boolean(), geo: geoZ.optional(), geoUnavailableReason: z.string().optional(), selfiePending: z.boolean().optional() });
