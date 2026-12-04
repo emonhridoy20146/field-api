@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.65.1
+  version: 1.66.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -162,6 +162,33 @@ tags:
   - name: requests
   - name: audit
   - name: hr
+  - name: mf-auth
+    description: 'Ashar Alo (microfinance): meta, login, exchange, me'
+  - name: mf-admin
+    description: 'Ashar Alo: users, RBAC, branches, settings, flags, devices, holidays, shifts'
+  - name: mf-customers
+    description: 'Ashar Alo: customers'
+  - name: mf-loans
+    description: 'Ashar Alo: loans'
+  - name: mf-collections
+    description: 'Ashar Alo: collections (field-api is the money truth)'
+  - name: mf-field
+    description: 'Ashar Alo: visits, notes, promises, pins'
+  - name: mf-attendance
+    description: 'Ashar Alo: attendance and leave'
+  - name: mf-location
+    description: 'Ashar Alo: location and tracking'
+  - name: mf-sync
+    description: 'Ashar Alo: sync'
+  - name: mf-media
+    description: 'Ashar Alo: media'
+  - name: mf-notifications
+    description: 'Ashar Alo: notifications, notices, inbox'
+  - name: mf-reports
+    description: 'Ashar Alo: dashboard, reports, search'
+  - name: mf-audit
+    description: 'Ashar Alo: audit'
+
 
 paths:
   /auth/login:
@@ -3719,11 +3746,3788 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /mf/meta/app-config:
+    get:
+      tags:
+      - mf-auth
+      operationId: mfAppConfig
+      summary: Public MF app configuration (enabled even when the module is off)
+      description: ''
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAppConfig'
+  /mf/auth/login:
+    post:
+      tags:
+      - mf-auth
+      operationId: mfLogin
+      summary: MF login (phone or username)
+      description: ''
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLoginRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAuthResponse'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '423':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/refresh:
+    post:
+      tags:
+      - mf-auth
+      operationId: mfRefresh
+      summary: Rotate the MF refresh token (body for app, mf_rt cookie for web)
+      description: ''
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfRefreshRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAuthResponse'
+        '401':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/exchange:
+    post:
+      tags:
+      - mf-auth
+      operationId: mfExchange
+      summary: Exchange a Howlader (aud fos) access token for an MF session of the linked MF account; sets mf_rt cookie
+      description: 'Bearer is a Howlader access token (aud fos), the one route that accepts it. 404 NOT_LINKED when the Howlader user has no active linked MF account. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAuthResponse'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/logout:
+    post:
+      tags:
+      - mf-auth
+      operationId: mfLogout
+      summary: Log out the MF session
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLogoutRequest'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/password/change:
+    post:
+      tags:
+      - mf-auth
+      operationId: mfPasswordChange
+      summary: Change own MF password
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPasswordChange'
+      responses:
+        '204':
+          description: No content
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/me:
+    get:
+      tags:
+      - mf-auth
+      operationId: mfMe
+      summary: Current MF user, branches, permissions and flags
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfMe'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/sessions:
+    get:
+      tags:
+      - mf-auth
+      operationId: mfSessions
+      summary: Own sessions (or any with mf.device.manage)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfSession'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/auth/sessions/{id}:
+    delete:
+      tags:
+      - mf-auth
+      operationId: mfSessionRevoke
+      summary: Revoke a session
+      description: 'Permission: `own / mf.device.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/users:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfUsers
+      summary: List MF users in scope
+      description: 'Permission: `mf.user.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: role
+        in: query
+        schema:
+          type: string
+      - name: active
+        in: query
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfUser'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-admin
+      operationId: mfUserCreate
+      summary: Create an MF user
+      description: 'Permission: `mf.user.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfUserCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/MfUser'
+                  temporaryPassword:
+                    type: string
+                required:
+                - user
+                - temporaryPassword
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/users/{id}:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfUserGet
+      summary: Get an MF user
+      description: 'Permission: `mf.user.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfUser'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-admin
+      operationId: mfUserPatch
+      summary: 'Edit an MF user (linkedFosUserId: super admin only)'
+      description: 'Permission: `mf.user.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfUserPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfUser'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/users/{id}/reset-password:
+    post:
+      tags:
+      - mf-admin
+      operationId: mfUserResetPassword
+      summary: Reset password; returns a temporary password
+      description: 'Permission: `mf.user.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfTemporaryPassword'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/users/{id}/deactivate:
+    post:
+      tags:
+      - mf-admin
+      operationId: mfUserDeactivate
+      summary: Deactivate an MF user
+      description: 'Permission: `mf.user.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReason'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/users/{id}/activate:
+    post:
+      tags:
+      - mf-admin
+      operationId: mfUserActivate
+      summary: Activate an MF user
+      description: 'Permission: `mf.user.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReason'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/permissions:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfRbacPermissions
+      summary: MF permission catalog
+      description: 'Permission: `mf.rbac.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPermissionDef'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/users/{id}/effective:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfRbacEffective
+      summary: Effective permissions of an MF user with their source
+      description: 'Permission: `mf.rbac.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfEffectivePermission'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/overrides/branch/{id}:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfRbacOverrideBranch
+      summary: Set a branch permission override
+      description: 'Permission: `mf.rbac.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfOverride'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/overrides/user/{id}:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfRbacOverrideUser
+      summary: Set a user permission override
+      description: 'Permission: `mf.rbac.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfOverride'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/branches:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfBranches
+      summary: List MF branches in scope
+      description: 'Permission: `mf.branch.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfBranch'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-admin
+      operationId: mfBranchCreate
+      summary: Create an MF branch
+      description: 'Permission: `mf.branch.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfBranchCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfBranch'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/branches/{id}:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfBranchGet
+      summary: Get an MF branch
+      description: 'Permission: `mf.branch.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfBranch'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-admin
+      operationId: mfBranchPatch
+      summary: Edit or deactivate a branch (409 BRANCH_IN_USE, BRANCH_CODE_LOCKED)
+      description: 'Permission: `mf.branch.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfBranchPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfBranch'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/branches/{id}/location:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfBranchLocation
+      summary: Set the branch map point
+      description: 'Permission: `mf.branch.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPoint'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfBranch'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/settings:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfSettings
+      summary: MF settings (subset for non-admins)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSettings'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-admin
+      operationId: mfSettingsPatch
+      summary: Change MF settings
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfSettingsPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSettings'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/feature-flags:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfFlags
+      summary: MF feature flags
+      description: 'Permission: `mf.flag.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfFlag'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/feature-flags/{key}:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfFlagSet
+      summary: Set an MF sub-flag (global or per branch)
+      description: 'Permission: `mf.flag.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/MfKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfFlagSet'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfFlag'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/holidays:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfHolidays
+      summary: List holidays
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfHoliday'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-admin
+      operationId: mfHolidayCreate
+      summary: Add a holiday
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfHolidayCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfHoliday'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/holidays/{id}:
+    delete:
+      tags:
+      - mf-admin
+      operationId: mfHolidayDelete
+      summary: Delete a holiday
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/shifts:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfShifts
+      summary: List shifts
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfShift'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-admin
+      operationId: mfShiftCreate
+      summary: Create a shift
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfShiftWrite'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfShift'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/shifts/{id}:
+    patch:
+      tags:
+      - mf-admin
+      operationId: mfShiftPatch
+      summary: Edit a shift
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfShiftWrite'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfShift'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/devices:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfDevices
+      summary: List MF devices
+      description: 'Permission: `mf.device.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfDevice'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/devices/{id}/approve:
+    post:
+      tags:
+      - mf-admin
+      operationId: mfDeviceApprove
+      summary: Approve a device
+      description: 'Permission: `mf.device.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfDevice'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/devices/{id}/unbind:
+    post:
+      tags:
+      - mf-admin
+      operationId: mfDeviceUnbind
+      summary: Unbind a device and revoke its sessions
+      description: 'Permission: `mf.device.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfDevice'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/system/health:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfSystemHealth
+      summary: MF health, jobs and change-feed head
+      description: 'Permission: `mf.settings.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSystemHealth'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/customers:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfCustomers
+      summary: List customers in scope with filters
+      description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: status
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/PayStateFilter'
+      - name: dueToday
+        in: query
+        schema:
+          type: boolean
+      - name: overdue
+        in: query
+        schema:
+          type: boolean
+      - name: maturedUnpaid
+        in: query
+        schema:
+          type: boolean
+      - name: promisedToday
+        in: query
+        schema:
+          type: boolean
+      - name: brokenPromise
+        in: query
+        schema:
+          type: boolean
+      - name: noLocation
+        in: query
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/PaidThisMonth'
+      - name: assigneeId
+        in: query
+        schema:
+          type: string
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: near
+        in: query
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+      - name: offset
+        in: query
+        schema:
+          type: integer
+      - name: includeTotal
+        in: query
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomerPage'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerCreate
+      summary: Create a customer with a first loan (409 NID_DUPLICATE)
+      description: 'Permission: `mf.customer.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfCustomerCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/map:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfCustomersMap
+      summary: Map pins
+      description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: bbox
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/PayStateFilter'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfMapPins'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfCustomerGet
+      summary: Customer detail (full NID only with mf.customer.nid.view; viewing is audited)
+      description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-customers
+      operationId: mfCustomerPatch
+      summary: Edit a customer
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfCustomerPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/close:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerClose
+      summary: Close a customer
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfCustomerClose'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/reopen:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerReopen
+      summary: Reopen a customer
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/transfer:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerTransfer
+      summary: Transfer to another branch
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfTransfer'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/timeline:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfCustomerTimeline
+      summary: Customer timeline
+      description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfTimelineItem'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/history:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfCustomerHistory
+      summary: Field change history
+      description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfAuditEntry'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/phones:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerPhonesAdd
+      summary: Add phone numbers
+      description: 'Permission: `mf.customer.phone.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPhonesWrite'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  phones:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPhone'
+                required:
+                - phones
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/phones/{number}:
+    delete:
+      tags:
+      - mf-customers
+      operationId: mfCustomerPhoneDelete
+      summary: Remove a phone number
+      description: 'Permission: `mf.customer.phone.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/MfNumber'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  phones:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPhone'
+                required:
+                - phones
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/duplicates-check:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerDuplicates
+      summary: Check NID and phone duplicates
+      description: 'Permission: `mf.customer.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfDuplicatesCheck'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfDuplicatesResult'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/assignee:
+    put:
+      tags:
+      - mf-customers
+      operationId: mfCustomerAssignee
+      summary: Set the assignee
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfAssignee'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCustomer'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/assign:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfCustomerAssignBulk
+      summary: Bulk assign
+      description: 'Permission: `mf.customer.edit`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfBulkAssign'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/imports:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfImportCreate
+      summary: Upload a customer import (XLSX/CSV; proposed FR-MF-050)
+      description: 'Permission: `mf.customer.import`. multipart/form-data with a file part. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfJob'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/imports/{id}:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfImportGet
+      summary: Import status and validation result
+      description: 'Permission: `mf.customer.import`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfJob'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/imports/{id}/commit:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfImportCommit
+      summary: Commit a validated import
+      description: 'Permission: `mf.customer.import`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfJob'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/exports:
+    post:
+      tags:
+      - mf-customers
+      operationId: mfExportCreate
+      summary: Request an export
+      description: 'Permission: `mf.customer.export / mf.report.export`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfExportRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfJob'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/exports/{id}:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfExportGet
+      summary: Export status
+      description: 'Permission: `mf.customer.export / mf.report.export`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfJob'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans:
+    get:
+      tags:
+      - mf-loans
+      operationId: mfLoans
+      summary: List loans
+      description: 'Permission: `mf.loan.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: maturedUnpaid
+        in: query
+        schema:
+          type: boolean
+      - name: maturityFrom
+        in: query
+        schema:
+          type: string
+      - name: maturityTo
+        in: query
+        schema:
+          type: string
+      - name: overdue
+        in: query
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfLoanListItem'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanCreate
+      summary: Create a loan (422 ACTIVE_LOAN_LIMIT)
+      description: 'Permission: `mf.loan.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLoanCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}:
+    get:
+      tags:
+      - mf-loans
+      operationId: mfLoanGet
+      summary: Loan detail with adjustments and last 50 collections
+      description: 'Permission: `mf.loan.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoanDetail'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-loans
+      operationId: mfLoanPatch
+      summary: Edit a loan (the receivable is never edited here)
+      description: 'Permission: `mf.loan.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLoanPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/adjustments:
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanAdjust
+      summary: Add an adjustment
+      description: 'Permission: `mf.loan.adjust`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfAdjustmentCreate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/close:
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanClose
+      summary: 'Loan: close'
+      description: 'Permission: `mf.loan.adjust`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/write-off:
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanWriteOff
+      summary: 'Loan: write-off'
+      description: 'Permission: `mf.loan.adjust`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/cancel:
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanCancel
+      summary: 'Loan: cancel'
+      description: 'Permission: `mf.loan.adjust`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/reopen:
+    post:
+      tags:
+      - mf-loans
+      operationId: mfLoanReopen
+      summary: 'Loan: reopen'
+      description: 'Permission: `mf.loan.adjust`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLoan'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/loans/{id}/schedule:
+    get:
+      tags:
+      - mf-loans
+      operationId: mfLoanSchedule
+      summary: Instalment schedule
+      description: 'Permission: `mf.loan.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSchedule'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/collections:
+    post:
+      tags:
+      - mf-collections
+      operationId: mfCollectionCreate
+      summary: Record a collection (official only once answered applied/replayed; conflicts are 201 with status conflict)
+      description: 'Permission: `mf.collection.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfCollectionCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCollection'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    get:
+      tags:
+      - mf-collections
+      operationId: mfCollections
+      summary: List collections
+      description: 'Permission: `mf.collection.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: collectorId
+        in: query
+        schema:
+          type: string
+      - name: method
+        in: query
+        schema:
+          type: string
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: flag
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: loanId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCollectionPage'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/collections/conflicts:
+    get:
+      tags:
+      - mf-collections
+      operationId: mfCollectionConflicts
+      summary: Collections in conflict
+      description: 'Permission: `mf.collection.resolve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfCollection'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/collections/{id}:
+    get:
+      tags:
+      - mf-collections
+      operationId: mfCollectionGet
+      summary: Collection with audit trail
+      description: 'Permission: `mf.collection.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCollection'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/collections/{id}/void:
+    post:
+      tags:
+      - mf-collections
+      operationId: mfCollectionVoid
+      summary: Void a collection
+      description: 'Permission: `mf.collection.void`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCollection'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/collections/{id}/resolve:
+    post:
+      tags:
+      - mf-collections
+      operationId: mfCollectionResolve
+      summary: Resolve a conflict
+      description: 'Permission: `mf.collection.resolve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfCollectionResolve'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfCollection'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/receipt-blocks:
+    post:
+      tags:
+      - mf-collections
+      operationId: mfReceiptBlock
+      summary: Issue a receipt number block
+      description: 'Permission: `mf.collection.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReceiptBlockRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReceiptBlock'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/collections/{id}/receipt:
+    get:
+      tags:
+      - mf-collections
+      operationId: mfCollectionReceipt
+      summary: Receipt data for printing
+      description: 'Permission: `mf.collection.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/visits:
+    get:
+      tags:
+      - mf-field
+      operationId: mfVisits
+      summary: List visits
+      description: 'Permission: `mf.visit.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: outcome
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfVisit'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-field
+      operationId: mfVisitCreate
+      summary: Record a visit (online fallback; the app uses sync)
+      description: 'Permission: `mf.visit.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfVisitWrite'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfVisit'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/visits/{id}:
+    get:
+      tags:
+      - mf-field
+      operationId: mfVisitGet
+      summary: Visit detail
+      description: 'Permission: `mf.visit.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfVisit'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/visits/{id}/checkout:
+    post:
+      tags:
+      - mf-field
+      operationId: mfVisitCheckout
+      summary: Check out of a visit
+      description: 'Permission: `mf.visit.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfVisitWrite'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfVisit'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/notes:
+    get:
+      tags:
+      - mf-field
+      operationId: mfNotes
+      summary: Customer notes
+      description: 'Permission: `mf.note.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfNote'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-field
+      operationId: mfNoteCreate
+      summary: Add a note
+      description: 'Permission: `mf.note.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfNoteWrite'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfNote'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/notes/{id}:
+    patch:
+      tags:
+      - mf-field
+      operationId: mfNotePatch
+      summary: Edit a note
+      description: 'Permission: `mf.note.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfNoteWrite'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfNote'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/promises:
+    get:
+      tags:
+      - mf-field
+      operationId: mfPromises
+      summary: List promises
+      description: 'Permission: `mf.promise.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: withoutFollowUp
+        in: query
+        schema:
+          type: boolean
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPromise'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-field
+      operationId: mfPromiseCreate
+      summary: Create a promise
+      description: 'Permission: `mf.promise.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPromiseCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPromise'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/promises/{id}/cancel:
+    post:
+      tags:
+      - mf-field
+      operationId: mfPromiseCancel
+      summary: Cancel a promise
+      description: 'Permission: `mf.promise.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReason'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPromise'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/pin-proposals:
+    get:
+      tags:
+      - mf-field
+      operationId: mfPinProposals
+      summary: Pin proposals waiting or decided
+      description: 'Permission: `mf.pin.approve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPinProposal'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/pin-proposals/mine:
+    get:
+      tags:
+      - mf-field
+      operationId: mfPinProposalsMine
+      summary: Own pin proposals
+      description: 'Permission: `mf.pin.propose`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPinProposal'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/pin-proposals:
+    post:
+      tags:
+      - mf-field
+      operationId: mfPinProposalCreate
+      summary: Propose a customer pin
+      description: 'Permission: `mf.pin.propose`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPinProposalCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPinProposalResult'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/pin-proposals/{id}/decision:
+    post:
+      tags:
+      - mf-field
+      operationId: mfPinProposalDecision
+      summary: Approve or reject a pin proposal
+      description: 'Permission: `mf.pin.approve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPinDecision'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPinProposal'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/customers/{id}/location:
+    post:
+      tags:
+      - mf-field
+      operationId: mfCustomerLocationSet
+      summary: Set the customer pin directly
+      description: 'Permission: `mf.pin.approve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPoint'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location:
+                    $ref: '#/components/schemas/MfPoint'
+                required:
+                - location
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags:
+      - mf-field
+      operationId: mfCustomerLocationClear
+      summary: Remove the customer pin
+      description: 'Permission: `mf.pin.approve`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfReasonRequired'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location:
+                    oneOf:
+                    - $ref: '#/components/schemas/MfPoint'
+                    - type: 'null'
+                required:
+                - location
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/events:
+    post:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceEventCreate
+      summary: Record an attendance event
+      description: 'Permission: `mf.attendance.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfAttendanceEventCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event:
+                    $ref: '#/components/schemas/MfAttendanceEvent'
+                  day:
+                    $ref: '#/components/schemas/MfAttendanceDay'
+                required:
+                - event
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceEvents
+      summary: Raw attendance events
+      description: 'Permission: `mf.attendance.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: date
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfAttendanceEvent'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/me/today:
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceToday
+      summary: Own attendance today
+      description: 'Permission: `mf.attendance.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAttendanceDay'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/me/month:
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceMonth
+      summary: Own attendance month
+      description: 'Permission: `mf.attendance.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Month'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfAttendanceDay'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/me/shift:
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceShift
+      summary: Own shift
+      description: 'Permission: `mf.attendance.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfShift'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/days:
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceDays
+      summary: Attendance days
+      description: 'Permission: `mf.attendance.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: date
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfAttendanceDay'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/corrections:
+    post:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceCorrection
+      summary: Correct an attendance day
+      description: 'Permission: `mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfAttendanceCorrection'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAttendanceDay'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/attendance/days/{userId}/{date}/override:
+    put:
+      tags:
+      - mf-attendance
+      operationId: mfAttendanceOverride
+      summary: Override a day status
+      description: 'Permission: `mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/MfUserIdPath'
+      - $ref: '#/components/parameters/MfDatePath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfAttendanceOverride'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfAttendanceDay'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/leave-requests:
+    get:
+      tags:
+      - mf-attendance
+      operationId: mfLeaveRequests
+      summary: List leave requests
+      description: 'Permission: `mf.leave.request / mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfLeaveRequest'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-attendance
+      operationId: mfLeaveCreate
+      summary: Request leave
+      description: 'Permission: `mf.leave.request`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLeaveCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLeaveRequest'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/leave-requests/{id}/decision:
+    post:
+      tags:
+      - mf-attendance
+      operationId: mfLeaveDecision
+      summary: Decide a leave request
+      description: 'Permission: `mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfDecision'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLeaveRequest'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/leave-requests/{id}/cancel:
+    post:
+      tags:
+      - mf-attendance
+      operationId: mfLeaveCancel
+      summary: Cancel a leave request
+      description: 'Permission: `mf.leave.request`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLeaveRequest'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/location/tracking-token:
+    post:
+      tags:
+      - mf-location
+      operationId: mfTrackingToken
+      summary: Mint a tracking token (on duty, device-bound)
+      description: 'Permission: `mf.attendance.record`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfTrackingToken'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/location/points:
+    post:
+      tags:
+      - mf-location
+      operationId: mfLocationPoints
+      summary: Upload location points (gzip; Tracking or Bearer; only while on duty, 422 OFF_DUTY)
+      description: 'Auth: Tracking token or Bearer. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfLocationPoints'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfLocationResult'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/location/state:
+    post:
+      tags:
+      - mf-location
+      operationId: mfLocationState
+      summary: Report tracking state events
+      description: 'Auth: Tracking token or Bearer. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                states:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+              required:
+              - states
+      responses:
+        '204':
+          description: No content
+        '422':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/location/heartbeat:
+    post:
+      tags:
+      - mf-location
+      operationId: mfLocationHeartbeat
+      summary: Heartbeat
+      description: 'Auth: Tracking token or Bearer. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/location/latest:
+    get:
+      tags:
+      - mf-location
+      operationId: mfLocationLatest
+      summary: Latest staff markers
+      description: 'Permission: `mf.location.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/location/route:
+    get:
+      tags:
+      - mf-location
+      operationId: mfLocationRoute
+      summary: A staff day route
+      description: 'Permission: `mf.location.history.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: date
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/tracking/status:
+    get:
+      tags:
+      - mf-location
+      operationId: mfTrackingStatus
+      summary: Tracking health
+      description: 'Permission: `mf.location.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/tracking/gaps:
+    get:
+      tags:
+      - mf-location
+      operationId: mfTrackingGaps
+      summary: Tracking gaps
+      description: 'Permission: `mf.location.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: date
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/sync/bootstrap:
+    get:
+      tags:
+      - mf-sync
+      operationId: mfSyncBootstrap
+      summary: First-install snapshot (staged)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSyncBootstrap'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/sync/pull:
+    get:
+      tags:
+      - mf-sync
+      operationId: mfSyncPull
+      summary: Incremental change feed (410 CURSOR_EXPIRED)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSyncPull'
+        '410':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/sync/push:
+    post:
+      tags:
+      - mf-sync
+      operationId: mfSyncPush
+      summary: Push up to 50 mutations; idempotent by mutationId
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfSyncPush'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSyncPushResponse'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/media/upload-url:
+    post:
+      tags:
+      - mf-media
+      operationId: mfMediaUploadUrl
+      summary: Presigned PUT URL (5 min)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfMediaUploadRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfMediaUpload'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/media/{id}/confirm:
+    post:
+      tags:
+      - mf-media
+      operationId: mfMediaConfirm
+      summary: Confirm an upload
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                required:
+                - ok
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/media/{id}/url:
+    get:
+      tags:
+      - mf-media
+      operationId: mfMediaUrl
+      summary: Presigned GET URL (5 min)
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfMediaUrl'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/media/retention-preview:
+    get:
+      tags:
+      - mf-media
+      operationId: mfMediaRetentionPreview
+      summary: Preview a monthly media purge
+      description: 'Permission: `mf.media.delete`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Month'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/media/purge:
+    post:
+      tags:
+      - mf-media
+      operationId: mfMediaPurge
+      summary: Purge a month of media
+      description: 'Permission: `mf.media.delete`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfMediaPurge'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/devices/push-token:
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfPushToken
+      summary: Register an FCM token
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPushToken'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/notifications:
+    get:
+      tags:
+      - mf-notifications
+      operationId: mfNotifications
+      summary: Own notifications
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfNotification'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/notifications/read:
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfNotificationsRead
+      summary: Mark notifications read
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfNotificationsRead'
+      responses:
+        '204':
+          description: No content
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/notices:
+    get:
+      tags:
+      - mf-notifications
+      operationId: mfNotices
+      summary: Notices for me
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfNotice'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfNoticeCreate
+      summary: Broadcast a notice
+      description: 'Permission: `mf.notice.broadcast`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfNoticeCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfNotice'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/notices/{id}/recipients:
+    get:
+      tags:
+      - mf-notifications
+      operationId: mfNoticeRecipients
+      summary: Notice recipients and acks
+      description: 'Permission: `mf.notice.broadcast`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/inbox:
+    get:
+      tags:
+      - mf-notifications
+      operationId: mfInbox
+      summary: Office inbox
+      description: 'Permission: `mf.inbox.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: severity
+        in: query
+        schema:
+          type: string
+      - name: type
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfInboxItem'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/inbox/{id}/resolve:
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfInboxResolve
+      summary: Resolve an inbox item
+      description: 'Permission: `mf.inbox.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfInboxItem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/inbox/{id}/snooze:
+    post:
+      tags:
+      - mf-notifications
+      operationId: mfInboxSnooze
+      summary: Snooze an inbox item
+      description: 'Permission: `mf.inbox.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfInboxSnooze'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfInboxItem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/dashboard/overview:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfDashboardOverview
+      summary: Dashboard overview
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfDashboardOverview'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/portfolio:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportPortfolio
+      summary: Portfolio and ageing
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: date
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      - name: groupBy
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/collections:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportCollections
+      summary: Collections by day, staff or method
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: groupBy
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/collection-sheet:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportCollectionSheet
+      summary: One staff day collection sheet
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: date
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/staff-performance:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportStaff
+      summary: Staff performance
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Month'
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/promises:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportPromises
+      summary: Promise fulfilment
+      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Month'
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/reports/me:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportMe
+      summary: Own month report
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Month'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfReportRows'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/search:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfSearch
+      summary: Search customers, staff and receipts in scope
+      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSearchResult'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/audit:
+    get:
+      tags:
+      - mf-audit
+      operationId: mfAudit
+      summary: MF audit log
+      description: 'Permission: `mf.audit.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: actorId
+        in: query
+        schema:
+          type: string
+      - name: action
+        in: query
+        schema:
+          type: string
+      - name: entity
+        in: query
+        schema:
+          type: string
+      - name: entityId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfAuditEntry'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
     trackingToken: { type: http, scheme: tracking, description: '1.49.0 (ADR-067): `Authorization: Tracking <token>` from POST /location/tracking-token. Accepted only by POST /location/points and (1.58.0) POST /location/state.' }
   parameters:
+    MfKey:
+      name: key
+      in: path
+      required: true
+      schema:
+        type: string
+    MfNumber:
+      name: number
+      in: path
+      required: true
+      schema:
+        type: string
+    MfUserIdPath:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+    MfDatePath:
+      name: date
+      in: path
+      required: true
+      schema:
+        type: string
+        format: date
     Id: { name: id, in: path, required: true, schema: { type: string } }
     BranchId: { name: branchId, in: query, schema: { type: string } }
     FromDate: { name: from, in: query, schema: { type: string, format: date }, description: 'Inclusive Asia/Dhaka business date (YYYY-MM-DD). Added to GET /inbox and GET /activity in 1.45.0; a value after `to` is 400' }
@@ -6759,3 +10563,2748 @@ components:
         defaultFormatted: { $ref: '#/components/schemas/I18nText' }
         source: { type: string, enum: [default, global, branch] }
         updatedAt: { type: [string, 'null'], format: date-time }
+    MfMoney:
+      type: integer
+      description: Poisha (1 taka = 100 poisha)
+    MfPoint:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+      required:
+      - lat
+      - lng
+    MfGeoFix:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+        accuracyM:
+          type: number
+        mock:
+          type: boolean
+        at:
+          type: string
+          format: date-time
+        provider:
+          type: string
+          enum:
+          - gps
+          - network
+          - fused
+      required:
+      - lat
+      - lng
+      - accuracyM
+      - mock
+      - at
+    MfName:
+      type: object
+      properties:
+        bn:
+          type: string
+        en:
+          type: string
+      required:
+      - bn
+    MfUserRef:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        employeeCode:
+          type: string
+      required:
+      - id
+      - name
+      - employeeCode
+    MfBranchRef:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+      required:
+      - id
+      - code
+      - name
+    MfPayState:
+      type: string
+      enum:
+      - bad
+      - missedMany
+      - missedOne
+      - dueToday
+      - onTrack
+      - paidOff
+    MfCustomerListItem:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        memberNo:
+          type: string
+        branch:
+          $ref: '#/components/schemas/MfBranchRef'
+        name:
+          $ref: '#/components/schemas/MfName'
+        fatherName:
+          type: string
+        phone:
+          type: string
+          description: +8801…; masked only in logs, never in the API
+        nidLast4:
+          type:
+          - string
+          - 'null'
+        location:
+          type: object
+          properties:
+            status:
+              type: string
+              enum:
+              - ok
+              - missing
+            point:
+              $ref: '#/components/schemas/MfPoint'
+          required:
+          - status
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+          - closed
+        payState:
+          $ref: '#/components/schemas/MfPayState'
+        totals:
+          type: object
+          properties:
+            activeLoans:
+              type: integer
+            outstandingPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            arrearsPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            daysOverdue:
+              type: integer
+            maturedUnpaid:
+              type: boolean
+            nextDueDate:
+              type:
+              - string
+              - 'null'
+              format: date
+            dueTodayPoisha:
+              $ref: '#/components/schemas/MfMoney'
+          required:
+          - activeLoans
+          - outstandingPoisha
+          - arrearsPoisha
+          - daysOverdue
+          - maturedUnpaid
+          - dueTodayPoisha
+        promiseCycle:
+          type: object
+          properties:
+            state:
+              type: string
+              enum:
+              - none
+              - open
+              - broken
+              - partial
+              - resolved
+            promiseId:
+              type: string
+            promisedDate:
+              type: string
+              format: date
+            promisedAmountPoisha:
+              $ref: '#/components/schemas/MfMoney'
+          required:
+          - state
+        activity:
+          type: object
+          properties:
+            visitedToday:
+              type: boolean
+            lastVisitAt:
+              type: string
+              format: date-time
+            lastVisitByName:
+              type: string
+            paidThisMonthPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            lastPaidDate:
+              type: string
+              format: date
+            lastPaidByName:
+              type: string
+          required:
+          - visitedToday
+          - paidThisMonthPoisha
+        assignee:
+          $ref: '#/components/schemas/MfUserRef'
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - code
+      - branch
+      - name
+      - fatherName
+      - phone
+      - status
+      - payState
+      - totals
+      - promiseCycle
+      - activity
+      - updatedAt
+    MfAddress:
+      type: object
+      properties:
+        line:
+          type: string
+        village:
+          type: string
+        union:
+          type: string
+        upazila:
+          type: string
+        district:
+          type: string
+      required:
+      - line
+    MfGuarantor:
+      type: object
+      properties:
+        name:
+          type: string
+        phone:
+          type: string
+        address:
+          type: string
+        relation:
+          type: string
+      required:
+      - name
+      - phone
+      - address
+    MfPhone:
+      type: object
+      properties:
+        number:
+          type: string
+        label:
+          type: string
+          enum:
+          - self
+          - spouse
+          - child
+          - parent
+          - shop
+          - other
+        of:
+          type: string
+          enum:
+          - customer
+          - guarantor
+        addedBy:
+          $ref: '#/components/schemas/MfUserRef'
+        addedAt:
+          type: string
+          format: date-time
+      required:
+      - number
+      - label
+      - of
+    MfLoanPlan:
+      type: object
+      properties:
+        instalmentAmountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+        firstDueDate:
+          type: string
+          format: date
+        weeklyDay:
+          type: string
+          enum:
+          - sat
+          - sun
+          - mon
+          - tue
+          - wed
+          - thu
+          - fri
+      required:
+      - instalmentAmountPoisha
+      - frequency
+      - firstDueDate
+    MfLoan:
+      type: object
+      properties:
+        id:
+          type: string
+        loanNo:
+          type: string
+        bookLoanNo:
+          type: string
+        customerId:
+          type: string
+        branchId:
+          type: string
+        openingReceivablePoisha:
+          $ref: '#/components/schemas/MfMoney'
+        receivableAsOf:
+          type: string
+          format: date
+        principalPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        takenOn:
+          type: string
+          format: date
+        maturityDate:
+          type: string
+          format: date
+        plan:
+          $ref: '#/components/schemas/MfLoanPlan'
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              seq:
+                type: integer
+              dueDate:
+                type: string
+                format: date
+              amountPoisha:
+                $ref: '#/components/schemas/MfMoney'
+              paidPoisha:
+                $ref: '#/components/schemas/MfMoney'
+              status:
+                type: string
+                enum:
+                - paid
+                - partial
+                - due
+                - overdue
+                - upcoming
+            required:
+            - seq
+            - dueDate
+            - amountPoisha
+            - paidPoisha
+            - status
+        adjustmentsPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        paidPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        outstandingPoisha:
+          type: integer
+          description: Official figure comes from the server; < 0 = advance
+        arrearsPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        missedCount:
+          type: integer
+        daysOverdue:
+          type: integer
+        dueToday:
+          type: boolean
+        matured:
+          type: boolean
+        maturedUnpaid:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - active
+          - paid_off
+          - closed
+          - written_off
+          - cancelled
+        statusReason:
+          type: string
+        writtenOffPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        lastCollectionAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+      required:
+      - id
+      - loanNo
+      - customerId
+      - branchId
+      - openingReceivablePoisha
+      - receivableAsOf
+      - takenOn
+      - maturityDate
+      - adjustmentsPoisha
+      - paidPoisha
+      - outstandingPoisha
+      - arrearsPoisha
+      - missedCount
+      - daysOverdue
+      - dueToday
+      - matured
+      - maturedUnpaid
+      - status
+      - version
+    MfCustomer:
+      allOf:
+      - $ref: '#/components/schemas/MfCustomerListItem'
+      - type: object
+        properties:
+          motherName:
+            type: string
+          address:
+            $ref: '#/components/schemas/MfAddress'
+          nid:
+            type:
+            - string
+            - 'null'
+            description: Full NID only with mf.customer.nid.view; null otherwise
+          phones:
+            type: array
+            items:
+              $ref: '#/components/schemas/MfPhone'
+          guarantor:
+            $ref: '#/components/schemas/MfGuarantor'
+          photo:
+            type: object
+            properties:
+              mediaId:
+                type: string
+            required:
+            - mediaId
+          note:
+            type: string
+          closedReason:
+            type: string
+          loans:
+            type: array
+            items:
+              $ref: '#/components/schemas/MfLoan'
+          version:
+            type: integer
+          createdAt:
+            type: string
+            format: date-time
+          createdBy:
+            $ref: '#/components/schemas/MfUserRef'
+        required:
+        - motherName
+        - address
+        - phones
+        - guarantor
+        - loans
+        - version
+        - createdAt
+        - createdBy
+    MfLoanCreate:
+      type: object
+      properties:
+        customerId:
+          type: string
+        openingReceivablePoisha:
+          $ref: '#/components/schemas/MfMoney'
+        receivableAsOf:
+          type: string
+          format: date
+        takenOn:
+          type: string
+          format: date
+        maturityDate:
+          type: string
+          format: date
+        principalPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        plan:
+          $ref: '#/components/schemas/MfLoanPlan'
+        bookLoanNo:
+          type: string
+        note:
+          type: string
+      required:
+      - customerId
+      - openingReceivablePoisha
+      - takenOn
+      - maturityDate
+    MfCustomerCreate:
+      type: object
+      properties:
+        branchId:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        fatherName:
+          type: string
+        motherName:
+          type: string
+        phone:
+          type: string
+        address:
+          $ref: '#/components/schemas/MfAddress'
+        nid:
+          type: string
+        guarantor:
+          $ref: '#/components/schemas/MfGuarantor'
+        memberNo:
+          type: string
+        note:
+          type: string
+        assigneeId:
+          type: string
+        loan:
+          type: object
+          properties:
+            openingReceivablePoisha:
+              $ref: '#/components/schemas/MfMoney'
+            receivableAsOf:
+              type: string
+              format: date
+            takenOn:
+              type: string
+              format: date
+            maturityDate:
+              type: string
+              format: date
+            principalPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            plan:
+              $ref: '#/components/schemas/MfLoanPlan'
+            bookLoanNo:
+              type: string
+          required:
+          - openingReceivablePoisha
+          - takenOn
+          - maturityDate
+      required:
+      - branchId
+      - name
+      - fatherName
+      - motherName
+      - phone
+      - address
+      - guarantor
+      - loan
+    MfCollectionStatus:
+      type: string
+      enum:
+      - received
+      - verified
+      - voided
+      - conflict
+      - resolved_applied
+      - resolved_refunded
+      - resolved_voided
+    MfCollectionFlag:
+      type: string
+      enum:
+      - far_from_pin
+      - mock_location
+      - no_location
+      - clock_skew
+      - late_sync
+      - duplicate_txn_ref
+      - large_amount
+      - same_day_repeat
+      - overpaid
+    MfCollectionCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+        customerId:
+          type: string
+        loanId:
+          type: string
+        amountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        method:
+          type: string
+        transactionRef:
+          type: string
+        payerName:
+          type: string
+        note:
+          type: string
+        receiptNo:
+          type: string
+        physicalReceiptNo:
+          type: string
+        recordedAt:
+          type: string
+          format: date-time
+        deviceTime:
+          type: string
+          format: date-time
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+        geoUnavailableReason:
+          type: string
+          enum:
+          - permission_denied
+          - location_off
+          - timeout
+          - no_fix
+        visitClientId:
+          type: string
+        photoMediaId:
+          type: string
+      required:
+      - clientId
+      - customerId
+      - amountPoisha
+      - method
+      - receiptNo
+      - recordedAt
+      - deviceTime
+    MfCollection:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        customerId:
+          type: string
+        loanId:
+          type: string
+        branchId:
+          type: string
+        collector:
+          $ref: '#/components/schemas/MfUserRef'
+        amountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        method:
+          type: string
+        transactionRef:
+          type: string
+        payerName:
+          type: string
+        note:
+          type: string
+        receiptNo:
+          type: string
+        physicalReceiptNo:
+          type: string
+        recordedAt:
+          type: string
+          format: date-time
+        deviceTime:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+        businessDate:
+          type: string
+          format: date
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+        geoUnavailableReason:
+          type: string
+        visitId:
+          type: string
+        photoMediaId:
+          type: string
+        status:
+          $ref: '#/components/schemas/MfCollectionStatus'
+        counted:
+          type: boolean
+        conflictCode:
+          type: string
+          enum:
+          - LOAN_CLOSED
+          - LOAN_NOT_FOUND
+          - CUSTOMER_CLOSED
+          - NOT_IN_SCOPE_AT_RECORD_TIME
+        resolution:
+          type: object
+          properties:
+            action:
+              type: string
+            by:
+              $ref: '#/components/schemas/MfUserRef'
+            at:
+              type: string
+              format: date-time
+            note:
+              type: string
+          required:
+          - action
+          - by
+          - at
+        flags:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCollectionFlag'
+        outstandingAfterPoisha:
+          type: integer
+          description: Estimate at record time; the official outstanding comes from the loan
+        void:
+          type: object
+          properties:
+            by:
+              $ref: '#/components/schemas/MfUserRef'
+            at:
+              type: string
+              format: date-time
+            reason:
+              type: string
+          required:
+          - by
+          - at
+          - reason
+      required:
+      - id
+      - clientId
+      - customerId
+      - loanId
+      - branchId
+      - collector
+      - amountPoisha
+      - method
+      - receiptNo
+      - recordedAt
+      - deviceTime
+      - receivedAt
+      - businessDate
+      - status
+      - counted
+      - flags
+      - outstandingAfterPoisha
+    MfMe:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        role:
+          type: string
+          enum:
+          - mf_super_admin
+          - mf_area_manager
+          - mf_branch_manager
+          - mf_field_staff
+          - mf_viewer
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfBranchRef'
+        homeBranchId:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        flags:
+          type: object
+          additionalProperties:
+            type: boolean
+        attendanceRequired:
+          type: boolean
+        mustChangePassword:
+          type: boolean
+        locale:
+          type: string
+          enum:
+          - bn
+          - en
+        digits:
+          type: string
+          enum:
+          - bn
+          - en
+        linkedFos:
+          type: boolean
+      required:
+      - id
+      - name
+      - role
+      - branches
+      - homeBranchId
+      - permissions
+      - flags
+      - attendanceRequired
+      - mustChangePassword
+      - locale
+      - linkedFos
+    MfAuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+          description: App clients only; web uses the mf_rt cookie
+        expiresIn:
+          type: integer
+        user:
+          $ref: '#/components/schemas/MfMe'
+      required:
+      - accessToken
+      - expiresIn
+      - user
+    MfLoginRequest:
+      type: object
+      properties:
+        login:
+          type: string
+          description: Phone or username
+        password:
+          type: string
+        deviceId:
+          type: string
+        device:
+          type: object
+          properties:
+            model:
+              type: string
+            os:
+              type: string
+            appVersion:
+              type: string
+      required:
+      - login
+      - password
+    MfRefreshRequest:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+    MfPasswordChange:
+      type: object
+      properties:
+        current:
+          type: string
+        next:
+          type: string
+      required:
+      - current
+      - next
+    MfAppConfig:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        minVersion:
+          type: string
+        latestVersion:
+          type: string
+        downloadUrl:
+          type: string
+        tileProvider:
+          type: string
+        privacyNoticeVersion:
+          type: string
+        org:
+          type: object
+          properties:
+            nameBn:
+              type: string
+            nameEn:
+              type: string
+      required:
+      - enabled
+    MfSession:
+      type: object
+      properties:
+        id:
+          type: string
+        client:
+          type: string
+        device:
+          type: string
+        lastUsedAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+      required:
+      - id
+      - client
+      - lastUsedAt
+      - current
+    MfUser:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        phone:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+        branchIds:
+          type: array
+          items:
+            type: string
+        employeeCode:
+          type: string
+        active:
+          type: boolean
+        linkedFosUserId:
+          type:
+          - string
+          - 'null'
+        lastLoginAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        device:
+          type: object
+          properties:
+            status:
+              type: string
+            model:
+              type: string
+            lastSeenAt:
+              type: string
+              format: date-time
+      required:
+      - id
+      - name
+      - phone
+      - role
+      - branchIds
+      - employeeCode
+      - active
+    MfUserCreate:
+      type: object
+      properties:
+        name:
+          $ref: '#/components/schemas/MfName'
+        phone:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+        branchIds:
+          type: array
+          items:
+            type: string
+        employeeCode:
+          type: string
+      required:
+      - name
+      - phone
+      - role
+      - branchIds
+      - employeeCode
+    MfUserPatch:
+      type: object
+      properties:
+        name:
+          $ref: '#/components/schemas/MfName'
+        phone:
+          type: string
+        username:
+          type: string
+        role:
+          type: string
+        branchIds:
+          type: array
+          items:
+            type: string
+        employeeCode:
+          type: string
+        linkedFosUserId:
+          type:
+          - string
+          - 'null'
+          description: Super admin only; audited in both audit logs
+    MfTemporaryPassword:
+      type: object
+      properties:
+        temporaryPassword:
+          type: string
+      required:
+      - temporaryPassword
+    MfReason:
+      type: object
+      properties:
+        reason:
+          type: string
+    MfReasonRequired:
+      type: object
+      properties:
+        reason:
+          type: string
+      required:
+      - reason
+    MfPermissionDef:
+      type: object
+      properties:
+        key:
+          type: string
+        description:
+          $ref: '#/components/schemas/MfName'
+        defaults:
+          type: object
+          additionalProperties: true
+        neverFor:
+          type: array
+          items:
+            type: string
+      required:
+      - key
+    MfEffectivePermission:
+      type: object
+      properties:
+        key:
+          type: string
+        allowed:
+          type: boolean
+        source:
+          type: string
+          enum:
+          - role
+          - branch
+          - user
+          - neverFor
+      required:
+      - key
+      - allowed
+      - source
+    MfOverride:
+      type: object
+      properties:
+        role:
+          type: string
+        key:
+          type: string
+        effect:
+          type: string
+          enum:
+          - allow
+          - deny
+          - inherit
+        reason:
+          type: string
+      required:
+      - key
+      - effect
+      - reason
+    MfBranch:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        address:
+          type: string
+        phone:
+          type: string
+        district:
+          type: string
+        upazila:
+          type: string
+        location:
+          $ref: '#/components/schemas/MfPoint'
+        defaultShiftId:
+          type: string
+        weeklyOffDays:
+          type: array
+          items:
+            type: string
+        active:
+          type: boolean
+        codeLocked:
+          type: boolean
+        version:
+          type: integer
+      required:
+      - id
+      - code
+      - name
+      - active
+      - codeLocked
+    MfBranchCreate:
+      type: object
+      properties:
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        address:
+          type: string
+        phone:
+          type: string
+        district:
+          type: string
+        upazila:
+          type: string
+        defaultShiftId:
+          type: string
+        weeklyOffDays:
+          type: array
+          items:
+            type: string
+      required:
+      - code
+      - name
+    MfBranchPatch:
+      type: object
+      properties:
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        address:
+          type: string
+        phone:
+          type: string
+        district:
+          type: string
+        upazila:
+          type: string
+        defaultShiftId:
+          type: string
+        weeklyOffDays:
+          type: array
+          items:
+            type: string
+        active:
+          type: boolean
+    MfSettings:
+      type: object
+      properties:
+        values:
+          type: object
+          additionalProperties: true
+        branchOverrides:
+          type: array
+          items:
+            type: object
+            properties:
+              branchId:
+                type: string
+              key:
+                type: string
+              value: {}
+            required:
+            - branchId
+            - key
+            - value
+        version:
+          type: integer
+      required:
+      - values
+      - version
+    MfSettingsPatch:
+      type: object
+      properties:
+        values:
+          type: object
+          additionalProperties: true
+        branchOverrides:
+          type: array
+          items:
+            type: object
+            properties:
+              branchId:
+                type: string
+              key:
+                type: string
+              value: {}
+            required:
+            - branchId
+            - key
+            - value
+        reason:
+          type: string
+    MfFlag:
+      type: object
+      properties:
+        key:
+          type: string
+        enabled:
+          type: boolean
+        branchId:
+          type:
+          - string
+          - 'null'
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - key
+      - enabled
+    MfFlagSet:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        branchId:
+          type: string
+        reason:
+          type: string
+      required:
+      - enabled
+      - reason
+    MfHoliday:
+      type: object
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        name:
+          $ref: '#/components/schemas/MfName'
+        branchIds:
+          type: array
+          items:
+            type: string
+      required:
+      - id
+      - date
+      - name
+      - branchIds
+    MfHolidayCreate:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        name:
+          $ref: '#/components/schemas/MfName'
+        branchIds:
+          type: array
+          items:
+            type: string
+      required:
+      - date
+      - name
+    MfShift:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        startTime:
+          type: string
+        endTime:
+          type: string
+        graceMin:
+          type: integer
+        breakMin:
+          type: integer
+        active:
+          type: boolean
+      required:
+      - id
+      - name
+    MfShiftWrite:
+      type: object
+      properties:
+        name:
+          $ref: '#/components/schemas/MfName'
+        startTime:
+          type: string
+        endTime:
+          type: string
+        graceMin:
+          type: integer
+        breakMin:
+          type: integer
+        active:
+          type: boolean
+    MfDevice:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - unbound
+        model:
+          type: string
+        os:
+          type: string
+        appVersion:
+          type: string
+        lastSeenAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - userId
+      - status
+    MfSystemHealth:
+      type: object
+      properties:
+        db:
+          type: string
+        changefeedSeq:
+          type: integer
+        jobs:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              lastRunAt:
+                type:
+                - string
+                - 'null'
+                format: date-time
+              ok:
+                type: boolean
+            required:
+            - name
+            - ok
+        counts:
+          type: object
+          additionalProperties: true
+      required:
+      - db
+      - changefeedSeq
+    MfCustomerPatch:
+      type: object
+      properties:
+        name:
+          $ref: '#/components/schemas/MfName'
+        fatherName:
+          type: string
+        motherName:
+          type: string
+        phone:
+          type: string
+        address:
+          $ref: '#/components/schemas/MfAddress'
+        nid:
+          type: string
+        guarantor:
+          $ref: '#/components/schemas/MfGuarantor'
+        memberNo:
+          type: string
+        note:
+          type: string
+        reason:
+          type: string
+          description: Required for name, father name and NID changes
+    MfCustomerClose:
+      type: object
+      properties:
+        reason:
+          type: string
+        code:
+          type: string
+          enum:
+          - entered_by_mistake
+          - left_area
+          - deceased
+          - other
+      required:
+      - reason
+      - code
+    MfTransfer:
+      type: object
+      properties:
+        toBranchId:
+          type: string
+        reason:
+          type: string
+      required:
+      - toBranchId
+      - reason
+    MfTimelineItem:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - collection
+          - visit
+          - note
+          - promise
+          - pin
+          - loan_event
+          - adjustment
+          - edit
+          - contact
+        at:
+          type: string
+          format: date-time
+        by:
+          $ref: '#/components/schemas/MfUserRef'
+        summary:
+          type: string
+        ref:
+          type: string
+      required:
+      - kind
+      - at
+      - summary
+    MfPhonesWrite:
+      type: object
+      properties:
+        numbers:
+          type: array
+          items:
+            type: object
+            properties:
+              number:
+                type: string
+              label:
+                type: string
+              of:
+                type: string
+            required:
+            - number
+            - label
+            - of
+      required:
+      - numbers
+    MfDuplicatesCheck:
+      type: object
+      properties:
+        nid:
+          type: string
+        phone:
+          type: string
+        guarantorPhone:
+          type: string
+    MfDuplicatesResult:
+      type: object
+      properties:
+        nidTaken:
+          type: boolean
+        phoneMatches:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCustomerListItem'
+      required:
+      - nidTaken
+      - phoneMatches
+    MfAssignee:
+      type: object
+      properties:
+        assigneeId:
+          type:
+          - string
+          - 'null'
+      required:
+      - assigneeId
+    MfBulkAssign:
+      type: object
+      properties:
+        customerIds:
+          type: array
+          items:
+            type: string
+        assigneeId:
+          type:
+          - string
+          - 'null'
+      required:
+      - customerIds
+      - assigneeId
+    MfCustomerPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCustomerListItem'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+        total:
+          type: integer
+        totals:
+          type: object
+          properties:
+            outstandingPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            arrearsPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            customers:
+              type: integer
+      required:
+      - items
+    MfMapPins:
+      type: object
+      properties:
+        pins:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              point:
+                $ref: '#/components/schemas/MfPoint'
+              payState:
+                $ref: '#/components/schemas/MfPayState'
+              name:
+                type: string
+              outstandingPoisha:
+                $ref: '#/components/schemas/MfMoney'
+            required:
+            - id
+            - point
+            - payState
+            - name
+        clusters:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+      - pins
+    MfExportRequest:
+      type: object
+      properties:
+        kind:
+          type: string
+        params:
+          type: object
+          additionalProperties: true
+      required:
+      - kind
+    MfJob:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - done
+          - failed
+        url:
+          type: string
+        rows:
+          type: integer
+        valid:
+          type: integer
+        errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        duplicates:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+      - id
+      - status
+    MfAdjustment:
+      type: object
+      properties:
+        id:
+          type: string
+        amountPoisha:
+          type: integer
+          description: Signed poisha
+        kind:
+          type: string
+        reason:
+          type: string
+        by:
+          $ref: '#/components/schemas/MfUserRef'
+        at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - amountPoisha
+      - kind
+      - reason
+      - by
+      - at
+    MfAdjustmentCreate:
+      type: object
+      properties:
+        amountPoisha:
+          type: integer
+        kind:
+          type: string
+        reason:
+          type: string
+      required:
+      - amountPoisha
+      - kind
+      - reason
+    MfLoanListItem:
+      allOf:
+      - $ref: '#/components/schemas/MfLoan'
+      - type: object
+        properties:
+          customer:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                $ref: '#/components/schemas/MfName'
+              fatherName:
+                type: string
+              code:
+                type: string
+            required:
+            - id
+            - name
+            - fatherName
+            - code
+        required:
+        - customer
+    MfLoanDetail:
+      allOf:
+      - $ref: '#/components/schemas/MfLoan'
+      - type: object
+        properties:
+          adjustments:
+            type: array
+            items:
+              $ref: '#/components/schemas/MfAdjustment'
+          collections:
+            type: array
+            items:
+              $ref: '#/components/schemas/MfCollection'
+        required:
+        - adjustments
+        - collections
+    MfLoanPatch:
+      type: object
+      properties:
+        maturityDate:
+          type: string
+          format: date
+        plan:
+          $ref: '#/components/schemas/MfLoanPlan'
+        bookLoanNo:
+          type: string
+        note:
+          type: string
+        reason:
+          type: string
+      required:
+      - reason
+    MfSchedule:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        expectedByTodayPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        arrearsPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        missedCount:
+          type: integer
+      required:
+      - lines
+      - arrearsPoisha
+      - missedCount
+    MfCollectionPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCollection'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+        totals:
+          type: object
+          properties:
+            countedPoisha:
+              $ref: '#/components/schemas/MfMoney'
+            byMethod:
+              type: object
+              additionalProperties: true
+            byCollector:
+              type: object
+              additionalProperties: true
+      required:
+      - items
+    MfCollectionResolve:
+      type: object
+      properties:
+        action:
+          type: string
+          enum:
+          - apply_to_loan
+          - apply_anyway
+          - refund
+          - void
+        loanId:
+          type: string
+        proofMediaId:
+          type: string
+        note:
+          type: string
+      required:
+      - action
+      - note
+    MfReceiptBlockRequest:
+      type: object
+      properties:
+        deviceId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+        size:
+          type: integer
+          default: 100
+      required:
+      - deviceId
+      - businessDate
+    MfReceiptBlock:
+      type: object
+      properties:
+        prefix:
+          type: string
+        fromSeq:
+          type: integer
+        toSeq:
+          type: integer
+      required:
+      - prefix
+      - fromSeq
+      - toSeq
+    MfVisit:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        customerId:
+          type: string
+        user:
+          $ref: '#/components/schemas/MfUserRef'
+        checkInAt:
+          type: string
+          format: date-time
+        checkOutAt:
+          type: string
+          format: date-time
+        outcome:
+          type: string
+        note:
+          type: string
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+        distanceToPinM:
+          type: number
+        flags:
+          type: array
+          items:
+            type: string
+        photos:
+          type: array
+          items:
+            type: object
+            properties:
+              mediaId:
+                type: string
+            required:
+            - mediaId
+      required:
+      - id
+      - clientId
+      - customerId
+      - user
+      - checkInAt
+      - outcome
+      - geo
+    MfVisitWrite:
+      type: object
+      properties:
+        clientId:
+          type: string
+        customerId:
+          type: string
+        checkInAt:
+          type: string
+          format: date-time
+        checkOutAt:
+          type: string
+          format: date-time
+        outcome:
+          type: string
+        note:
+          type: string
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+      required:
+      - clientId
+      - customerId
+    MfNote:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        customerId:
+          type: string
+        category:
+          type: string
+        text:
+          type: string
+        createdBy:
+          $ref: '#/components/schemas/MfUserRef'
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - clientId
+      - customerId
+      - category
+      - text
+      - createdAt
+    MfNoteWrite:
+      type: object
+      properties:
+        clientId:
+          type: string
+        category:
+          type: string
+        text:
+          type: string
+      required:
+      - clientId
+      - category
+      - text
+    MfPromise:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        customerId:
+          type: string
+        loanId:
+          type: string
+        createdBy:
+          $ref: '#/components/schemas/MfUserRef'
+        promisedDate:
+          type: string
+          format: date
+        promisedAmountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        status:
+          type: string
+        paidTowardPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        followUpOf:
+          type: string
+        attempt:
+          type: integer
+        note:
+          type: string
+      required:
+      - id
+      - clientId
+      - customerId
+      - loanId
+      - promisedDate
+      - promisedAmountPoisha
+      - status
+      - paidTowardPoisha
+      - attempt
+    MfPromiseCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+        customerId:
+          type: string
+        loanId:
+          type: string
+        promisedDate:
+          type: string
+          format: date
+        promisedAmountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        note:
+          type: string
+        followUpOf:
+          type: string
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+      required:
+      - clientId
+      - customerId
+      - loanId
+      - promisedDate
+      - promisedAmountPoisha
+    MfPinProposal:
+      type: object
+      properties:
+        id:
+          type: string
+        customerId:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - superseded
+        method:
+          type: string
+          enum:
+          - gps
+          - map
+        point:
+          $ref: '#/components/schemas/MfPoint'
+        accuracyM:
+          type: number
+        mock:
+          type: boolean
+        currentPoint:
+          oneOf:
+          - $ref: '#/components/schemas/MfPoint'
+          - type: 'null'
+        distanceM:
+          type: number
+        proposedBy:
+          $ref: '#/components/schemas/MfUserRef'
+        createdAt:
+          type: string
+          format: date-time
+        decidedBy:
+          $ref: '#/components/schemas/MfUserRef'
+        decidedAt:
+          type: string
+          format: date-time
+        reason:
+          type: string
+      required:
+      - id
+      - customerId
+      - status
+      - point
+      - method
+    MfPinProposalCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+        method:
+          type: string
+          enum:
+          - gps
+          - map
+        lat:
+          type: number
+        lng:
+          type: number
+        accuracyM:
+          type: number
+        mock:
+          type: boolean
+        deviceGeo:
+          $ref: '#/components/schemas/MfGeoFix'
+        photoMediaId:
+          type: string
+        note:
+          type: string
+      required:
+      - clientId
+      - method
+      - lat
+      - lng
+      - mock
+    MfPinProposalResult:
+      type: object
+      properties:
+        proposal:
+          $ref: '#/components/schemas/MfPinProposal'
+        applied:
+          type: boolean
+        direct:
+          type: boolean
+      required:
+      - proposal
+      - applied
+      - direct
+    MfPinDecision:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+        reason:
+          type: string
+      required:
+      - decision
+    MfAttendanceEventCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+        type:
+          type: string
+        at:
+          type: string
+          format: date-time
+        deviceTime:
+          type: string
+          format: date-time
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+        mock:
+          type: boolean
+        selfiePending:
+          type: boolean
+        geoUnavailableReason:
+          type: string
+      required:
+      - clientId
+      - type
+      - at
+      - deviceTime
+      - mock
+    MfAttendanceEvent:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        type:
+          type: string
+        at:
+          type: string
+          format: date-time
+        geo:
+          $ref: '#/components/schemas/MfGeoFix'
+        flags:
+          type: array
+          items:
+            type: string
+        photoMediaId:
+          type: string
+      required:
+      - id
+      - userId
+      - type
+      - at
+    MfAttendanceDay:
+      type: object
+      properties:
+        userId:
+          type: string
+        date:
+          type: string
+          format: date
+        status:
+          type: string
+        late:
+          type: boolean
+        lateMin:
+          type: integer
+        breaks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        override:
+          type: object
+          additionalProperties: true
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfAttendanceEvent'
+      required:
+      - userId
+      - date
+      - status
+    MfAttendanceCorrection:
+      type: object
+      properties:
+        userId:
+          type: string
+        date:
+          type: string
+          format: date
+        type:
+          type: string
+        at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+      required:
+      - userId
+      - date
+      - reason
+    MfAttendanceOverride:
+      type: object
+      properties:
+        status:
+          type: string
+        reason:
+          type: string
+      required:
+      - status
+      - reason
+    MfLeaveRequest:
+      type: object
+      properties:
+        id:
+          type: string
+        userId:
+          type: string
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - cancelled
+        reason:
+          type: string
+      required:
+      - id
+      - userId
+      - from
+      - to
+      - status
+    MfLeaveCreate:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        reason:
+          type: string
+        clientId:
+          type: string
+      required:
+      - from
+      - to
+    MfDecision:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+        reason:
+          type: string
+      required:
+      - decision
+    MfTrackingToken:
+      type: object
+      properties:
+        token:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - token
+      - expiresAt
+    MfLocationPoints:
+      type: object
+      properties:
+        deviceId:
+          type: string
+        points:
+          type: array
+          items:
+            type: object
+            properties:
+              t:
+                type: string
+                format: date-time
+              lat:
+                type: number
+              lng:
+                type: number
+              acc:
+                type: number
+              spd:
+                type: number
+              hdg:
+                type: number
+              alt:
+                type: number
+              act:
+                type: string
+              bat:
+                type: number
+              chg:
+                type: boolean
+              mock:
+                type: boolean
+            required:
+            - t
+            - lat
+            - lng
+            - acc
+            - mock
+        states:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+      - deviceId
+      - points
+    MfLocationResult:
+      type: object
+      properties:
+        accepted:
+          type: integer
+        rejected:
+          type: array
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              reason:
+                type: string
+            required:
+            - index
+            - reason
+      required:
+      - accepted
+      - rejected
+    MfSyncMutationEntity:
+      type: string
+      enum:
+      - collection
+      - visit
+      - visit_checkout
+      - note
+      - promise
+      - promise_cancel
+      - pin_proposal
+      - customer_phone
+      - contact_attempt
+      - attendance_event
+      - attendance_selfie
+      - media_link
+      - notice_ack
+      - leave_request
+    MfSyncItemEntity:
+      type: string
+      enum:
+      - customer
+      - loan
+      - collection
+      - visit
+      - note
+      - promise
+      - pin_proposal
+      - attendance_day
+      - leave_request
+      - notice
+      - notification
+      - branch
+      - staff
+      - shift
+      - holiday
+    MfSyncItem:
+      type: object
+      properties:
+        entity:
+          $ref: '#/components/schemas/MfSyncItemEntity'
+        id:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+      required:
+      - entity
+      - id
+    MfSyncBootstrap:
+      type: object
+      properties:
+        stage:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfSyncItem'
+        nextCursor:
+          type:
+          - string
+          - 'null'
+        done:
+          type: boolean
+        serverTime:
+          type: string
+          format: date-time
+      required:
+      - stage
+      - items
+      - done
+      - serverTime
+    MfSyncPull:
+      type: object
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              seq:
+                type: integer
+              entity:
+                $ref: '#/components/schemas/MfSyncItemEntity'
+              op:
+                type: string
+                enum:
+                - upsert
+                - delete
+              id:
+                type: string
+              data:
+                type: object
+                additionalProperties: true
+            required:
+            - seq
+            - entity
+            - op
+            - id
+        nextCursor:
+          type: string
+        hasMore:
+          type: boolean
+        serverTime:
+          type: string
+          format: date-time
+        me:
+          $ref: '#/components/schemas/MfMe'
+        settings:
+          type: object
+          additionalProperties: true
+        flags:
+          type: object
+          additionalProperties:
+            type: boolean
+      required:
+      - changes
+      - hasMore
+      - serverTime
+      - me
+    MfSyncMutation:
+      type: object
+      properties:
+        mutationId:
+          type: string
+          description: UUIDv7; equals the entity clientId and the idempotency key
+        entity:
+          $ref: '#/components/schemas/MfSyncMutationEntity'
+        op:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        clientTime:
+          type: string
+          format: date-time
+      required:
+      - mutationId
+      - entity
+      - op
+      - payload
+      - clientTime
+    MfSyncPush:
+      type: object
+      properties:
+        deviceState:
+          type: object
+          additionalProperties: true
+        mutations:
+          type: array
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/MfSyncMutation'
+      required:
+      - mutations
+    MfSyncPushResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              mutationId:
+                type: string
+              status:
+                type: string
+                enum:
+                - applied
+                - replayed
+                - conflict
+                - rejected
+              entityId:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+              data:
+                type: object
+                additionalProperties: true
+            required:
+            - mutationId
+            - status
+        serverTime:
+          type: string
+          format: date-time
+      required:
+      - results
+      - serverTime
+    MfMediaUploadRequest:
+      type: object
+      properties:
+        kind:
+          type: string
+        contentType:
+          type: string
+        sizeBytes:
+          type: integer
+        sha256:
+          type: string
+        capturedAt:
+          type: string
+          format: date-time
+      required:
+      - kind
+      - contentType
+      - sizeBytes
+      - sha256
+      - capturedAt
+    MfMediaUpload:
+      type: object
+      properties:
+        mediaId:
+          type: string
+        url:
+          type: string
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - mediaId
+      - url
+      - expiresAt
+    MfMediaUrl:
+      type: object
+      properties:
+        url:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - url
+      - expiresAt
+    MfMediaPurge:
+      type: object
+      properties:
+        month:
+          type: string
+        confirm:
+          type: string
+          description: '"DELETE YYYY-MM"'
+      required:
+      - month
+      - confirm
+    MfPushToken:
+      type: object
+      properties:
+        deviceId:
+          type: string
+        fcmToken:
+          type: string
+      required:
+      - deviceId
+      - fcmToken
+    MfNotification:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        link:
+          type: string
+        read:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - type
+      - title
+      - createdAt
+    MfNotificationsRead:
+      type: object
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+        all:
+          type: boolean
+    MfNotice:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          $ref: '#/components/schemas/MfName'
+        body:
+          $ref: '#/components/schemas/MfName'
+        branchIds:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+        requireAck:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        acked:
+          type: boolean
+      required:
+      - id
+      - title
+      - body
+      - requireAck
+      - createdAt
+    MfNoticeCreate:
+      type: object
+      properties:
+        title:
+          $ref: '#/components/schemas/MfName'
+        body:
+          $ref: '#/components/schemas/MfName'
+        branchIds:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
+        requireAck:
+          type: boolean
+      required:
+      - title
+      - body
+    MfInboxItem:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        severity:
+          type: string
+        status:
+          type: string
+        title:
+          type: string
+        link:
+          type: string
+        branchId:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - type
+      - severity
+      - status
+      - createdAt
+    MfInboxSnooze:
+      type: object
+      properties:
+        until:
+          type: string
+          format: date-time
+      required:
+      - until
+    MfReportRows:
+      type: object
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        totals:
+          type: object
+          additionalProperties: true
+      required:
+      - rows
+    MfDashboardOverview:
+      type: object
+      properties:
+        collections:
+          type: object
+          additionalProperties: true
+        portfolio:
+          type: object
+          additionalProperties: true
+        dueToday:
+          type: object
+          additionalProperties: true
+        promises:
+          type: object
+          additionalProperties: true
+        visits:
+          type: object
+          additionalProperties: true
+        attendance:
+          type: object
+          additionalProperties: true
+        pinsWaiting:
+          type: integer
+        conflicts:
+          type: integer
+        topStaff:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      required:
+      - collections
+      - portfolio
+    MfSearchResult:
+      type: object
+      properties:
+        customers:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCustomerListItem'
+        staff:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfUserRef'
+        receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/MfCollection'
+      required:
+      - customers
+      - staff
+      - receipts
+    MfAuditEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        actor:
+          $ref: '#/components/schemas/MfUserRef'
+        action:
+          type: string
+        entity:
+          type: string
+        entityId:
+          type: string
+        before:
+          type: object
+          additionalProperties: true
+        after:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - at
+      - action
+      - entity
+    MfEtag:
+      type: string
+    MfLogoutRequest:
+      type: object
+      properties:
+        revokeTracking:
+          type: boolean

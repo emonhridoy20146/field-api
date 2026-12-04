@@ -144,3 +144,5 @@ SMS receipts (FR-COL-012), broadcasts (FR-NOT-005), leave (FR-ATT-008), staff-in
 **Test hosting:** Vercel serverless test deployment ready (ADR-034, README "Test deployment on Vercel"); production host still OD-08.
 
 **Go-live checklist (before any production branch):** ASVS L2 review done · restore drill passed · secrets rotated from staging · Atlas IP list = API egress only · privacy notice approved by counsel · staff trained (Bangla quick guide) · rollback plan (flags OFF) rehearsed.
+
+**2026-12-04 (contract 1.66.0):** Ashar Alo (microfinance) MF-1: A1 core refactor merged (1.65.1, token audience, store parameters, core/push, shared/domain); A2 contract published (139 `/mf/*` operations, 118 `Mf*` schemas); A3 module skeleton next. CLAUDE.md rule 11 updated (ADR-MF-015).

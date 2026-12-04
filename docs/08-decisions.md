@@ -346,6 +346,82 @@ The owner wants a field staff member to see every customer of their branch even 
 
 **Addendum 2026-11-19 (contract 1.20.1):** on the owner's test server, phones that logged in before the server moved to 1.19.0 still showed only assigned customers: entries reach a device only when a customer changes, so nothing re-sent the rest of the branch. Fix: a generic *resync floor* in the change feed (`counters` `sync_floor:<reason>`). The customers module raises `customers-branch-wide` at its first boot on a database with history (a newly allocated seq), and `/sync/pull` answers `410 CURSOR_EXPIRED` for a cursor below it, so each such phone takes one fresh snapshot and keeps its outbox. Chosen over a data migration (the owner deploys by hand and may not run `db:migrate`) and over re-sending every customer (one snapshot per phone is cheaper than one feed entry per customer per branch). `GET /system/health` now reports `contract` so a deploy can be checked.
 
+### Microfinance (Ashar Alo) decisions — mirrored from the ashar-alo repo `docs/08-decisions.md` (ADR-MF-001..016, ADR-MF-015 = owner approval 2026-12-03)
+
+### ADR-MF-001 The microfinance reservation (FR-MF-001) is lifted · fixed (owner decision 2026-12-03)
+- **Context.** field-api reserved a `microfinance` module boundary (FR-MF-001/002, ADR-020): no routes, no collections, no UI until legal approval; the flag `module.microfinance` is locked until `microfinance.legalApproved = true` with a document reference. The owner now wants to build the Ashar Alo microfinance product.
+- **Decision.** The owner lifts the reservation on 2026-12-03. The lock is opened the way it was designed — a Howlader super admin sets `microfinance.legalApproved = true` and `microfinance.legalReference = "Owner decision 2026-12-03, ADR-MF-001; registration no. <OQ-02>"` (audited) — no code bypass. FR-MF-001 is amended (status active, text replaced); FR-MF-002 (separate `mf_` collections, separate permission set) stays and is strengthened (ADR-MF-002). The reserved Howlader keys `microfinance.view/manage` stay reserved and unused.
+- **Alternatives rejected.** Delete the reservation and the lock (loses the documented gate and the off switch); a second backend (owner wants the existing field-api and MongoDB).
+- **Consequences.** Regulatory status is recorded, not assumed: the owner confirms whether Ashar Alo is a registered cooperative (Department of Cooperatives, Cooperative Societies Act 2001) or needs MRA licensing (OQ-02). The flag can be switched off at any time; data stays.
+
+### ADR-MF-002 One field-api module `microfinance`, separate database, strict isolation · accepted
+- **Context.** Data must live in field-api's existing MongoDB; Howlader modules must stay untouched and isolated; Howlader staff must never see MF data and vice versa.
+- **Decision.** All MF backend code is one module `src/modules/microfinance/` with sub-folders (identity, rbac, branches, settings, customers, loans, collections, visits, promises, attendance, location, media, notifications, inbox, reports, audit, sync), routes under `/api/v1/mf`, `dependsOn: []`. Data in a separate logical database (`MF_DB_NAME`, default `ashar_alo`) on the same Atlas cluster, every collection prefixed `mf_`. Business-agnostic pure rules are moved to `src/shared/domain/` and used by both; infrastructure is reached through `core/` with an MF connection parameter. dependency-cruiser forbids imports in both directions.
+- **Alternatives rejected.** (a) A `tenantId` field on existing Howlader collections — every Howlader query would need a new filter, one miss leaks data, and Howlader modules would be edited everywhere. (b) Calling Howlader modules (promises, attendance) with an MF flag — couples MF to ERP-shaped data. (c) A separate service — more ops, against the owner's "existing field-api".
+- **Consequences.** Some logic is duplicated (MF versions of collections, promises, attendance services) but on MF data with MF rules; shared rules live once in `shared/domain`. One additive core refactor (PR A1). Isolation suite in CI (NFR-MF-SEC-002).
+
+### ADR-MF-003 Separate MF identities and token audience; linked admin accounts by token exchange · accepted
+- **Context.** MF field staff are different people; the owner (Howlader super admin) must reach the MF menu in the same admin panel without a second login; isolation must hold even if a UI bug calls the wrong API.
+- **Decision.** MF users, sessions, devices, overrides live in `mf_*`. MF tokens carry `aud: "mf"`; Howlader tokens `aud: "fos"`; each pipeline refuses the other (401 `TOKEN_AUDIENCE_MISMATCH`). An `mf_users` row may carry `linkedFosUserId` (set by an MF super admin); `POST /mf/auth/exchange` turns a valid Howlader access token of the linked user into an MF token pair. MF-only admins log in on the same admin-web page by choosing Ashar Alo. A person who works for both businesses has two accounts (one phone may be in both).
+- **Alternatives rejected.** One `users` collection with per-business roles (Howlader `users.role` is single and required; adding business membership edits users/auth/rbac everywhere and makes a Howlader super admin implicitly powerful in MF). Shared token with a business claim only (one missing check leaks data).
+- **Consequences.** Auth code paths are duplicated over shared `core/security` primitives. admin-web keeps two in-memory tokens. Exchange is audited in both audit logs.
+
+### ADR-MF-004 field-api is the money truth for Ashar Alo; outstanding is derived and stored transactionally · fixed (owner: no ERP) / accepted (mechanics)
+- **Context.** Howlader rule "Money truth is Laravel" does not apply: Ashar Alo has no ERP. Customers' amounts are entered manually.
+- **Decision.** For MF only, field-api is the system of record for loans, adjustments and collections. `outstanding = openingReceivable + Σ adjustments − Σ counted collections`, stored on the loan and updated in the same Mongo transaction as every change; a nightly integrity job recomputes and reports mismatches; corrections only through audited adjustments or voids. A collection is official once the server accepts it (`received`); there is no "pending in ERP" state. Collections are never dropped (Howlader ADR-018 carried over): problems become conflicts.
+- **Alternatives rejected.** Compute outstanding on every read (slow lists, no index on outstanding); trust phone-computed balances (CLAUDE.md §2.5).
+- **Consequences.** Money bugs have no external ERP to catch them: domain unit coverage ≥ 90 %, integrity job, audit hash chain, review step with amount in words.
+
+### ADR-MF-005 No connection to the Laravel ERP · fixed (owner 2026-12-03)
+- **Decision.** The `microfinance` module never uses `erp-gateway`, never reads `erp_customers`, and no MF screen shows ERP concepts (invoices, products, returned invoices, ERP payments, ERP HR). Branches are created in admin (not mirrored).
+- **Consequences.** All ERP-specific staff-app features are removed from the ashar-alo copy (04-architecture §4.3).
+
+### ADR-MF-006 Multi-branch users, branch scope by assignment · fixed (owner) / accepted (mechanics)
+- **Decision.** `mf_users.branchIds[]` (first = home). FS/BM/VW act only on customers whose `branchId` is in their list; SA/AM on all MF branches (role-level rule, like Howlader ADR-065). Optional per-customer assignee for ordering and an optional stricter visibility (`assigned`). Out of scope → 404. Removing a branch from a user tombstones its data on the phone only after the user's pending mutations for it are accepted.
+- **Alternatives rejected.** Per-customer assignment as the only scope (owner said "customers of assigned branches").
+
+### ADR-MF-007 Manual customer entry with the first loan in one form; customer and loan are separate records · accepted
+- **Context.** Owner's fields mix person data (name, father's, mother's, mobile, address, NID, guarantor) and loan data (amount receivable, loan taken date, maturity date).
+- **Decision.** One form creates `mf_customers` + `mf_loans` atomically. The receivable entered is the **amount still to be collected as of `receivableAsOf`** (an opening balance), not a principal. Later loans for the same customer are new `mf_loans` rows. NID unique (hash index); same mobile only warns.
+- **Alternatives rejected.** Loan fields on the customer (a second loan would overwrite history).
+- **Consequences.** History before entry is not in the system; reports count collections from `receivableAsOf`. Bulk import is a proposed add-on (OQ-25).
+
+### ADR-MF-008 Optional instalment plan; overdue logic never assumes plan length · accepted (pending OQ-03/OQ-05)
+- **Decision.** A loan may have `{instalmentAmount, frequency, firstDueDate}`; lines are derived until receivable is covered or maturity; arrears/missed/due-today come from it. Without a plan only maturity-based status exists ("matured unpaid" = maturity passed with balance). Interest is not calculated in v1: the receivable already includes whatever the cooperative charges.
+- **Alternatives rejected.** Mandatory full amortisation engine (unknown rules, OQ-04).
+
+### ADR-MF-008a "Matured unpaid" replaces the ERP-based bad suggestion · accepted
+- **Decision.** Pay state `bad` = maturity (+ grace setting) passed and outstanding > 0; shared pay-state tokens reused, labelled "মেয়াদোত্তীর্ণ বকেয়া". No manual bad tag in v1 (defaulter tag is a later option).
+
+### ADR-MF-009 Settings-first: nearly every rule is an admin-editable MF setting · fixed (owner: "most settings admin-editable")
+- **Decision.** The settings registry in `02-requirements.md §5` with typed validation, per-branch overrides where useful, audit, and delivery to phones on every pull. Hardcoded values only where a setting would be unsafe (idempotency, money rounding, scope rules, audit).
+
+### ADR-MF-010 The app is a copy of staff-app at a pinned commit, not a fork that tracks it · accepted
+- **Context.** staff-app changes almost daily and contains much Howlader/ERP logic; the owner wants a professional clone with Ashar Alo branding in its own repo.
+- **Decision.** Copy staff-app at a pinned commit into this repo (package `ashar_alo`, app id `bd.asharalo.field`), remove excluded features, replace the API layer with the generated MF client, re-brand. Keep an upstream port log; port relevant fixes each phase. A shared Dart package is a later option (OQ-29).
+- **Alternatives rejected.** A flavor of staff-app (one codebase serving two businesses risks cross-business leaks and couples releases); a git fork with merges (constant conflicts in ERP-shaped code).
+
+### ADR-MF-011 Offline-first app; office actions online only · accepted
+- **Decision.** Field actions (collection, visit, note, promise, pin proposal, phone add, contact attempt, attendance, notice ack) are offline-first through the outbox. Office actions (customer/loan create & edit, adjustments, void, resolve, pin approval, admin tab, reports, leave decision) are online-only with "ইন্টারনেট প্রয়োজন".
+- **Consequences.** Customer creation in the app (for holders of `mf.customer.create`) is online-only in v1 to avoid duplicate NIDs created offline (OQ-12).
+
+### ADR-MF-012 One Microfinance sidebar section in admin-web with `mf-*` features · fixed (owner) / accepted (mechanics)
+- **Decision.** One `SectionDef` "Microfinance" with the submenu tree of `07-admin-web-scope.md`, a new nav group `business`, `mf-session` as the only shared MF feature, business badge and MF-only branch switcher/search inside the section.
+- **Consequences.** Shared token addition `biz.mf.fg/bg` for both design guides.
+
+### ADR-MF-013 Same Firebase project, separate Android app; same storage, `mf/` prefix · proposed (OQ-17)
+- **Decision (default).** Register `bd.asharalo.field` as a second Android app in the existing Firebase project so field-api's one FCM service account sends to both; MF push tokens live only in `mf_push_tokens`. Photos in the same bucket/Cloudinary account under `mf/` / `ashar-alo/` folder.
+- **Alternative.** Separate Firebase project and storage account (stronger separation, more secrets) — owner chooses in OQ-17.
+
+### ADR-MF-014 Distribution by GitHub Releases APK from CI · accepted (OQ-19)
+- **Decision.** Like staff-app: every push to `main` builds a release-signed APK and publishes a GitHub Release; PRs build when build files change; `main` refuses to publish without the release key.
+
+### ADR-MF-015 Build order: after the current Howlader staff-app work · fixed (owner 2026-12-03)
+- **Decision.** Only documentation lands until the gate in `09-roadmap.md §0` is passed. The docs are written now so nothing is ambiguous later.
+
+### ADR-MF-016 Personal data minimisation · accepted
+- **Decision.** NID stored with a peppered hash for uniqueness and the value for permitted viewers; masked (last 4) for everyone else including the sync feed; never logged or pushed; full-NID views audited. Customer photo optional and off by default; no NID card image in v1.
+
 ## 2. Rejected or deferred scope ideas
 | Idea | Decision | Reason |
 |---|---|---|
