@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — customer phone numbers through sync (A9n, FR-MF-045; the `customer_phone` entity is already in the contract)
+- The mutation `customer_phone` (`{ customerId, phones: [{ number, label? }] }`) adds extra numbers with the same rules as `POST /mf/customers/{id}/phones` (`mf.customer.phone.manage`, at most five, duplicates ignored, audited). The phone sends it offline; before this the server answered "unknown entity" and the number stayed waiting.
 ### Changed — leave requests carry their times (A9m; no contract change)
 - Every leave request answers `createdAt` and, once decided, `decidedAt` and `decisionReason` (additive). The phone lists leave with the time it asked and needs `createdAt`; without it the list could not be read.
 ### Changed — my month report (A9l, FR-MF-205; no contract change)
