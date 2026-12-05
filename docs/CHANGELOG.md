@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — leave requests carry their times (A9m; no contract change)
+- Every leave request answers `createdAt` and, once decided, `decidedAt` and `decisionReason` (additive). The phone lists leave with the time it asked and needs `createdAt`; without it the list could not be read.
 ### Changed — my month report (A9l, FR-MF-205; no contract change)
 - `GET /mf/reports/me?month=` now also answers visits, promises kept, present days and late days next to receipts, money collected and promises made (the staff self-view in the app).
 ### Added — Ashar Alo inbox producers (roadmap A9k, FR-MF-208; no contract change)
