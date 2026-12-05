@@ -146,6 +146,14 @@ describe('MF-6a: attendance', () => {
     const decided = (await bm.post(MF(`/leave-requests/${l.id}/decision`), { decision: 'approve' })).body;
     expect(decided.status).toBe('approved');
     expect(typeof decided.decidedAt).toBe('string');
+    // the office list names the person, counts the days and the year's approved days (1.73.0)
+    const list = (await bm.get(MF('/leave-requests?status=approved'))).body;
+    const row = list.items.find((x: { id: string }) => x.id === l.id);
+    expect(row.days).toBe(2);
+    expect(row.user.name.bn).toBeTruthy();
+    expect(row.approvedDaysThisYear).toBe(2);
+    expect(row.annualDays).toBeUndefined();
+    expect(list.counts.approved).toBeGreaterThanOrEqual(1);
     const m = (await fsA.get(MF('/attendance/me/month?month=2026-11'))).body.items as { date: string; status: string }[];
     expect(m.find((x) => x.date === '2026-11-18')!.status).toBe('leave');
     expect((await fsA.post(MF(`/leave-requests/${l.id}/cancel`), {})).status).toBe(422);

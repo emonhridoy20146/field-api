@@ -111,6 +111,15 @@ describe('MF-5a: visits and notes', () => {
     const all = await bm.get(MF(`/visits?customerId=${cust}&limit=50`));
     expect(mine.body.items.length).toBeGreaterThan(0);
     expect(all.body.items.length).toBeGreaterThanOrEqual(mine.body.items.length);
+    // the office list names the member and the branch (1.73.0)
+    expect(all.body.items[0].customer.name.bn).toBeTruthy();
+    expect(all.body.items[0].customer.code).toBeTruthy();
+    expect(all.body.items[0].branch.code).toBeTruthy();
+    const sum = (await bm.get(MF('/visits/summary'))).body;
+    expect(sum.total).toBeGreaterThan(0);
+    expect(Object.values(sum.byOutcome as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(sum.total);
+    expect(sum.farFromPin).toBeGreaterThan(0);
+    expect((await bm.get(MF('/visits?flag=far_from_pin'))).body.items.every((x: { flags: string[] }) => x.flags.includes('far_from_pin'))).toBe(true);
   });
 
   it('notes: add, replay, edit by the author inside 15 minutes, never by another; edit window closes', async () => {

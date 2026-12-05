@@ -142,6 +142,9 @@ export const MfPromise = () =>
         clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, userId: String,
         promisedDate: String, promisedAmountPoisha: Number, note: String, status: { type: String, default: 'open' }, followUpOf: String, attempt: { type: Number, default: 1 },
         paidTowardPoisha: { type: Number, default: 0 }, createdAt: Date, evaluatedAt: Date, cancelReason: String,
+        // FR-MF-124..128: chain, close and resolve details
+        chainRootId: String, followUpId: String, closedAt: Date, closeReason: String, reasonCode: String, cancelledBy: String,
+        resolveNote: String, resolvedBy: String, resolvedAt: Date, resolvedFrom: String, noFollowUpAlertedAt: Date,
         geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date },
       },
       opts('mf_promises'),

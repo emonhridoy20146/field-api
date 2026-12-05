@@ -91,13 +91,29 @@ export async function collectionSheet(actor: MfActor, q: { userId?: string; date
   return { userId, date, rows: rows.map((r) => ({ receiptNo: r.receiptNo ?? null, customerId: r.customerId, loanId: r.loanId, method: r.method, amountPoisha: r.amountPoisha ?? 0, recordedAt: r.recordedAt ? r.recordedAt.toISOString() : null })), totals: { count: rows.length, totalPoisha: sum(rows) } };
 }
 
-/** Promise fulfilment of a month: kept / partly kept / broken counts and the money promised against paid (FR-MF-205). */
+/** Promise fulfilment of a month: kept / partly kept / broken / resolved counts, the money promised against paid, and per staff member (FR-MF-205, FR-MF-125). */
 export async function promisesReport(actor: MfActor, q: { month?: string; branchId?: string }) {
   const { from, to } = monthRange(q.month ?? '');
-  const rows = (await MfPromise().find({ ...branchScope(actor, q.branchId), promisedDate: { $gte: from, $lte: to }, status: { $nin: ['cancelled', 'superseded'] } }, { status: 1, promisedAmountPoisha: 1, paidTowardPoisha: 1 }).lean()) as unknown as { status: string; promisedAmountPoisha?: number; paidTowardPoisha?: number }[];
+  const rows = (await MfPromise().find({ ...branchScope(actor, q.branchId), promisedDate: { $gte: from, $lte: to }, status: { $nin: ['cancelled', 'superseded'] } }, { status: 1, promisedAmountPoisha: 1, paidTowardPoisha: 1, userId: 1, followUpId: 1 }).lean()) as unknown as { status: string; promisedAmountPoisha?: number; paidTowardPoisha?: number; userId?: string; followUpId?: string | null }[];
   const by = new Map<string, { count: number; promisedPoisha: number; paidPoisha: number }>();
   for (const r of rows) { const v = by.get(r.status) ?? { count: 0, promisedPoisha: 0, paidPoisha: 0 }; v.count += 1; v.promisedPoisha += r.promisedAmountPoisha ?? 0; v.paidPoisha += r.paidTowardPoisha ?? 0; by.set(r.status, v); }
-  return { month: q.month, rows: [...by.entries()].map(([status, v]) => ({ status, ...v })), totals: { count: rows.length, promisedPoisha: rows.reduce((s, r) => s + (r.promisedAmountPoisha ?? 0), 0), paidPoisha: rows.reduce((s, r) => s + (r.paidTowardPoisha ?? 0), 0) } };
+  const judged = rows.filter((r) => ['kept', 'partially_kept', 'broken'].includes(r.status));
+  const staff = new Map<string, { made: number; kept: number; partiallyKept: number; broken: number; resolved: number; promisedPoisha: number; paidPoisha: number }>();
+  for (const r of rows) {
+    const v = staff.get(r.userId ?? '') ?? { made: 0, kept: 0, partiallyKept: 0, broken: 0, resolved: 0, promisedPoisha: 0, paidPoisha: 0 };
+    v.made += 1; v.promisedPoisha += r.promisedAmountPoisha ?? 0; v.paidPoisha += r.paidTowardPoisha ?? 0;
+    if (r.status === 'kept') v.kept += 1; else if (r.status === 'partially_kept') v.partiallyKept += 1; else if (r.status === 'broken') v.broken += 1; else if (r.status === 'resolved') v.resolved += 1;
+    staff.set(r.userId ?? '', v);
+  }
+  const users = await MfUser().find({ _id: { $in: [...staff.keys()].filter(Boolean) } }, { name: 1, employeeCode: 1 }).lean();
+  const U = new Map(users.map((u) => [String(u._id), u]));
+  return {
+    month: q.month, rows: [...by.entries()].map(([status, v]) => ({ status, ...v })),
+    totals: { count: rows.length, promisedPoisha: rows.reduce((s, r) => s + (r.promisedAmountPoisha ?? 0), 0), paidPoisha: rows.reduce((s, r) => s + (r.paidTowardPoisha ?? 0), 0) },
+    keptRatePct: judged.length ? Math.round((judged.filter((r) => r.status === 'kept').length / judged.length) * 1000) / 10 : null,
+    brokenWithoutFollowUp: rows.filter((r) => ['broken', 'partially_kept'].includes(r.status) && !r.followUpId).length,
+    byStaff: [...staff.entries()].map(([id, v]) => ({ staff: { id, name: { bn: (U.get(id)?.name as { bn?: string } | undefined)?.bn ?? '', ...((U.get(id)?.name as { en?: string } | undefined)?.en ? { en: (U.get(id)!.name as { en: string }).en } : {}) }, employeeCode: (U.get(id)?.employeeCode as string | undefined) ?? '' }, ...v })).sort((x, y) => y.made - x.made),
+  };
 }
 
 /** Per staff member of a month: receipts and money collected, promises made (FR-MF-204). */
