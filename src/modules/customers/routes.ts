@@ -82,6 +82,9 @@ const setLocationBody = z.object({
   note: z.string().max(500).optional(),
 });
 
+/** 1.70.0 (FR-CUS-016): replace one added number; `idempotencyKey` is the client's key (a repeat changes nothing). */
+export const editPhoneBody = z.object({ newNumber: z.string().trim().min(1).max(30), idempotencyKey: z.string().uuid() });
+
 /** 1.23.0 (FR-CUS-016): one to five numbers at once; each is checked and normalized by the service. */
 export const addPhonesBody = z.object({
   phones: z
@@ -144,6 +147,10 @@ export const customerRoutes = defineRoutes((r) => {
   // 1.23.0 (FR-CUS-016): numbers added in FOS, never sent to the ERP.
   r.post('/customers/:id/phones', { access: perm('customer.phone.manage') }, async (req) =>
     s.addPhones(requireUser(req), idOf(req), parse(addPhonesBody, req.body).phones, requestMeta(req)),
+  );
+  // 1.70.0 (FR-CUS-016): replace a number added in FOS.
+  r.patch('/customers/:id/phones/:number', { access: perm('customer.phone.manage') }, async (req) =>
+    s.editPhone(requireUser(req), idOf(req), (req.params as { number: string }).number, parse(editPhoneBody, req.body).newNumber, requestMeta(req)),
   );
   r.delete('/customers/:id/phones/:number', { access: perm('customer.phone.manage') }, async (req) =>
     s.removePhone(requireUser(req), idOf(req), (req.params as { number: string }).number, requestMeta(req)),

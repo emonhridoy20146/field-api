@@ -575,6 +575,57 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
     expect(replay.body.results[0].result).toBe('replayed');
   });
 
+  it('changes an added number in place (contract 1.70.0); ERP number 422, duplicate 422, bad number 400, repeat is a no-op', async () => {
+    const fs = await as(t, '01700000003');
+    const id = ids['100245']!;
+    const erp = await erpNumberOf(fs, id);
+    await fs.post(`/customers/${id}/phones`, { phones: [{ number: '01713000001', label: 'son' }] });
+    const key = randomUUID();
+    const r = await fs.patch(`/customers/${id}/phones/01713000001`, { newNumber: '+880 1713-000002', idempotencyKey: key });
+    expect(r.status).toBe(200);
+    expectConforms('PATCH', '/customers/{id}/phones/{number}', 200, r.body);
+    expect(r.body.changed).toBe(true);
+    expect(r.body.phones).toContain('01713000002');
+    expect(r.body.phones).not.toContain('01713000001');
+    expect(r.body.phoneDetails.find((p: { number: string }) => p.number === '01713000002').label).toBe('son');
+    const again = await fs.patch(`/customers/${id}/phones/01713000001`, { newNumber: '01713000002', idempotencyKey: key });
+    expect(again.status).toBe(200);
+    expect(again.body.changed).toBe(false);
+    const fromErp = await fs.patch(`/customers/${id}/phones/${erp}`, { newNumber: '01713000003', idempotencyKey: randomUUID() });
+    expect(fromErp.status).toBe(422);
+    expect(fromErp.body.details.rule).toBe('PHONE_FROM_ERP');
+    const dup = await fs.patch(`/customers/${id}/phones/01713000002`, { newNumber: erp, idempotencyKey: randomUUID() });
+    expect(dup.status).toBe(422);
+    expect(dup.body.details.rule).toBe('PHONE_DUPLICATE');
+    expect((await fs.patch(`/customers/${id}/phones/01713000002`, { newNumber: 'call me', idempotencyKey: randomUUID() })).status).toBe(400);
+    expect((await fs.patch(`/customers/${id}/phones/01713000002`, { newNumber: '01713000004' })).status).toBe(400); // no key
+    expect((await fs.patch(`/customers/${id}/phones/01999999999`, { newNumber: '01713000004', idempotencyKey: randomUUID() })).status).toBe(404);
+    expect(JSON.stringify((await (await as(t, '01700000001')).get(`/audit?entity=customer&entityId=${id}`)).body)).toContain('customer.phone.edited');
+  });
+
+  it('offline phones change a number with the sync mutation customer_phone_edit', async () => {
+    const fs = await as(t, '01700000003');
+    const id = ids['100245']!;
+    const mutation = { mutationId: randomUUID(), entity: 'customer_phone_edit', op: 'create', payload: { customerId: id, oldNumber: '01713000002', newNumber: '01713000005' } };
+    const r = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
+    expect(r.body.results[0]).toMatchObject({ result: 'applied', entityId: id });
+    const phones = (await fs.get(`/customers/${id}`)).body.phones as string[];
+    expect(phones).toContain('01713000005');
+    expect(phones).not.toContain('01713000002');
+    const replay = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
+    expect(replay.body.results[0].result).toBe('replayed');
+  });
+
+  it('edit: 403 for a viewer, 404 out of scope, 401 without a token', async () => {
+    const body = { newNumber: '01713000009', idempotencyKey: randomUUID() };
+    const vw = await as(t, '01700000006');
+    expect((await vw.patch(`/customers/${ids['100245']}/phones/01713000005`, body)).status).toBe(403);
+    const fs = await as(t, '01700000003');
+    expect((await fs.patch(`/customers/${ids['100247']}/phones/01713000005`, body)).status).toBe(404);
+    expect((await fs.patch(`/customers/${ids['200301']}/phones/01713000005`, body)).status).toBe(404);
+    expect((await t.app.inject({ method: 'PATCH', url: `/api/v1/customers/${ids['100245']}/phones/01713000005`, payload: body })).statusCode).toBe(401);
+  });
+
   it('403 for a viewer, 404 out of scope or unknown, 401 without a token', async () => {
     const body = { phones: [{ number: '01712000009' }] };
     const vw = await as(t, '01700000006');

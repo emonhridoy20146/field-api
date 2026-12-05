@@ -1902,6 +1902,52 @@ export async function removePhone(user: AuthUser, customerId: string, raw: strin
   return { removed: true, ...phonesView(after) };
 }
 
+/**
+ * Replace a number that was added in FOS (1.70.0). One atomic update: the number changes in place, so the
+ * label and who added it stay and the customer never has a moment without it. An ERP number is never changed
+ * (422 PHONE_FROM_ERP). Idempotent: when the old number is gone and the new one is there, nothing changes.
+ */
+export async function editPhone(user: AuthUser, customerId: string, rawOld: string, rawNew: string, meta: RequestMeta) {
+  const c = await loadInScope(user, customerId);
+  const old = normalizeMobile(rawOld);
+  if (!old) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'number', message: 'Bangladesh mobile number, 01XXXXXXXXX' }] });
+  const next = normalizeMobile(rawNew);
+  if (!next) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'newNumber', message: 'Bangladesh mobile number, 01XXXXXXXXX' }] });
+  const extra = (c.fos?.extraPhones ?? []) as ExtraPhone[];
+  const erp = (c.phones ?? []) as string[];
+  if (erp.includes(old)) throw businessRule('PHONE_FROM_ERP');
+  if (old === next) return { changed: false, ...phonesView(c) };
+  if (!extra.some((e) => e.number === old)) {
+    if (extra.some((e) => e.number === next)) return { changed: false, ...phonesView(c) }; // a repeat
+    throw notFound('phone');
+  }
+  if (erp.includes(next) || extra.some((e) => e.number === next)) throw businessRule('PHONE_DUPLICATE');
+  const after = (await CustomerModel.findOneAndUpdate(
+    { _id: customerId, 'fos.extraPhones': { $elemMatch: { number: old } }, $and: [{ 'fos.extraPhones.number': { $ne: next } }] },
+    { $set: { 'fos.extraPhones.$.number': next }, $inc: { version: 1 } },
+    { new: true },
+  ).lean()) as Doc | null;
+  if (!after) {
+    // Another request changed the list in between: answer from what is stored now.
+    const fresh = await loadInScope(user, customerId);
+    if (phoneList(fresh).some((p) => p.number === next)) return { changed: false, ...phonesView(fresh) };
+    throw businessRule('PHONE_DUPLICATE');
+  }
+  await recordChange(await customerFeed(customerId, after.branchId, [after.fos?.assigneeId]));
+  await audit.record({
+    actor: user,
+    action: 'customer.phone.edited',
+    entity: 'customer',
+    entityId: customerId,
+    branchId: c.branchId,
+    before: { numbers: [`…${old.slice(-4)}`] },
+    after: { numbers: [`…${next.slice(-4)}`] },
+    reason: null,
+    meta,
+  });
+  return { changed: true, ...phonesView(after) };
+}
+
 export async function listProposals(user: AuthUser, q: { branchId?: string; status?: string }) {
   const rows = await LocationProposalModel.find({ ...branchQuery(user, q.branchId), status: q.status ?? 'pending' })
     .sort({ createdAt: -1 })
