@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo ageing and my month (roadmap A9g, FR-MF-201/208)
+- `GET /mf/reports/portfolio` also answers `ageing` (active loans by days overdue: current, 1–7, 8–30, 31–90, 90+; the buckets add up to the portfolio totals). `GET /mf/reports/me?month=` (own receipts, money collected, promises made). No contract change. Not yet: snapshots, exports.
 ### Added — Ashar Alo inbox (roadmap A9f, FR-MF-208)
 - `GET /mf/inbox` (status open by default, snoozed items return when their time passes), `POST /mf/inbox/{id}/resolve`, `POST /mf/inbox/{id}/snooze` (`mf.inbox.view`, sub-flag `mf.module.inbox`, branch scope). Internal `raise()` adds one open item per dedupe key; the first producer is a collection conflict (`mf.collection.conflict`). Not yet: producers for tracking incidents, broken promises, loan balance mismatch, failed sync. No contract change.
 ### Added — Ashar Alo search (roadmap A9e, FR-MF-207)

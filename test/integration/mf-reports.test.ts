@@ -102,6 +102,15 @@ describe('MF-7: dashboard and reports', () => {
     expect((await bm.get(MF('/search?q=a'))).status).toBe(400);
     expect((await fsA.get(MF('/search?q=AA-GLC-FSA-261115-1001'))).body.staff).toEqual([]);
   });
+  it('ageing adds up to the portfolio; my month shows my own receipts', async () => {
+    const pf = (await bm.get(MF('/reports/portfolio'))).body;
+    const rows = pf.ageing as { loans: number; outstandingPoisha: number }[];
+    expect(rows.reduce((x, r) => x + r.outstandingPoisha, 0)).toBe(pf.totals.outstandingPoisha);
+    expect(rows.reduce((x, r) => x + r.loans, 0)).toBe(pf.totals.loans);
+    const me = (await fsA.get(MF('/reports/me?month=2026-11'))).body;
+    expect(me.totals).toEqual({ receipts: 1, collectedPoisha: 50_000, promises: 0 });
+    expect((await fsA.get(MF('/reports/me?month=bad'))).status).toBe(400);
+  });
   it('rejects a bad range or group, and field staff have no report key', async () => {
     expect((await bm.get(MF('/reports/collections?from=2026-11-16&to=2026-11-15'))).status).toBe(400);
     expect((await bm.get(MF('/reports/collections?groupBy=zzz'))).status).toBe(400);
