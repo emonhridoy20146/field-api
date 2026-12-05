@@ -11,6 +11,8 @@ export interface LoanPlan {
   firstDueDate: string;
   weeklyDay?: 'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri';
 }
+/** A plan as the client sends it: `firstDueDate` is optional and derived from the loan taken date when missing. */
+export type LoanPlanInput = Omit<LoanPlan, 'firstDueDate'> & { firstDueDate?: string };
 export interface ScheduleLine {
   seq: number;
   dueDate: string;
@@ -30,6 +32,21 @@ function addMonths(date: string, n: number, anchorDay: number): string {
   const nm = (total % 12) + 1;
   const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(anchorDay, last)).padStart(2, '0')}`;
+}
+
+/**
+ * First instalment date when the client gave none: daily = taken + 1 day; weekly = taken + 7 days, or the first
+ * `weeklyDay` after the taken date; monthly = taken + 1 month (same day, clamped to the month end). Never later than
+ * the maturity date.
+ */
+export function deriveFirstDueDate(plan: LoanPlanInput, takenOn: string, maturityDate: string): string {
+  let d: string;
+  if (plan.frequency === 'daily') d = addDays(takenOn, 1);
+  else if (plan.frequency === 'weekly') {
+    d = addDays(takenOn, 7);
+    if (plan.weeklyDay) for (let i = 1; i <= 7; i++) if (weekdayName(addDays(takenOn, i)) === plan.weeklyDay) { d = addDays(takenOn, i); break; }
+  } else d = addMonths(takenOn, 1, Number(takenOn.slice(8, 10)));
+  return d > maturityDate ? maturityDate : d;
 }
 
 /**

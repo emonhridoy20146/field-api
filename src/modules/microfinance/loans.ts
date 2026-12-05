@@ -2,7 +2,7 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
-import { formatLoanNo, outstandingOf, weekdayName, type LoanPlan } from './domain/loan.js';
+import { deriveFirstDueDate, formatLoanNo, outstandingOf, weekdayName, type LoanPlan, type LoanPlanInput } from './domain/loan.js';
 import type { MfDoc } from './db.js';
 import { MfAdjustmentRow, MfBranch, MfCounter, MfCustomer, MfLoan } from './models.js';
 import { iso, loanDto, loanView, today } from './loan-view.js';
@@ -18,12 +18,17 @@ export interface LoanCreate {
   takenOn: string;
   maturityDate: string;
   principalPoisha?: number;
-  plan?: LoanPlan;
+  plan?: LoanPlanInput;
   bookLoanNo?: string;
   note?: string;
 }
 
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
+
+/** The plan with `firstDueDate` filled in (derived from the taken date when the client sent none). */
+export function resolvePlan(plan: LoanPlanInput | undefined, takenOn: string, maturityDate: string): LoanPlan | undefined {
+  return plan ? { ...plan, firstDueDate: plan.firstDueDate ?? deriveFirstDueDate(plan, takenOn, maturityDate) } : undefined;
+}
 
 export function validateLoanInput(b: Omit<LoanCreate, 'customerId'>, t: string) {
   if (!Number.isInteger(b.openingReceivablePoisha) || b.openingReceivablePoisha <= 0) throw bad('openingReceivablePoisha', 'must be a positive amount in poisha');
@@ -31,8 +36,8 @@ export function validateLoanInput(b: Omit<LoanCreate, 'customerId'>, t: string) 
   if (b.maturityDate <= b.takenOn) throw bad('maturityDate', 'must be after the loan taken date');
   if (b.plan) {
     if (!Number.isInteger(b.plan.instalmentAmountPoisha) || b.plan.instalmentAmountPoisha <= 0) throw bad('plan.instalmentAmountPoisha', 'must be positive');
-    if (b.plan.frequency === 'weekly' && b.plan.weeklyDay && weekdayName(b.plan.firstDueDate) !== b.plan.weeklyDay) throw bad('plan.weeklyDay', 'does not match the first due date');
-    if (b.plan.firstDueDate > b.maturityDate) throw bad('plan.firstDueDate', 'is after maturity');
+    if (b.plan.firstDueDate && b.plan.frequency === 'weekly' && b.plan.weeklyDay && weekdayName(b.plan.firstDueDate) !== b.plan.weeklyDay) throw bad('plan.weeklyDay', 'does not match the first due date');
+    if (b.plan.firstDueDate && b.plan.firstDueDate > b.maturityDate) throw bad('plan.firstDueDate', 'is after maturity');
   }
 }
 
@@ -56,7 +61,7 @@ export async function insertLoan(actor: MfActor, customer: MfDoc, b: Omit<LoanCr
   const now = ctx().clock.now();
   const loan = await MfLoan().create({
     customerId: String(customer._id), branchId: customer.branchId, loanNo, bookLoanNo: b.bookLoanNo, openingReceivablePoisha: b.openingReceivablePoisha,
-    receivableAsOf: b.receivableAsOf ?? t, principalPoisha: b.principalPoisha, takenOn: b.takenOn, maturityDate: b.maturityDate, plan: b.plan, adjustmentsPoisha: 0, paidPoisha: 0,
+    receivableAsOf: b.receivableAsOf ?? t, principalPoisha: b.principalPoisha, takenOn: b.takenOn, maturityDate: b.maturityDate, plan: resolvePlan(b.plan, b.takenOn, b.maturityDate), adjustmentsPoisha: 0, paidPoisha: 0,
     outstandingPoisha: b.openingReceivablePoisha, status: 'active', note: b.note, createdBy: actor.id, createdAt: now, updatedAt: now,
   });
   await recordAudit({ actorId: actor.id, action: 'mf.loan.created', entity: 'loan', entityId: String(loan._id), after: { loanNo, openingReceivablePoisha: b.openingReceivablePoisha, customerId: String(customer._id) } });
@@ -107,13 +112,14 @@ export async function createLoan(actor: MfActor, b: LoanCreate) {
   return loanDto(loan);
 }
 
-export async function patchLoan(actor: MfActor, id: string, b: { maturityDate?: string; plan?: LoanPlan; bookLoanNo?: string; note?: string; reason: string }, ifMatch: number | null) {
+export async function patchLoan(actor: MfActor, id: string, b: { maturityDate?: string; plan?: LoanPlanInput; bookLoanNo?: string; note?: string; reason: string }, ifMatch: number | null) {
   const l = await scopedLoan(actor, id);
   if (ifMatch !== null && ifMatch !== l.version) throw new AppError('PRECONDITION_FAILED');
   if (l.status !== 'active') throw new AppError('LOAN_NOT_ACTIVE');
   const before = { maturityDate: l.maturityDate, plan: l.plan, bookLoanNo: l.bookLoanNo };
-  const next = { maturityDate: b.maturityDate ?? l.maturityDate, plan: b.plan ?? l.plan };
-  validateLoanInput({ openingReceivablePoisha: l.openingReceivablePoisha, takenOn: l.takenOn, maturityDate: next.maturityDate, plan: next.plan }, '9999-12-31');
+  const maturityDate = b.maturityDate ?? l.maturityDate;
+  validateLoanInput({ openingReceivablePoisha: l.openingReceivablePoisha, takenOn: l.takenOn, maturityDate, plan: b.plan ?? l.plan }, '9999-12-31');
+  const next = { maturityDate, plan: b.plan ? resolvePlan(b.plan, l.takenOn, maturityDate) : l.plan };
   Object.assign(l, { maturityDate: next.maturityDate, plan: next.plan }, b.bookLoanNo !== undefined ? { bookLoanNo: b.bookLoanNo } : {}, b.note !== undefined ? { note: b.note } : {});
   l.version = (l.version ?? 1) + 1;
   l.updatedAt = ctx().clock.now();

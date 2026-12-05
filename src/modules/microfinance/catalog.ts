@@ -82,7 +82,7 @@ export const MF_SETTINGS: MfSettingDef[] = [
   { key: 'mf.org.hotline', type: 'string', default: '', exposeToApp: true },
   { key: 'mf.customers.staffVisibility', type: 'enum', enum: ['branch', 'assigned'], default: 'branch', branchOverridable: true },
   { key: 'mf.customers.nidMask', type: 'bool', default: true },
-  { key: 'mf.customers.nidRequired', type: 'bool', default: true, exposeToApp: true },
+  { key: 'mf.customers.nidRequired', type: 'bool', default: false, exposeToApp: true },
   { key: 'mf.auth.linkableRoles', type: 'list', default: ['mf_super_admin', 'mf_area_manager', 'mf_viewer'] },
   { key: 'mf.loans.maxActivePerCustomer', type: 'int', default: 1 },
   { key: 'mf.loans.skipHolidays', type: 'bool', default: false },

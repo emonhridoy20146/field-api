@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.75.0
+  version: 1.76.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -11391,8 +11391,6 @@ components:
           type: string
         district:
           type: string
-      required:
-      - line
     MfGuarantor:
       type: object
       properties:
@@ -11404,10 +11402,6 @@ components:
           type: string
         relation:
           type: string
-      required:
-      - name
-      - phone
-      - address
     MfPhone:
       type: object
       properties:
@@ -11464,6 +11458,34 @@ components:
       - instalmentAmountPoisha
       - frequency
       - firstDueDate
+    MfLoanPlanInput:
+      type: object
+      description: Optional `firstDueDate`; when missing the server derives it from `takenOn` (daily +1 day, weekly +7 days or the first `weeklyDay` after it, monthly +1 month), never later than `maturityDate`.
+      properties:
+        instalmentAmountPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        frequency:
+          type: string
+          enum:
+          - daily
+          - weekly
+          - monthly
+        firstDueDate:
+          type: string
+          format: date
+        weeklyDay:
+          type: string
+          enum:
+          - sat
+          - sun
+          - mon
+          - tue
+          - wed
+          - thu
+          - fri
+      required:
+      - instalmentAmountPoisha
+      - frequency
     MfLoan:
       type: object
       properties:
@@ -11646,7 +11668,7 @@ components:
         principalPoisha:
           $ref: '#/components/schemas/MfMoney'
         plan:
-          $ref: '#/components/schemas/MfLoanPlan'
+          $ref: '#/components/schemas/MfLoanPlanInput'
         bookLoanNo:
           type: string
         note:
@@ -11698,7 +11720,7 @@ components:
             principalPoisha:
               $ref: '#/components/schemas/MfMoney'
             plan:
-              $ref: '#/components/schemas/MfLoanPlan'
+              $ref: '#/components/schemas/MfLoanPlanInput'
             bookLoanNo:
               type: string
           required:
@@ -11708,11 +11730,7 @@ components:
       required:
       - branchId
       - name
-      - fatherName
-      - motherName
       - phone
-      - address
-      - guarantor
       - loan
     MfCollectionStatus:
       type: string
@@ -12906,7 +12924,7 @@ components:
           type: string
           format: date
         plan:
-          $ref: '#/components/schemas/MfLoanPlan'
+          $ref: '#/components/schemas/MfLoanPlanInput'
         bookLoanNo:
           type: string
         note:

@@ -186,11 +186,11 @@ export function mfRoutes(app: FastifyInstance) {
   // ---- customers and loans (flag mf.module.customers; MF-2)
   const CF = { subFlag: 'mf.module.customers' };
   const phoneZ = z.string().min(6).max(30);
-  const addrZ = z.object({ line: z.string().min(1).max(300), village: z.string().max(100).optional(), union: z.string().max(100).optional(), upazila: z.string().max(100).optional(), district: z.string().max(100).optional() });
-  const guarZ = z.object({ name: z.string().min(1).max(200), phone: phoneZ, address: z.string().min(1).max(300), relation: z.string().max(60).optional() });
-  const planZ = z.object({ instalmentAmountPoisha: z.number().int().positive(), frequency: z.enum(['daily', 'weekly', 'monthly']), firstDueDate: dateZ(), weeklyDay: z.enum(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']).optional() });
+  const addrZ = z.object({ line: z.string().max(300).optional(), village: z.string().max(100).optional(), union: z.string().max(100).optional(), upazila: z.string().max(100).optional(), district: z.string().max(100).optional() });
+  const guarZ = z.object({ name: z.string().max(200).optional(), phone: z.union([phoneZ, z.literal('')]).optional(), address: z.string().max(300).optional(), relation: z.string().max(60).optional() });
+  const planZ = z.object({ instalmentAmountPoisha: z.number().int().positive(), frequency: z.enum(['daily', 'weekly', 'monthly']), firstDueDate: dateZ().optional(), weeklyDay: z.enum(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']).optional() });
   const loanZ = z.object({ openingReceivablePoisha: z.number().int().positive(), receivableAsOf: dateZ().optional(), takenOn: dateZ(), maturityDate: dateZ(), principalPoisha: z.number().int().positive().optional(), plan: planZ.optional(), bookLoanNo: z.string().max(40).optional(), note: z.string().max(500).optional() });
-  const custZ = z.object({ branchId: z.string(), name: nameZ, fatherName: z.string().min(1).max(200), motherName: z.string().min(1).max(200), phone: phoneZ, address: addrZ, nid: z.string().max(30).optional(), guarantor: guarZ, memberNo: z.string().max(40).optional(), note: z.string().max(500).optional(), assigneeId: z.string().optional(), loan: loanZ });
+  const custZ = z.object({ branchId: z.string(), name: nameZ, fatherName: z.string().max(200).optional(), motherName: z.string().max(200).optional(), phone: phoneZ, address: addrZ.optional(), nid: z.string().max(30).optional(), guarantor: guarZ.optional(), memberNo: z.string().max(40).optional(), note: z.string().max(500).optional(), assigneeId: z.string().optional(), loan: loanZ });
   const idemKey = (req: FastifyRequest) => {
     const k = req.headers['idempotency-key'];
     if (typeof k !== 'string' || k.length < 8) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'Idempotency-Key', message: 'required' }] });
@@ -216,7 +216,7 @@ export function mfRoutes(app: FastifyInstance) {
     return c;
   }, CF);
   add('PATCH', '/mf/customers/:id', perm('mf.customer.edit'), async (req, _r, a) =>
-    CU.patchCustomer(a, id(req), parse(z.object({ name: nameZ, fatherName: z.string().min(1), motherName: z.string().min(1), phone: phoneZ, address: addrZ, nid: z.string(), guarantor: guarZ, memberNo: z.string(), note: z.string().max(500), reason: z.string().max(500) }).partial(), req.body), ifMatch(req)), CF);
+    CU.patchCustomer(a, id(req), parse(z.object({ name: nameZ, fatherName: z.string(), motherName: z.string(), phone: phoneZ, address: addrZ, nid: z.string(), guarantor: guarZ, memberNo: z.string(), note: z.string().max(500), reason: z.string().max(500) }).partial(), req.body), ifMatch(req)), CF);
   add('POST', '/mf/customers/:id/close', perm('mf.customer.edit'), async (req, _r, a) => CU.closeCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500), code: z.enum(['entered_by_mistake', 'left_area', 'deceased', 'other']) }), req.body)), CF);
   add('POST', '/mf/customers/:id/reopen', perm('mf.customer.edit'), async (req, _r, a) => CU.reopenCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason), CF);
   add('POST', '/mf/customers/:id/transfer', perm('mf.customer.edit'), async (req, _r, a) => CU.transferCustomer(a, id(req), parse(z.object({ toBranchId: z.string(), reason: z.string().min(5).max(500) }), req.body)), CF);
