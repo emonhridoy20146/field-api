@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — places for Ashar Alo (contract 1.71.0, A20, FR-MF-043)
+- `GET/POST /mf/places`, `PATCH/DELETE /mf/places/{id}` (new keys `mf.place.view`, `mf.place.create`, `mf.place.manage`): a text marker on the map (shop, market, mosque, school, bank, hospital, bus stop, office, landmark). Every MF user sees every place; the places Howlader staff set are listed too, read only (`source: howlader`, owner decision 2026-12-05); a place added here stays in Ashar Alo (`mf_places`). Staff edit their own (not the spot), a manager edits, moves or removes any.
+- Sync: entity `place` in the snapshot and feed (every branch), mutations `place` and `place_edit` (offline). Only the `microfinance` module changed. Test: `test/integration/mf-places.test.ts`.
+
 ### Fixed — branch list for a super admin / area manager (A10, FR-MF-022)
 - `GET /mf/auth/me` (and the login and exchange answers) listed only the branches in the user's own `branchIds`, so the linked owner (who has none) saw an empty branch list in the new-customer form. A super admin or area manager now gets every active branch, with a home branch. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`.
 

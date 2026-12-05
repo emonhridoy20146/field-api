@@ -16,6 +16,7 @@ import * as SY from './sync.js';
 import * as CO from './collections.js';
 import * as VI from './visits.js';
 import * as PR from './promises.js';
+import * as PL from './places.js';
 import * as PN from './pins.js';
 import * as MD from './media.js';
 import * as AT from './attendance.js';
@@ -321,6 +322,21 @@ export function mfRoutes(app: FastifyInstance) {
 
   SY.registerMutation('notice_ack', {
     apply: async (actor, m) => { const n = await NT.ack(actor, String(m.payload.noticeId ?? '')); return { entityId: n.id }; },
+  });
+
+  // ---- places (shop, mosque, market …): every MF user sees them; Howlader's are shown too, read only
+  const placeZ = z.object({ clientId: z.string().min(8).optional(), name: z.string().min(1).max(80), note: z.string().max(300).nullable().optional(), icon: z.string(), location: z.object({ lat: z.number(), lng: z.number() }) });
+  add('GET', '/mf/places', perm('mf.place.view'), async (req, _r, a) => PL.list(a, { q: q(req).q, bbox: q(req).bbox }));
+  add('POST', '/mf/places', perm('mf.place.create'), async (req, reply, a) => { const r = await PL.create(a, parse(placeZ, req.body)); reply.code(r.replayed ? 200 : 201); return r.place; });
+  add('PATCH', '/mf/places/:id', perm('mf.place.create'), async (req, _r, a) => PL.edit(a, id(req), parse(placeZ.partial().omit({ clientId: true }), req.body)));
+  add('DELETE', '/mf/places/:id', perm('mf.place.manage'), async (req, reply, a) => { await PL.remove(a, id(req), typeof q(req).reason === 'string' ? q(req).reason : undefined); reply.code(204); });
+  SY.registerMutation('place', {
+    permission: 'mf.place.create',
+    apply: async (actor, m) => { const r = await PL.create(actor, parse(placeZ, { ...m.payload, clientId: m.mutationId })); return { entityId: r.place.id }; },
+  });
+  SY.registerMutation('place_edit', {
+    permission: 'mf.place.create',
+    apply: async (actor, m) => { const p = await PL.edit(actor, String(m.payload.placeId ?? ''), parse(placeZ.partial().omit({ clientId: true }), { ...m.payload, placeId: undefined })); return { entityId: p.id }; },
   });
 
   // ---- promises (flag mf.module.promises; MF-5)

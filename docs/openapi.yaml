@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.70.0
+  version: 1.71.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -7162,6 +7162,118 @@ paths:
           $ref: '#/components/responses/Problem'
         '403':
           $ref: '#/components/responses/Problem'
+  /mf/places:
+    get:
+      tags:
+      - mf-customers
+      operationId: mfPlaces
+      summary: Places on the map
+      description: 'Permission: `mf.place.view`. Ashar Alo''s own places (`source: mf`) and the places Howlader staff set (`source: howlader`, read only; owner decision 2026-12-05). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfPlace'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-customers
+      operationId: mfPlaceCreate
+      summary: Add a place
+      description: 'Permission: `mf.place.create`. `clientId` makes a retry a replay (200). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPlaceCreate'
+      responses:
+        '200':
+          description: Replay
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPlace'
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPlace'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /mf/places/{id}:
+    patch:
+      tags:
+      - mf-customers
+      operationId: mfPlacePatch
+      summary: Edit a place
+      description: 'Permission: `mf.place.create` for your own place (name, note, icon); `mf.place.manage` for any place and for moving it. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPlacePatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPlace'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags:
+      - mf-customers
+      operationId: mfPlaceDelete
+      summary: Remove a place
+      description: 'Permission: `mf.place.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: reason
+        in: query
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Removed
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /mf/notices/{id}/ack:
     post:
       tags:
@@ -12901,6 +13013,82 @@ components:
       required:
       - accepted
       - rejected
+    MfPlace:
+      type: object
+      properties:
+        id:
+          type: string
+        clientId:
+          type: string
+        name:
+          type: string
+        note:
+          type: string
+        icon:
+          type: string
+          enum:
+          - shop
+          - market
+          - mosque
+          - school
+          - bank
+          - hospital
+          - bus_stop
+          - office
+          - landmark
+          - other
+        source:
+          type: string
+          enum:
+          - mf
+          - howlader
+        location:
+          $ref: '#/components/schemas/MfPoint'
+        version:
+          type: integer
+        createdBy:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - name
+      - icon
+      - source
+      - location
+    MfPlaceCreate:
+      type: object
+      properties:
+        clientId:
+          type: string
+        name:
+          type: string
+        note:
+          type:
+          - string
+          - 'null'
+        icon:
+          type: string
+        location:
+          $ref: '#/components/schemas/MfPoint'
+      required:
+      - name
+      - icon
+      - location
+    MfPlacePatch:
+      type: object
+      properties:
+        name:
+          type: string
+        note:
+          type:
+          - string
+          - 'null'
+        icon:
+          type: string
+        location:
+          $ref: '#/components/schemas/MfPoint'
     MfSyncMutationEntity:
       type: string
       enum:
@@ -12918,6 +13106,8 @@ components:
       - media_link
       - notice_ack
       - leave_request
+      - place
+      - place_edit
     MfSyncItemEntity:
       type: string
       enum:
@@ -12936,6 +13126,7 @@ components:
       - staff
       - shift
       - holiday
+      - place
     MfSyncItem:
       type: object
       properties:
