@@ -2,7 +2,7 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { payloadHash, withIdempotency, type IdempotencyModel } from '../../core/idempotency/index.js';
 import type { MfActor } from './auth.js';
-import { noticeDto } from './notifications.js';
+import { noticeDto, notExpiredFilter } from './notifications.js';
 import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNotice, MfPinProposal, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
 import * as PL from './places.js';
@@ -54,7 +54,7 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
   } else if (entity === 'pin_proposal') {
     for (const p of await MfPinProposal().find({ _id: { $in: ids } }).lean()) if (p.proposedBy === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await pinDto(p));
   } else if (entity === 'notice') {
-    for (const n of await MfNotice().find({ _id: { $in: ids }, recipientIds: actor.id }).lean()) out.set(String(n._id), noticeDto(n, actor.id));
+    for (const n of await MfNotice().find({ _id: { $in: ids }, recipientIds: actor.id, ...notExpiredFilter() }).lean()) out.set(String(n._id), noticeDto(n, actor.id));
   } else if (entity === 'place') {
     for (const [id, d] of await PL.syncLoad(ids)) out.set(id, d);
   } else if (entity === 'attendance_day') {
@@ -109,7 +109,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
     if (actor.role === 'mf_field_staff') f.userId = actor.id;
     else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
   }
-  if (stageName === 'notice') f.recipientIds = actor.id;
+  if (stageName === 'notice') Object.assign(f, { recipientIds: actor.id }, notExpiredFilter());
   if (stageName === 'place') f.status = 'active';
   if (stageName === 'note' && !hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
   if (stageName === 'loan') f.branchId = hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds };

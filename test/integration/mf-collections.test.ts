@@ -192,3 +192,31 @@ describe('MF-4: collections', () => {
     await sa.put(MF('/feature-flags/mf.module.collections'), { enabled: true, reason: 'test' });
   });
 });
+
+describe('A27: collections list embeds the customer and filters by q', () => {
+  it('each item carries customer {id,name,code} and collector name; totals keep byMethod and byCollector', async () => {
+    const c = (await fsA.post(MF('/collections'), rec({ amountPoisha: 11_100, receiptNo: 'AA-GLC-FSA-261115-7777' }))).body;
+    const list = (await bm.get(MF('/collections?limit=100'))).body;
+    const row = list.items.find((x: { id: string }) => x.id === c.id);
+    expect(row.customer).toMatchObject({ id: cust, name: { bn: 'রহিমা বেগম' } });
+    expect(typeof row.customer.code).toBe('string');
+    expect(row.customer.code).not.toBe('');
+    expect(row.collector).toMatchObject({ id: row.collectorId ?? row.collector.id, name: { bn: 'FSA' } });
+    expect(list.totals.byMethod.cash).toBeGreaterThan(0);
+    expect(Object.keys(list.totals.byCollector).length).toBeGreaterThan(0);
+  });
+  it('q matches customer name, member code and receipt number, case-insensitively; regex characters are literal', async () => {
+    const code = ((await bm.get(MF('/collections?limit=1'))).body.items[0].customer.code as string);
+    const ids = async (qs: string, who = bm) => ((await who.get(MF(`/collections?q=${encodeURIComponent(qs)}&limit=100`))).body.items as { receiptNo: string }[]).map((x) => x.receiptNo);
+    expect(await ids('রহিমা')).toContain('AA-GLC-FSA-261115-7777');
+    expect(await ids(code.toLowerCase())).toContain('AA-GLC-FSA-261115-7777');
+    expect(await ids('aa-glc-fsa-261115-7777')).toEqual(['AA-GLC-FSA-261115-7777']);
+    expect(await ids('7777')).toEqual(['AA-GLC-FSA-261115-7777']);
+    expect(await ids('.*')).toEqual([]);
+    expect(await ids('(')).toEqual([]);
+    expect(await ids('zzzz-no-such')).toEqual([]);
+    expect(await ids('রহিমা', fsA)).toContain('AA-GLC-FSA-261115-7777');
+    const totals = (await bm.get(MF('/collections?q=7777'))).body.totals;
+    expect(totals.countedPoisha).toBe(11_100);
+  });
+});

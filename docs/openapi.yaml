@@ -1,11 +1,17 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.72.0
+  version: 1.73.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.73.0 (additive; Ashar Alo admin gaps, FR-MF-185/186, FR-MF-075, FR-MF-023/024): notices carry `priority`, `expiresAt`,
+    `createdBy`, `audience`, `recipientCount`, `ackCount`; GET /mf/notices is the office list for `mf.notice.broadcast`;
+    POST /mf/notices takes `priority`, `expiresAt`, `userIds`; recipients carry `role` and `readAt`; an expired notice is no
+    longer synced. GET /mf/collections items embed `customer` and accept `q`. GET /mf/rbac/overrides/branch lists branch
+    overrides; PUT /mf/rbac/overrides/{branch|user}/{id}/bulk applies many keys at once; protected permission rules
+    (BUSINESS_RULE reason PROTECTED_PERMISSION, SELF_LOCKOUT, NEVER_FOR_ROLE).
     1.70.0 (additive; FR-CUS-016, owner request 2026-12-05): PATCH /customers/{id}/phones/{number} changes a number that was
     added in FOS (atomic, audited `customer.phone.edited`, idempotent); an ERP number is never changed (422 PHONE_FROM_ERP).
     Sync mutation `customer_phone_edit` { customerId, oldNumber, newNumber } does the same for offline phones.
@@ -4222,13 +4228,155 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /mf/rbac/overrides/branch:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfRbacOverridesBranchList
+      summary: List branch permission overrides
+      description: 'Permission: `mf.rbac.view`. Optional `branchId`. Items: `{ branchId, role|null, key, effect (allow|deny), reason, updatedBy: { id, name }|null, updatedAt }`. An all-branch role sees every branch, others their own. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`).'
+      parameters:
+      - name: branchId
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        branchId:
+                          type: string
+                        role:
+                          type:
+                          - string
+                          - 'null'
+                        key:
+                          type: string
+                        effect:
+                          type: string
+                          enum:
+                          - allow
+                          - deny
+                        reason:
+                          type: string
+                        updatedBy:
+                          type:
+                          - object
+                          - 'null'
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              oneOf:
+                              - $ref: '#/components/schemas/MfName'
+                              - type: 'null'
+                        updatedAt:
+                          type:
+                          - string
+                          - 'null'
+                          format: date-time
+                      required:
+                      - branchId
+                      - key
+                      - effect
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/overrides/branch/{id}/bulk:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfRbacOverrideBranchBulk
+      summary: Set several branch permission overrides at once
+      description: 'Permission: `mf.rbac.manage`. All-or-nothing: every item is validated first (400 VALIDATION_FAILED with `items[i].…` paths, or 422 BUSINESS_RULE) and nothing is written when one fails; then applied with one shared reason, audited once per key. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`).'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfOverrideBulk'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applied:
+                    type: integer
+                required:
+                - applied
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+  /mf/rbac/overrides/user/{id}/bulk:
+    put:
+      tags:
+      - mf-admin
+      operationId: mfRbacOverrideUserBulk
+      summary: Set several user permission overrides at once
+      description: 'Permission: `mf.rbac.manage`. Same rules as the branch bulk call.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfOverrideBulk'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applied:
+                    type: integer
+                required:
+                - applied
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
   /mf/rbac/overrides/branch/{id}:
     put:
       tags:
       - mf-admin
       operationId: mfRbacOverrideBranch
       summary: Set a branch permission override
-      description: 'Permission: `mf.rbac.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.rbac.manage`. Refused with 422 BUSINESS_RULE and `reason`: PROTECTED_PERMISSION (denying mf.rbac.view/manage, mf.user.manage, mf.branch.manage, mf.settings.manage or mf.flag.manage to the super admin role), SELF_LOCKOUT (denying yourself mf.rbac.view/manage), NEVER_FOR_ROLE (granting a `neverFor` key). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/Id'
       requestBody:
@@ -4252,7 +4400,7 @@ paths:
       - mf-admin
       operationId: mfRbacOverrideUser
       summary: Set a user permission override
-      description: 'Permission: `mf.rbac.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.rbac.manage`. Refused with 422 BUSINESS_RULE and `reason`: PROTECTED_PERMISSION (denying mf.rbac.view/manage, mf.user.manage, mf.branch.manage, mf.settings.manage or mf.flag.manage to the super admin role), SELF_LOCKOUT (denying yourself mf.rbac.view/manage), NEVER_FOR_ROLE (granting a `neverFor` key). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/Id'
       requestBody:
@@ -5677,6 +5825,12 @@ paths:
         in: query
         schema:
           type: string
+      - name: q
+        in: query
+        description: Case-insensitive text; matches the customer's name or member code, or the receipt number. Totals follow it.
+        schema:
+          type: string
+          maxLength: 100
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
       responses:
@@ -7147,8 +7301,8 @@ paths:
       tags:
       - mf-notifications
       operationId: mfNotices
-      summary: Notices for me
-      description: 'Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      summary: Notices for me (office list with `mf.notice.broadcast`)
+      description: 'Without `mf.notice.broadcast`: the notices addressed to the caller that have not expired. With it: the office list (notices the caller sent, those in their branch scope, all for an all-branch role, and those addressed to them), expired ones included (`expired: true`), each with `createdBy`, `audience`, `recipientCount`, `ackCount`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       responses:
         '200':
           description: OK
@@ -7330,7 +7484,7 @@ paths:
       - mf-notifications
       operationId: mfNoticeRecipients
       summary: Notice recipients and acks
-      description: 'Permission: `mf.notice.broadcast`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.notice.broadcast`. Items are `{ userId, name, role, readAt }` (`readAt` null until read); `employeeCode`, `acked`, `ackedAt` stay. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/Id'
       responses:
@@ -7345,7 +7499,31 @@ paths:
                     type: array
                     items:
                       type: object
-                      additionalProperties: true
+                      properties:
+                        userId:
+                          type: string
+                        name:
+                          oneOf:
+                          - $ref: '#/components/schemas/MfName'
+                          - type: 'null'
+                        role:
+                          type: string
+                        employeeCode:
+                          type: string
+                        readAt:
+                          type:
+                          - string
+                          - 'null'
+                          format: date-time
+                        acked:
+                          type: boolean
+                        ackedAt:
+                          type: string
+                          format: date-time
+                      required:
+                      - userId
+                      - role
+                      - readAt
                 required:
                 - items
         '401':
@@ -11403,6 +11581,20 @@ components:
           type: string
         collector:
           $ref: '#/components/schemas/MfUserRef'
+        customer:
+          type: object
+          description: Sent by GET /mf/collections (1.73.0).
+          properties:
+            id:
+              type: string
+            name:
+              $ref: '#/components/schemas/MfName'
+            code:
+              type: string
+          required:
+          - id
+          - name
+          - code
         amountPoisha:
           $ref: '#/components/schemas/MfMoney'
         method:
@@ -11860,6 +12052,36 @@ components:
       - key
       - effect
       - reason
+    MfOverrideBulk:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            properties:
+              role:
+                type: string
+              key:
+                type: string
+              effect:
+                type: string
+                enum:
+                - allow
+                - deny
+                - inherit
+            required:
+            - key
+            - effect
+      required:
+      - reason
+      - items
     MfBranch:
       type: object
       properties:
@@ -13477,6 +13699,66 @@ components:
           format: date-time
         acked:
           type: boolean
+        priority:
+          type: string
+          enum:
+          - normal
+          - important
+          - urgent
+          description: Default normal. Also in the sync `notice` payload.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Optional. After it the notice is no longer delivered to phones (sync); the office list keeps it.
+        userIds:
+          type: array
+          items:
+            type: string
+          description: Office list and create response only. Set when the notice was sent to specific people.
+        audience:
+          type: object
+          description: Office list and create response only.
+          properties:
+            kind:
+              type: string
+              enum:
+              - all
+              - branch
+              - role
+              - users
+            branchIds:
+              type: array
+              items:
+                type: string
+            roles:
+              type: array
+              items:
+                type: string
+            userIds:
+              type: array
+              items:
+                type: string
+        expired:
+          type: boolean
+          description: Office list and create response only.
+        createdBy:
+          type: object
+          description: Office list and create response only.
+          properties:
+            id:
+              type: string
+            name:
+              oneOf:
+              - $ref: '#/components/schemas/MfName'
+              - type: 'null'
+          required:
+          - id
+        recipientCount:
+          type: integer
+          description: Office list and create response only.
+        ackCount:
+          type: integer
+          description: Office list and create response only. Recipients who read (acknowledged) it.
       required:
       - id
       - title
@@ -13498,8 +13780,24 @@ components:
           type: array
           items:
             type: string
+        userIds:
+          type: array
+          maxItems: 500
+          items:
+            type: string
+          description: Specific people. Must be active users in the caller's scope, else 400 VALIDATION_FAILED. Cannot be combined with branchIds or roles.
         requireAck:
           type: boolean
+        priority:
+          type: string
+          enum:
+          - normal
+          - important
+          - urgent
+        expiresAt:
+          type: string
+          format: date-time
+          description: A future time, else 400 VALIDATION_FAILED.
       required:
       - title
       - body

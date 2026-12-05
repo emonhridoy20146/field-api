@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import { client, createTestApp, seedBasics, type TestApp } from '../helpers/app.js';
 import { mfConn, seedMfStaging } from '../../src/modules/microfinance/index.js';
 import { setFlagSystem } from '../../src/modules/flags/index.js';
@@ -11,6 +12,7 @@ let sa: ReturnType<typeof client>;
 let bm: ReturnType<typeof client>;
 let fsA: ReturnType<typeof client>;
 let branchA = '';
+let branchB = '';
 const login = async (phone: string, password = PW, deviceId?: string) => {
   const r = await t.app.inject({ method: 'POST', url: MF('/auth/login'), payload: { login: phone, password, ...(deviceId ? { deviceId } : {}) } });
   return r;
@@ -21,7 +23,7 @@ beforeAll(async () => {
   await seedBasics(t);
   await setFlagSystem('module.microfinance', true);
   const seeded = await seedMfStaging(PW);
-  [branchA] = seeded.branches as [string, string];
+  [branchA, branchB] = seeded.branches as [string, string];
   const tok = async (phone: string, dev?: string) => client(t.app, (await login(phone, PW, dev)).json().accessToken);
   sa = await tok('01700000101');
   await sa.post(MF('/auth/password/change'), { current: PW, next: 'Mf-New-Pass-22' });
@@ -102,5 +104,98 @@ describe('MF-7: notifications and notices', () => {
     expect((await bm.post(MF('/notices'), { title: { bn: ' ' }, body: { bn: 'x' } })).status).toBe(400);
     expect((await fsA.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' } })).status).toBe(403);
     expect((await fsA.post(MF('/notifications/read'), {})).status).toBe(400);
+  });
+});
+
+describe('A27: notices for the office (priority, expiry, audience, counts, user audience)', () => {
+  const userIdOf = async (code: string) => (await sa.get(MF('/users?limit=100'))).body.items.find((u: { employeeCode: string }) => u.employeeCode === code).id as string;
+  it('create carries priority, expiresAt, createdBy, audience and counts; default priority is normal', async () => {
+    const plain = await bm.post(MF('/notices'), { title: { bn: 'সাধারণ' }, body: { bn: 'বার্তা' } });
+    expect(plain.status).toBe(201);
+    expect(plain.body.priority).toBe('normal');
+    expect(plain.body.audience.kind).toBe('branch');
+    const r = await bm.post(MF('/notices'), { title: { bn: 'জরুরি' }, body: { bn: 'এখনই' }, priority: 'urgent', expiresAt: '2026-11-20T04:00:00Z', roles: ['mf_field_staff'] });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ priority: 'urgent', expiresAt: '2026-11-20T04:00:00.000Z', audience: { kind: 'branch', roles: ['mf_field_staff'] }, ackCount: 0, expired: false });
+    expect(r.body.createdBy.id).toBeTruthy();
+    expect(r.body.createdBy.name.bn).toBe('BMA');
+    expect(r.body.recipientCount).toBeGreaterThan(0);
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, priority: 'loud' })).status).toBe(400);
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, expiresAt: '2026-11-01T00:00:00Z' })).status).toBe(400);
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, expiresAt: 'not a date' })).status).toBe(400);
+  });
+  it('a notice to specific users reaches only them; unknown, inactive or out-of-scope ids are VALIDATION_FAILED', async () => {
+    const fs = await userIdOf('FSA');
+    const other = await sa.post(MF('/users'), { name: { bn: 'FSB' }, phone: '01700000391', role: 'mf_field_staff', branchIds: [branchB], employeeCode: 'FSB' });
+    const outsider = other.body.user.id as string;
+    const ok = await bm.post(MF('/notices'), { title: { bn: 'ব্যক্তিগত' }, body: { bn: 'শুধু তোমার' }, userIds: [fs] });
+    expect(ok.status).toBe(201);
+    expect(ok.body).toMatchObject({ audience: { kind: 'users', userIds: [fs] }, recipientCount: 1 });
+    expect((await fsA.get(MF('/notices'))).body.items.map((n: { id: string }) => n.id)).toContain(ok.body.id);
+    for (const ids of [['000000000000000000000000'], ['nope'], [fs, outsider]]) {
+      const r = await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, userIds: ids });
+      expect(r.status).toBe(400);
+      expect(r.body.code).toBe('VALIDATION_FAILED');
+    }
+    const off = (await sa.post(MF('/users'), { name: { bn: 'FSC' }, phone: '01700000392', role: 'mf_field_staff', branchIds: [branchA], employeeCode: 'FSC' })).body.user.id as string;
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, userIds: [off] })).status).toBe(201);
+    await sa.post(MF(`/users/${off}/deactivate`), { reason: 'test off' });
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, userIds: [off] })).status).toBe(400);
+    expect((await bm.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' }, userIds: [fs], roles: ['mf_field_staff'] })).status).toBe(400);
+  });
+  it('the office list shows what I sent and my branch scope; staff only their own; counts and recipients follow acks', async () => {
+    const r = await bm.post(MF('/notices'), { title: { bn: 'গণনা' }, body: { bn: 'পড়ুন' }, requireAck: true, roles: ['mf_field_staff'] });
+    const bmId = r.body.createdBy.id as string;
+    // someone else's notice in the same branch scope, and one in the other branch that I must not see
+    const bySa = await sa.post(MF('/notices'), { title: { bn: 'প্রধান' }, body: { bn: 'অফিস' }, branchIds: [branchA], roles: ['mf_viewer'] });
+    const elsewhere = await sa.post(MF('/notices'), { title: { bn: 'অন্য শাখা' }, body: { bn: 'B' }, branchIds: [branchB], roles: ['mf_field_staff'] });
+    await fsA.post(MF(`/notices/${r.body.id}/ack`), {});
+    const office = (await bm.get(MF('/notices'))).body.items as { id: string; ackCount: number; recipientCount: number; createdBy: { id: string }; audience: { kind: string } }[];
+    const mineRow = office.find((n) => n.id === r.body.id)!;
+    expect(mineRow).toMatchObject({ ackCount: 1, createdBy: { id: bmId } });
+    expect(mineRow.recipientCount).toBeGreaterThanOrEqual(1);
+    expect(office.map((n) => n.id)).toContain(bySa.body.id);
+    expect(office.map((n) => n.id)).not.toContain(elsewhere.body.id);
+    expect((await sa.get(MF('/notices'))).body.items.map((n: { id: string }) => n.id)).toEqual(expect.arrayContaining([r.body.id, elsewhere.body.id]));
+    // field staff: only theirs, without office fields
+    const staff = (await fsA.get(MF('/notices'))).body.items as Record<string, unknown>[];
+    expect(staff.map((n) => n.id)).toContain(r.body.id);
+    expect(staff.map((n) => n.id)).not.toContain(bySa.body.id);
+    expect(staff.every((n) => n.createdBy === undefined && n.recipientCount === undefined)).toBe(true);
+    const rec = (await bm.get(MF(`/notices/${r.body.id}/recipients`))).body.items as { userId: string; name: { bn: string }; role: string; readAt: string | null }[];
+    const fsRow = rec.find((x) => x.name.bn === 'FSA')!;
+    expect(fsRow).toMatchObject({ role: 'mf_field_staff', readAt: '2026-11-15T04:00:00.000Z' });
+    expect(rec.filter((x) => x.readAt === null).length).toBe(rec.length - 1);
+    // a manager of branch A cannot read the recipients of a branch B notice
+    expect((await bm.get(MF(`/notices/${elsewhere.body.id}/recipients`))).status).toBe(404);
+  });
+  it('an expired notice stops reaching phones (list, bootstrap, feed) but stays in the office list; sync carries priority and expiresAt', async () => {
+    const r = await bm.post(MF('/notices'), { title: { bn: 'মেয়াদ' }, body: { bn: 'শেষ হবে' }, priority: 'important', expiresAt: '2026-11-16T04:00:00Z', roles: ['mf_field_staff'] });
+    const bootstrap = async () => {
+      let cursor: string | undefined;
+      for (let i = 0; i < 30; i++) {
+        const page = (await fsA.get(MF('/sync/bootstrap' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')))).body;
+        const hit = page.items.find((x: { entity: string; id: string }) => x.entity === 'notice' && x.id === r.body.id);
+        if (hit) return hit.data as Record<string, unknown>;
+        if (page.done) break;
+        cursor = page.nextCursor;
+      }
+      return null;
+    };
+    expect(await bootstrap()).toMatchObject({ priority: 'important', expiresAt: '2026-11-16T04:00:00.000Z' });
+    // time passes: move the expiry into the past (a day of clock would also expire the test tokens)
+    await mfConn().collection('mf_notices').updateOne({ _id: new mongoose.Types.ObjectId(r.body.id) }, { $set: { expiresAt: new Date('2026-11-15T03:00:00Z') } });
+    {
+      expect(await bootstrap()).toBeNull();
+      expect((await fsA.get(MF('/notices'))).body.items.map((n: { id: string }) => n.id)).not.toContain(r.body.id);
+      const row = (await bm.get(MF('/notices'))).body.items.find((n: { id: string }) => n.id === r.body.id);
+      expect(row).toMatchObject({ expired: true, priority: 'important' });
+      const ack = await fsA.post(MF('/sync/push'), { mutations: [{ mutationId: randomUUID(), entity: 'notice_ack', op: 'create', payload: { noticeId: r.body.id }, clientTime: '2026-11-17T04:00:00Z' }] });
+      expect(ack.status).toBe(200);
+      const pull = (await fsA.get(MF('/sync/pull?cursor=0'))).body;
+      const ch = pull.changes.filter((c: { entity: string; id: string }) => c.entity === 'notice' && c.id === r.body.id);
+      expect(ch.length).toBeGreaterThan(0);
+      expect(ch.every((c: { op: string }) => c.op === 'delete')).toBe(true);
+    }
   });
 });
