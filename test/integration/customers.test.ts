@@ -564,7 +564,7 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
   });
 
   it('offline phones add numbers with the sync mutation customer_phone', async () => {
-    const fs = await as(t, '01700000001');
+    const fs = await as(t, '01700000003');
     const id = ids['100245']!;
     const mutation = { mutationId: randomUUID(), entity: 'customer_phone', op: 'create', payload: { customerId: id, phones: [{ number: '01612000001', label: 'shop' }] } };
     const r = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
@@ -607,12 +607,12 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
     const fs = await as(t, '01700000001');
     const id = ids['100245']!;
     const mutation = { mutationId: randomUUID(), entity: 'customer_phone_edit', op: 'create', payload: { customerId: id, oldNumber: '01713000002', newNumber: '01713000005' } };
-    const r = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
+    const r = await fs.post('/sync/push', { deviceId: 'dev-01700000001', mutations: [mutation] });
     expect(r.body.results[0]).toMatchObject({ result: 'applied', entityId: id });
     const phones = (await fs.get(`/customers/${id}`)).body.phones as string[];
     expect(phones).toContain('01713000005');
     expect(phones).not.toContain('01713000002');
-    const replay = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
+    const replay = await fs.post('/sync/push', { deviceId: 'dev-01700000001', mutations: [mutation] });
     expect(replay.body.results[0].result).toBe('replayed');
   });
 
@@ -639,7 +639,8 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
     expect((await fs.post(`/customers/${ids['100247']}/phones`, body)).status).toBe(404); // another staff member's customer (assigned-only rule)
     expect((await fs.post(`/customers/${ids['200301']}/phones`, body)).status).toBe(404); // branch B
     expect((await fs.post('/customers/not-an-id/phones', body)).status).toBe(404);
-    expect((await fs.delete(`/customers/${ids['200301']}/phones/01712000009`)).status).toBe(404);
+    expect((await fs.delete(`/customers/${ids['200301']}/phones/01712000009`)).status).toBe(403); // field staff may add, not remove
+    expect((await (await as(t, '01700000001')).delete('/customers/not-an-id/phones/01712000009')).status).toBe(404);
     expect((await t.app.inject({ method: 'POST', url: `/api/v1/customers/${ids['100245']}/phones`, payload: body })).statusCode).toBe(401);
     expect((await t.app.inject({ method: 'DELETE', url: `/api/v1/customers/${ids['100245']}/phones/01612000001` })).statusCode).toBe(401);
   });
