@@ -7,7 +7,7 @@ import { recordAudit } from './audit.js';
 import { raise, resolveByKey } from './inbox.js';
 import { authenticate, roleOf, type MfActor } from './auth.js';
 import { iso } from './loan-view.js';
-import { MfAttEvent, MfLocPoint, MfSession, MfTrackBeat, MfTrackIncident, MfTrackState, MfTrackToken, MfUser } from './models.js';
+import { MfAttEvent, MfBranch, MfCollection, MfCustomer, MfLocPoint, MfSession, MfVisit, MfTrackBeat, MfTrackIncident, MfTrackState, MfTrackToken, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
 
@@ -98,8 +98,13 @@ const scopeUsers = async (a: MfActor, branchId?: string) => {
 };
 
 /** Latest point of every user who is on duty now (FR-MF-174). */
+const FRESH_MS = 5 * 60_000;
+const LOST_MS = 30 * 60_000;
+/** What the live map needs about each person on duty: where, how old, battery, break, mock, and the day so far (same fields as Howlader's board). */
 export async function latest(actor: MfActor, branchId?: string) {
   const now = ctx().clock.now();
+  const today = businessDate(now);
+  const branches = new Map((await MfBranch().find({}, { code: 1 }).lean()).map((x) => [String(x._id), x.code as string]));
   const items = [];
   for (const u of await scopeUsers(actor, branchId)) {
     const uid = String(u._id);
@@ -107,7 +112,19 @@ export async function latest(actor: MfActor, branchId?: string) {
     if (!(await onDutyAt(uid, b, now))) continue;
     const p = await MfLocPoint().findOne({ userId: uid }).sort({ t: -1 }).lean();
     const beat = await MfTrackBeat().findOne({ userId: uid }).lean();
-    items.push({ userId: uid, name: { bn: u.name?.bn ?? '', ...(u.name?.en ? { en: u.name.en } : {}) }, employeeCode: u.employeeCode ?? '', ...(p ? { lat: p.lat, lng: p.lng, accuracyM: p.acc, at: iso(p.t), ageSec: Math.round((now.getTime() - (p.t as Date).getTime()) / 1000), battery: p.bat ?? (beat?.data as { bat?: number } | undefined)?.bat ?? null } : { at: null }) });
+    const lastEv = await MfAttEvent().findOne({ userId: uid, businessDate: today }).sort({ at: -1 }).lean();
+    const [todayVisits, cols] = await Promise.all([
+      MfVisit().countDocuments({ userId: uid, businessDate: today }),
+      MfCollection().aggregate([{ $match: { collectorId: uid, businessDate: today, counted: true } }, { $group: { _id: null, sum: { $sum: '$amountPoisha' } } }]),
+    ]);
+    const age = p ? now.getTime() - (p.t as Date).getTime() : null;
+    items.push({
+      userId: uid, name: { bn: u.name?.bn ?? '', ...(u.name?.en ? { en: u.name.en } : {}) }, employeeCode: u.employeeCode ?? '', branchCode: branches.get(b) ?? null,
+      ...(p
+        ? { lat: p.lat, lng: p.lng, accuracyM: p.acc, at: iso(p.t), recordedAt: iso(p.t), ageSec: Math.round((age as number) / 1000), freshness: (age as number) <= FRESH_MS ? 'fresh' : (age as number) <= LOST_MS ? 'stale' : 'lost', mock: !!p.mock, activity: p.act ?? 'unknown', battery: p.bat ?? (beat?.data as { bat?: number } | undefined)?.bat ?? null }
+        : { at: null, freshness: 'lost', mock: false, battery: null }),
+      onBreak: lastEv?.type === 'break_start', todayVisits, todayCollectedPoisha: (cols[0]?.sum as number | undefined) ?? 0,
+    });
   }
   return { items };
 }
@@ -122,6 +139,52 @@ export async function route(actor: MfActor, q: { userId?: string; date?: string 
   const from = new Date(`${date}T00:00:00+06:00`), to = new Date(from.getTime() + 86400_000);
   const pts = await MfLocPoint().find({ userId, t: { $gte: from, $lt: to } }).sort({ t: 1 }).limit(5000).lean();
   return { userId, date, points: pts.map((p) => ({ t: iso(p.t), lat: p.lat, lng: p.lng, acc: p.acc })) };
+}
+
+const R = 6371000;
+const rad = (d: number) => (d * Math.PI) / 180;
+const dist = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
+  const dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+};
+const STOP_RADIUS_M = 40;
+const STOP_MIN_MS = 5 * 60_000;
+
+/** One staff member's day: a track thinned for the map, where they stopped (with the member there, if any), gaps and a summary (FR-MF-171). */
+export async function history(actor: MfActor, q: { userId?: string; date?: string }) {
+  const r = await route(actor, q);
+  const pts = r.points.map((p) => ({ t: new Date(p.t as string), lat: p.lat as number, lng: p.lng as number }));
+  let distanceM = 0;
+  for (let i = 1; i < pts.length; i++) distanceM += dist(pts[i - 1]!, pts[i]!);
+  // stops: a run of points inside STOP_RADIUS_M of the run's first point lasting STOP_MIN_MS or more
+  const stops: { start: string; end: string; dwellMin: number; lat: number; lng: number; customerId: string | null; customerName: string | null; distanceToPinM: number | null }[] = [];
+  let i = 0;
+  while (i < pts.length) {
+    let j = i;
+    while (j + 1 < pts.length && dist(pts[i]!, pts[j + 1]!) <= STOP_RADIUS_M) j++;
+    const span = pts[j]!.t.getTime() - pts[i]!.t.getTime();
+    if (j > i && span >= STOP_MIN_MS) {
+      const run = pts.slice(i, j + 1);
+      const lat = run.reduce((s, x) => s + x.lat, 0) / run.length, lng = run.reduce((s, x) => s + x.lng, 0) / run.length;
+      let near: { id: string; name: string; d: number } | null = null;
+      try {
+        const c = await MfCustomer().findOne({ location: { $near: { $geometry: { type: 'Point', coordinates: [lng, lat] }, $maxDistance: 60 } } }).lean();
+        if (c) near = { id: String(c._id), name: ((c.name as { bn?: string } | undefined)?.bn ?? ''), d: Math.round(dist({ lat, lng }, { lat: c.location.coordinates[1], lng: c.location.coordinates[0] })) };
+      } catch { /* no geo index in this environment: the stop simply has no member */ }
+      stops.push({ start: pts[i]!.t.toISOString(), end: pts[j]!.t.toISOString(), dwellMin: Math.round(span / 60_000), lat, lng, customerId: near?.id ?? null, customerName: near?.name ?? null, distanceToPinM: near?.d ?? null });
+      i = j + 1;
+    } else i++;
+  }
+  const g = await gaps(actor, q);
+  const track = pts.filter((_, k) => k % Math.max(1, Math.ceil(pts.length / 800)) === 0 || k === pts.length - 1).map((p) => ({ t: p.t.toISOString(), lat: p.lat, lng: p.lng }));
+  const stoppedMin = stops.reduce((s, x) => s + x.dwellMin, 0);
+  const firstT = pts[0]?.t.getTime(), lastT = pts[pts.length - 1]?.t.getTime();
+  const totalMin = firstT && lastT ? Math.round((lastT - firstT) / 60_000) : 0;
+  return {
+    userId: r.userId, date: r.date, track, stops, gaps: g.gaps,
+    summary: { distanceKm: Math.round(distanceM / 100) / 10, movingMin: Math.max(0, totalMin - stoppedMin), stoppedMin, stopsCount: stops.length, customerStops: stops.filter((x) => x.customerId).length, gapsMin: g.gaps.reduce((s, x) => s + x.minutes, 0), mockPoints: 0 },
+  };
 }
 
 /** Silent gaps longer than `mf.tracking.silentAlertMin` while on duty (FR-MF-173). */
