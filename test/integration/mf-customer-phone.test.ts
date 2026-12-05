@@ -8,7 +8,6 @@ let t: TestApp;
 const PW = 'Mf-Test-Pass-1';
 const MF = (p: string) => `/api/v1/mf${p}`;
 let sa: ReturnType<typeof client>;
-let bm: ReturnType<typeof client>;
 let fsA: ReturnType<typeof client>;
 let branchA = '';
 const login = async (phone: string, password = PW, deviceId?: string) => {
@@ -50,7 +49,7 @@ beforeAll(async () => {
     return client(t.app, (await login(phone, 'Mf-Staff-Pass-9', dev)).json().accessToken);
   };
   fsA = await mk('01700000301', 'mf_field_staff', [branchA], 'FSA');
-  bm = await mk('01700000303', 'mf_branch_manager', [branchA], 'BMA');
+  await mk('01700000303', 'mf_branch_manager', [branchA], 'BMA');
   await sa.put(MF('/feature-flags/mf.module.customers'), { enabled: true, reason: 'test' });
   await sa.put(MF('/feature-flags/mf.module.collections'), { enabled: true, reason: 'test' });
 });
