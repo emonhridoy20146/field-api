@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — my month report (A9l, FR-MF-205; no contract change)
+- `GET /mf/reports/me?month=` now also answers visits, promises kept, present days and late days next to receipts, money collected and promises made (the staff self-view in the app).
 ### Added — Ashar Alo inbox producers (roadmap A9k, FR-MF-208; no contract change)
 - The tracking watchdog raises an inbox item for each new `gps_off` / `tracking_lost` incident (one per user, kind and day) and closes it when the issue clears; the nightly promise evaluation raises one for each broken promise. Not yet: loan balance mismatch, failed sync.
 ### Added — Ashar Alo report exports (roadmap A9j, FR-MF-206; no contract change)

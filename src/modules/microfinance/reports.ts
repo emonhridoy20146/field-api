@@ -2,7 +2,8 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { businessDate } from '../../core/time/index.js';
 import type { MfActor } from './auth.js';
-import { MfBranch, MfCollection, MfLoan, MfPinProposal, MfPromise, MfUser } from './models.js';
+import { month as myAttendanceMonth } from './attendance.js';
+import { MfBranch, MfCollection, MfLoan, MfPinProposal, MfPromise, MfUser, MfVisit } from './models.js';
 import { loanView } from './loan-view.js';
 import { hasAllBranches } from './rbac.js';
 
@@ -131,13 +132,18 @@ export async function ageing(actor: MfActor, q: { branchId?: string }) {
   return { rows: out, totals: { loans: loans.length, outstandingPoisha: out.reduce((x, r) => x + r.outstandingPoisha, 0), arrearsPoisha: out.reduce((x, r) => x + r.arrearsPoisha, 0) } };
 }
 
-/** FR-MF-208: my own month: receipts and money collected, promises made. */
+/** FR-MF-205: my own month: collected, visits, promises made and kept, present and late days. */
 export async function myMonth(actor: MfActor, q: { month?: string }) {
   const { from, to } = monthRange(q.month ?? '');
-  const [cols, proms] = await Promise.all([
+  const [cols, visits, proms, days] = await Promise.all([
     MfCollection().find({ collectorId: actor.id, counted: true, businessDate: { $gte: from, $lte: to } }, { amountPoisha: 1 }).lean() as unknown as Promise<Amt[]>,
-    MfPromise().countDocuments({ userId: actor.id, promisedDate: { $gte: from, $lte: to } }),
+    MfVisit().countDocuments({ userId: actor.id, businessDate: { $gte: from, $lte: to } }),
+    (MfPromise().find({ userId: actor.id, promisedDate: { $gte: from, $lte: to } }, { status: 1 }).lean() as unknown as Promise<{ status: string }[]>),
+    myAttendanceMonth(actor, q.month!).then((m) => m.items as { status: string; late?: boolean }[]),
   ]);
-  const row = { receipts: cols.length, collectedPoisha: sum(cols), promises: proms };
+  const row = {
+    receipts: cols.length, collectedPoisha: sum(cols), visits, promises: proms.length, promisesKept: proms.filter((x) => x.status === 'kept').length,
+    presentDays: days.filter((d) => ['present', 'late', 'half_day'].includes(d.status)).length, lateDays: days.filter((d) => d.late).length,
+  };
   return { month: q.month, rows: [row], totals: row };
 }
