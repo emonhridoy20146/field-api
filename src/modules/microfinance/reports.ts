@@ -8,14 +8,16 @@ import { MfBranch, MfCollection, MfCustomer, MfHoliday, MfInboxItem, MfLeave, Mf
 import { status as trackingStatus } from './location.js';
 import { loanView } from './loan-view.js';
 import { hasAllBranches, permissionSet } from './rbac.js';
+import { isSamityRestricted, samityLimit } from './samity-scope.js';
+import { inboxScope } from './inbox.js';
 
 /** FR-MF-200…208. Branch scope only (reports are office numbers); money is poisha integers; everything is counted from the same rows the lists show. */
 const branchScope = (actor: MfActor, branchId?: string): Record<string, unknown> => {
   if (branchId) {
     if (!hasAllBranches(actor.role) && !actor.branchIds.includes(branchId)) throw new AppError('NOT_FOUND');
-    return { branchId };
+    return { branchId, ...samityLimit(actor) };
   }
-  return hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } };
+  return hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds }, ...samityLimit(actor) };
 };
 type Amt = { amountPoisha?: number; businessDate?: string; collectorId?: string; method?: string };
 const sum = (rows: Amt[]) => rows.reduce((s, r) => s + (r.amountPoisha ?? 0), 0);
@@ -103,7 +105,8 @@ export async function portfolioTrend(actor: MfActor, q: { from?: string; to?: st
   if (from > to) throw new AppError('VALIDATION_FAILED', { details: { from: 'after to' } });
   if (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime() > 400 * 86400_000) throw new AppError('VALIDATION_FAILED', { details: { range: 'at most 400 days' } });
   const scope = branchScope(actor, q.branchId);
-  const rows = await MfPortfolioSnapshot().find({ ...scope, date: { $gte: from, $lte: to } }, { date: 1, outstandingPoisha: 1, arrearsPoisha: 1, activeLoans: 1, membersInArrears: 1 }).lean();
+  // stored nightly numbers are per branch and cannot be split by samity: a samity-limited user gets today's live numbers only
+  const rows = isSamityRestricted(actor) ? [] : await MfPortfolioSnapshot().find({ ...scope, date: { $gte: from, $lte: to } }, { date: 1, outstandingPoisha: 1, arrearsPoisha: 1, activeLoans: 1, membersInArrears: 1 }).lean();
   const by = new Map<string, Stat>();
   const add = (date: string, v: Partial<Stat>) => {
     const r = by.get(date) ?? { outstandingPoisha: 0, arrearsPoisha: 0, activeLoans: 0, membersInArrears: 0 };
@@ -191,7 +194,7 @@ export async function overview(actor: MfActor, q: { branchId?: string }) {
   if (perms.has('mf.attendance.manage')) pending.leave = await MfLeave().countDocuments({ ...(q.branchId ? { branchId: q.branchId } : hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } }), status: 'pending' });
   if (perms.has('mf.inbox.view')) {
     const now = ctx().clock.now();
-    pending.inbox = await MfInboxItem().countDocuments({ ...f, $or: [{ status: 'open' }, { status: 'snoozed', snoozedUntil: { $lte: now } }] });
+    pending.inbox = await MfInboxItem().countDocuments({ $and: [inboxScope(actor), ...(q.branchId ? [{ branchId: q.branchId }] : []), { $or: [{ status: 'open' }, { status: 'snoozed', snoozedUntil: { $lte: now } }] }] });
   }
   if (perms.has('mf.pin.approve')) pending.pins = pinsWaiting;
   if (perms.has('mf.collection.view')) pending.conflicts = conflicts;

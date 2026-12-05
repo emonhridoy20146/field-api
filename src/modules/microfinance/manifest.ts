@@ -119,6 +119,18 @@ const mfPortfolioIndexes: Migration = {
   },
 };
 
+/** FR-MF-230: samities (unique code per branch) and the samity copies on members and their data. */
+const mfSamityIndexes: Migration = {
+  id: '20261205-0003-mf-samities',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_samities').createIndex({ branchId: 1, code: 1 }, { unique: true });
+    await d.collection('mf_users').createIndex({ samityIds: 1 });
+    await d.collection('mf_customers').createIndex({ branchId: 1, samityId: 1 });
+    for (const c of ['mf_loans', 'mf_collections', 'mf_promises', 'mf_visits', 'mf_pin_proposals', 'mf_notes']) await d.collection(c).createIndex({ samityId: 1, branchId: 1 });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -142,7 +154,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPromiseLifecycle, mfPinIndexes, mfAttIndexes, mfLocIndexes, mfPortfolioIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPromiseLifecycle, mfPinIndexes, mfAttIndexes, mfLocIndexes, mfPortfolioIndexes, mfSamityIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [

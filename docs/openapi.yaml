@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.76.0
+  version: 1.77.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -4548,6 +4548,129 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /mf/samities:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfSamities
+      summary: List samities (clusters) in scope
+      description: 'Permission: `mf.samity.view`. Branch scope applies; a user limited to some samities gets only those. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/BranchId'
+      - name: active
+        in: query
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        description: Matches the code or the name (Bangla or English)
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MfSamity'
+                  nextCursor:
+                    type:
+                    - string
+                    - 'null'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+    post:
+      tags:
+      - mf-admin
+      operationId: mfSamityCreate
+      summary: Create a samity in a branch (409 SAMITY_CODE_TAKEN)
+      description: 'Permission: `mf.samity.manage`. Branch outside the caller scope: 403 FORBIDDEN (BRANCH_OUT_OF_SCOPE); unknown or inactive branch: 400. Audited. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfSamityCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSamity'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+  /mf/samities/{id}:
+    get:
+      tags:
+      - mf-admin
+      operationId: mfSamityGet
+      summary: Get a samity
+      description: 'Permission: `mf.samity.view`. A samity outside the caller scope is 404. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSamity'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+    patch:
+      tags:
+      - mf-admin
+      operationId: mfSamityPatch
+      summary: Rename, change the note, deactivate or reactivate a samity
+      description: 'Permission: `mf.samity.manage`. `code` and `branchId` cannot be changed (400). Deactivating stops new members from joining; existing members and staff access stay. Audited. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfSamityPatch'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfSamity'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '412':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /mf/settings:
     get:
       tags:
@@ -4885,12 +5008,17 @@ paths:
       tags:
       - mf-customers
       operationId: mfCustomers
-      summary: List customers in scope with filters
+      summary: List customers in scope with filters (several samities, none = no samity)
       description: 'Permission: `mf.customer.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/BranchId'
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
+      - name: samityId
+        in: query
+        description: Samity id(s), comma separated; `none` = members without a samity. `q` also matches the samity code.
+        schema:
+          type: string
       - name: status
         in: query
         schema:
@@ -11251,6 +11379,89 @@ components:
       - dueToday
       - onTrack
       - paidOff
+    MfSamityRef:
+      type: object
+      properties:
+        id:
+          type: string
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+      required:
+      - id
+      - code
+      - name
+    MfSamity:
+      type: object
+      description: A samity (cluster) of a branch. `code` is unique inside the branch and never changes.
+      properties:
+        id:
+          type: string
+        branchId:
+          type: string
+        branch:
+          $ref: '#/components/schemas/MfBranchRef'
+        code:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        note:
+          type: string
+        active:
+          type: boolean
+          description: An inactive samity takes no new members; existing members and staff access stay.
+        memberCount:
+          type: integer
+          description: Members of the samity that are not closed
+        userCount:
+          type: integer
+          description: Active staff explicitly limited to it (staff without a limit are not counted)
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - branchId
+      - branch
+      - code
+      - name
+      - active
+      - memberCount
+      - userCount
+      - version
+      - createdAt
+    MfSamityCreate:
+      type: object
+      properties:
+        branchId:
+          type: string
+        code:
+          type: string
+          description: 2 to 12 letters, digits or hyphens (stored upper case); unique inside the branch (409 SAMITY_CODE_TAKEN)
+        name:
+          $ref: '#/components/schemas/MfName'
+        note:
+          type: string
+      required:
+      - branchId
+      - code
+      - name
+    MfSamityPatch:
+      type: object
+      description: Only these fields; `code` and `branchId` cannot change (400).
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/MfName'
+        note:
+          type:
+          - string
+          - 'null'
+        active:
+          type: boolean
     MfCustomerListItem:
       type: object
       properties:
@@ -11262,6 +11473,15 @@ components:
           type: string
         branch:
           $ref: '#/components/schemas/MfBranchRef'
+        samityId:
+          type:
+          - string
+          - 'null'
+        samity:
+          description: The member's samity (cluster); null when none
+          oneOf:
+          - $ref: '#/components/schemas/MfSamityRef'
+          - type: 'null'
         name:
           $ref: '#/components/schemas/MfName'
         fatherName:
@@ -11683,6 +11903,11 @@ components:
       properties:
         branchId:
           type: string
+        samityId:
+          type:
+          - string
+          - 'null'
+          description: Optional. Must be an active samity of `branchId` inside the caller's samity limit (else 400). Required (400) when `mf.customers.samityRequired` is on and the branch has an active samity, and always for a caller limited to some samities.
         name:
           $ref: '#/components/schemas/MfName'
         fatherName:
@@ -11948,6 +12173,11 @@ components:
           - mf_branch_manager
           - mf_field_staff
           - mf_viewer
+        samityIds:
+          type: array
+          items:
+            type: string
+          description: Samities the user is limited to (empty = no limit)
         branches:
           type: array
           items:
@@ -12103,6 +12333,11 @@ components:
           type: array
           items:
             type: string
+        samityIds:
+          type: array
+          items:
+            type: string
+          description: Samities (clusters) this person is limited to; empty = no limit (every samity of their branches). Each must belong to one of their branches (400 VALIDATION_FAILED otherwise). Taking a branch away drops its samities. All-branch roles (super admin, area manager) carry none (the list is stored and returned empty).
         employeeCode:
           type: string
         active:
@@ -12162,6 +12397,11 @@ components:
           type: array
           items:
             type: string
+        samityIds:
+          type: array
+          items:
+            type: string
+          description: Samities (clusters) this person is limited to; empty = no limit (every samity of their branches). Each must belong to one of their branches (400 VALIDATION_FAILED otherwise). Taking a branch away drops its samities. All-branch roles (super admin, area manager) carry none (the list is stored and returned empty).
         employeeCode:
           type: string
         shiftId:
@@ -12198,6 +12438,11 @@ components:
           type: array
           items:
             type: string
+        samityIds:
+          type: array
+          items:
+            type: string
+          description: Samities (clusters) this person is limited to; empty = no limit (every samity of their branches). Each must belong to one of their branches (400 VALIDATION_FAILED otherwise). Taking a branch away drops its samities. All-branch roles (super admin, area manager) carry none (the list is stored and returned empty).
         employeeCode:
           type: string
         shiftId:
@@ -12626,6 +12871,11 @@ components:
           type: string
         note:
           type: string
+        samityId:
+          type:
+          - string
+          - 'null'
+          description: Move the member to another samity of the same branch (null = none; refused for a limited caller and when `mf.customers.samityRequired` applies). Copies on the member's loans, collections, promises, visits, pin proposals and notes follow; the audit and history keep the old and new samity (name and code).
         reason:
           type: string
           description: Required for name, father name and NID changes
@@ -13809,6 +14059,7 @@ components:
       - notice
       - notification
       - branch
+      - samity
       - staff
       - shift
       - holiday

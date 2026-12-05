@@ -9,6 +9,7 @@ import { distanceM } from './collections.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { iso } from './loan-view.js';
 import { MfBranch, MfCustomer, MfNote, MfUser, MfVisit } from './models.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
 import { ownsMedia } from './media.js';
@@ -16,7 +17,7 @@ import { ownsMedia } from './media.js';
 /** FR-MF-100..106. Visits and notes are idempotent by `clientId` (= the sync mutationId); a repeat returns the stored row. */
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
-const inScope = (a: MfActor, branchId: string) => hasAllBranches(a.role) || a.branchIds.includes(branchId);
+const inScope = (a: MfActor, branchId: string, samityId?: string | null) => (hasAllBranches(a.role) || a.branchIds.includes(branchId)) && samityAllows(a, samityId);
 
 export interface GeoIn { lat: number; lng: number; accuracyM: number; mock: boolean; at: string; provider?: string }
 export interface VisitIn { clientId: string; customerId: string; outcome?: string; note?: string; checkInAt?: string; checkOutAt?: string; geo?: GeoIn }
@@ -59,7 +60,7 @@ export async function recordVisit(actor: MfActor, b: VisitIn): Promise<{ visit: 
     return { visit: existing, replayed: true };
   }
   const cust = await MfCustomer().findById(b.customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   const outcomes = (await settingValue<string[]>('mf.visits.outcomes', cust.branchId)) ?? ['other'];
   const outcome = b.outcome ?? 'other';
   if (!outcomes.includes(outcome)) throw bad('outcome', 'not an allowed outcome');
@@ -79,7 +80,7 @@ export async function recordVisit(actor: MfActor, b: VisitIn): Promise<{ visit: 
   const sameDay = await MfVisit().exists({ customerId: b.customerId, userId: actor.id, businessDate: businessDate(checkInAt) });
   if (sameDay) flags.push('same_day_repeat'); // a warning, never blocking (FR-MF-100)
   const doc = await MfVisit().create({
-    clientId: b.clientId, payloadHash: hash, customerId: b.customerId, branchId: cust.branchId, userId: actor.id, outcome, note: b.note, geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined,
+    clientId: b.clientId, payloadHash: hash, customerId: b.customerId, branchId: cust.branchId, samityId: cust.samityId ?? null, userId: actor.id, outcome, note: b.note, geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined,
     distanceToPinM: distance, flags, checkInAt, checkOutAt: b.checkOutAt ? new Date(b.checkOutAt) : undefined, businessDate: businessDate(checkInAt), receivedAt: now, photos: [],
   });
   await recordAudit({ actorId: actor.id, action: 'mf.visit.recorded', entity: 'visit', entityId: String(doc._id), after: { customerId: b.customerId, outcome, flags } });
@@ -104,7 +105,7 @@ export async function linkVisitPhotos(actor: MfActor, visitClientId: string, med
 /** Check-out by the visit's id or its clientId (the phone only knows the clientId until the first answer). */
 export async function checkoutVisit(actor: MfActor, idOrClient: string, checkOutAt?: string) {
   const v = (await MfVisit().findOne({ clientId: idOrClient })) ?? (/^[0-9a-f]{24}$/i.test(idOrClient) ? await MfVisit().findById(idOrClient) : null);
-  if (!v || (v.userId !== actor.id && !inScope(actor, v.branchId))) throw new AppError('NOT_FOUND');
+  if (!v || (v.userId !== actor.id && !inScope(actor, v.branchId, v.samityId))) throw new AppError('NOT_FOUND');
   if (v.userId !== actor.id) throw new AppError('FORBIDDEN', { permission: 'mf.visit.record' });
   if (!v.checkOutAt) {
     v.checkOutAt = checkOutAt ? new Date(checkOutAt) : ctx().clock.now();
@@ -117,14 +118,14 @@ export async function checkoutVisit(actor: MfActor, idOrClient: string, checkOut
 
 export async function getVisit(actor: MfActor, id: string) {
   const v = await MfVisit().findById(id);
-  if (!v || (v.userId !== actor.id && !inScope(actor, v.branchId))) throw new AppError('NOT_FOUND');
+  if (!v || (v.userId !== actor.id && !inScope(actor, v.branchId, v.samityId))) throw new AppError('NOT_FOUND');
   return visitDto(v);
 }
 
 function visitFilter(actor: MfActor, q: Record<string, string | undefined>) {
   const f: Record<string, unknown> = {};
   if (actor.role === 'mf_field_staff') f.userId = actor.id;
-  else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   if (q.branchId) f.branchId = hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
   if (q.userId && actor.role !== 'mf_field_staff') f.userId = q.userId;
   if (q.customerId) f.customerId = q.customerId;
@@ -168,11 +169,11 @@ export async function addNote(actor: MfActor, customerId: string, b: { clientId:
     return { note: existing, replayed: true };
   }
   const cust = await MfCustomer().findById(customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   const text = (b.text ?? '').trim();
   if (!text || text.length > 1000) throw bad('text', '1 to 1000 characters');
   const now = ctx().clock.now();
-  const note = await MfNote().create({ clientId: b.clientId, customerId, branchId: cust.branchId, category: b.category || 'general', text, createdBy: actor.id, createdAt: now, updatedAt: now });
+  const note = await MfNote().create({ clientId: b.clientId, customerId, branchId: cust.branchId, samityId: cust.samityId ?? null, category: b.category || 'general', text, createdBy: actor.id, createdAt: now, updatedAt: now });
   await recordMfChange({ entity: 'note', entityId: String(note._id), op: 'upsert', branchId: cust.branchId, fanoutBranchId: undefined, userIds: [actor.id] });
   await fanoutUpsert('note', String(note._id), cust.branchId);
   return { note, replayed: false };
@@ -181,7 +182,7 @@ export async function addNote(actor: MfActor, customerId: string, b: { clientId:
 /** The author may change a note for 15 minutes (FR-MF-104). */
 export async function patchNote(actor: MfActor, id: string, b: { category?: string; text?: string }) {
   const n = await MfNote().findById(id);
-  if (!n || !inScope(actor, n.branchId)) throw new AppError('NOT_FOUND');
+  if (!n || !inScope(actor, n.branchId, n.samityId)) throw new AppError('NOT_FOUND');
   if (n.createdBy !== actor.id) throw new AppError('FORBIDDEN', { permission: 'mf.note.create' });
   if (ctx().clock.now().getTime() - n.createdAt.getTime() > 15 * 60_000) throw new AppError('BUSINESS_RULE', { reason: 'EDIT_WINDOW_OVER' });
   if (b.text !== undefined) { if (!b.text.trim() || b.text.length > 1000) throw bad('text', '1 to 1000 characters'); n.text = b.text.trim(); }
@@ -194,7 +195,7 @@ export async function patchNote(actor: MfActor, id: string, b: { category?: stri
 
 export async function listNotes(actor: MfActor, customerId: string, limit = 20, cursor?: string) {
   const cust = await MfCustomer().findById(customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   const rows = await MfNote().find({ customerId, ...(cursor ? { _id: { $lt: cursor } } : {}) }).sort({ _id: -1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
   return { items: await Promise.all(page.map((n) => noteDto(n))), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null };

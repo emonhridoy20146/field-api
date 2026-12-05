@@ -12,12 +12,18 @@ export const MfUser = () =>
       {
         name: text, phone: { type: String, required: true }, username: String, role: { type: String, required: true },
         branchIds: [String], employeeCode: String, passwordHash: String, mustChangePassword: { type: Boolean, default: true },
-        active: { type: Boolean, default: true }, linkedFosUserId: { type: String, default: null }, shiftId: { type: String, default: null }, weeklyOffDays: { type: Schema.Types.Mixed, default: null }, locale: { type: String, default: 'bn' },
+        active: { type: Boolean, default: true }, linkedFosUserId: { type: String, default: null }, shiftId: { type: String, default: null }, weeklyOffDays: { type: Schema.Types.Mixed, default: null }, samityIds: { type: [String], default: [] }, locale: { type: String, default: 'bn' },
         failedLogins: { type: Number, default: 0 }, lockedUntil: { type: Date, default: null }, lastLoginAt: Date,
         createdAt: Date, updatedAt: Date, version: { type: Number, default: 1 },
       },
       opts('mf_users'),
     ),
+  );
+/** A samity (cluster) of a branch (FR-MF-230): members and staff access are grouped by it. `code` is unique inside the branch and never changes. */
+export const MfSamity = () =>
+  mfModel(
+    'MfSamity',
+    new Schema({ branchId: { type: String, required: true }, code: { type: String, required: true }, name: text, note: String, active: { type: Boolean, default: true }, createdBy: String, version: { type: Number, default: 1 }, createdAt: Date, updatedAt: Date }, opts('mf_samities')),
   );
 export const MfSession = () =>
   mfModel(
@@ -65,7 +71,7 @@ export const MfCustomer = () =>
     'MfCustomer',
     new Schema(
       {
-        branchId: String, code: String, memberNo: String, name: text, fatherName: String, motherName: String, phone: String,
+        branchId: String, samityId: { type: String, default: null }, code: String, memberNo: String, name: text, fatherName: String, motherName: String, phone: String,
         phones: [{ number: String, label: String, of: String, addedBy: String, addedAt: Date }],
         address: { line: String, village: String, union: String, upazila: String, district: String },
         nid: String, nidLast4: String, nidHash: String,
@@ -84,7 +90,7 @@ export const MfLoan = () =>
     'MfLoan',
     new Schema(
       {
-        customerId: String, branchId: String, loanNo: String, bookLoanNo: String, openingReceivablePoisha: Number, receivableAsOf: String,
+        customerId: String, branchId: String, samityId: { type: String, default: null }, loanNo: String, bookLoanNo: String, openingReceivablePoisha: Number, receivableAsOf: String,
         principalPoisha: Number, takenOn: String, maturityDate: String, plan: Schema.Types.Mixed,
         adjustmentsPoisha: { type: Number, default: 0 }, paidPoisha: { type: Number, default: 0 }, outstandingPoisha: Number, lastCollectionAt: Date,
         status: { type: String, default: 'active' }, statusReason: String, statusBy: String, statusAt: Date, writtenOffPoisha: { type: Number, default: 0 },
@@ -103,7 +109,7 @@ export const MfCollection = () =>
     'MfCollection',
     new Schema(
       {
-        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, collectorId: String,
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, samityId: { type: String, default: null }, collectorId: String,
         amountPoisha: Number, method: String, transactionRef: String, payerName: String, note: String, receiptNo: { type: String, unique: true, sparse: true }, physicalReceiptNo: String,
         geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, geoUnavailableReason: String, photoMediaId: String, visitClientId: String,
         recordedAt: Date, deviceTime: Date, receivedAt: Date, businessDate: String, status: String, counted: Boolean, flags: [String], outstandingAfterPoisha: Number,
@@ -121,7 +127,7 @@ export const MfVisit = () =>
     'MfVisit',
     new Schema(
       {
-        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, userId: String, outcome: String, note: String,
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, samityId: { type: String, default: null }, userId: String, outcome: String, note: String,
         geo: { lat: Number, lng: Number, accuracyM: Number, mock: Boolean, provider: String, at: Date }, distanceToPinM: Number, flags: [String],
         checkInAt: Date, checkOutAt: Date, businessDate: String, receivedAt: Date, photos: [{ mediaId: String }],
       },
@@ -131,7 +137,7 @@ export const MfVisit = () =>
 export const MfNote = () =>
   mfModel(
     'MfNote',
-    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, category: String, text: String, createdBy: String, createdAt: Date, updatedAt: Date }, opts('mf_notes')),
+    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, samityId: { type: String, default: null }, category: String, text: String, createdBy: String, createdAt: Date, updatedAt: Date }, opts('mf_notes')),
   );
 
 export const MfPromise = () =>
@@ -139,7 +145,7 @@ export const MfPromise = () =>
     'MfPromise',
     new Schema(
       {
-        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, userId: String,
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, loanId: String, branchId: String, samityId: { type: String, default: null }, userId: String,
         promisedDate: String, promisedAmountPoisha: Number, note: String, status: { type: String, default: 'open' }, followUpOf: String, attempt: { type: Number, default: 1 },
         paidTowardPoisha: { type: Number, default: 0 }, createdAt: Date, evaluatedAt: Date, cancelReason: String,
         // FR-MF-124..128: chain, close and resolve details
@@ -156,7 +162,7 @@ export const MfPinProposal = () =>
     'MfPinProposal',
     new Schema(
       {
-        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, proposedBy: String, method: String, lat: Number, lng: Number,
+        clientId: { type: String, required: true, unique: true }, payloadHash: String, customerId: String, branchId: String, samityId: { type: String, default: null }, proposedBy: String, method: String, lat: Number, lng: Number,
         accuracyM: Number, mock: Boolean, note: String, photoMediaId: String, currentLat: Number, currentLng: Number, distanceM: Number, status: { type: String, default: 'pending' },
         decidedBy: String, decidedAt: Date, reason: String, direct: Boolean, createdAt: Date,
       },
@@ -166,7 +172,7 @@ export const MfPinProposal = () =>
 export const MfContactAttempt = () =>
   mfModel(
     'MfContactAttempt',
-    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, userId: String, channel: String, outcome: String, target: String, phoneIndex: Number, durationSec: Number, note: String, at: Date, receivedAt: Date }, opts('mf_contact_attempts')),
+    new Schema({ clientId: { type: String, required: true, unique: true }, customerId: String, branchId: String, samityId: { type: String, default: null }, userId: String, channel: String, outcome: String, target: String, phoneIndex: Number, durationSec: Number, note: String, at: Date, receivedAt: Date }, opts('mf_contact_attempts')),
   );
 
 export const MfMedia = () =>
@@ -213,7 +219,7 @@ export const MfNotice = () =>
   mfModel('MfNotice', new Schema({ title: Schema.Types.Mixed, body: Schema.Types.Mixed, branchIds: [String], roles: [String], userIds: [String], priority: { type: String, default: 'normal' }, expiresAt: { type: Date, default: null }, requireAck: { type: Boolean, default: false }, recipientIds: [String], acks: [{ userId: String, at: Date }], createdBy: String, createdAt: Date }, opts('mf_notices')));
 
 export const MfInboxItem = () =>
-  mfModel('MfInboxItem', new Schema({ type: String, severity: String, status: { type: String, default: 'open' }, title: String, link: String, branchId: String, dedupeKey: String, snoozedUntil: Date, resolvedBy: String, resolvedAt: Date, createdAt: Date }, opts('mf_inbox')));
+  mfModel('MfInboxItem', new Schema({ type: String, severity: String, status: { type: String, default: 'open' }, title: String, link: String, branchId: String, samityId: { type: String, default: null }, dedupeKey: String, snoozedUntil: Date, resolvedBy: String, resolvedAt: Date, createdAt: Date }, opts('mf_inbox')));
 
 export const MfPushToken = () =>
   mfModel('MfPushToken', new Schema({ userId: String, deviceId: String, fcmToken: String, updatedAt: Date }, opts('mf_push_tokens')));

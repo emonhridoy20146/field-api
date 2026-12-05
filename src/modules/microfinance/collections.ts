@@ -12,6 +12,7 @@ import { iso } from './loan-view.js';
 import { raise } from './inbox.js';
 import { MfBranch, MfCollection, MfCounter, MfCustomer, MfLoan, MfReceiptBlock, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 import { settingValue } from './settings.js';
 import { refreshCustomer } from './customer-cache.js';
 
@@ -99,7 +100,7 @@ export async function recordCollection(actor: MfActor, b: CollectionInput): Prom
   const now = ctx().clock.now();
 
   const cust = await MfCustomer().findById(b.customerId);
-  const inScope = !!cust && (hasAllBranches(actor.role) || actor.branchIds.includes(cust.branchId));
+  const inScope = !!cust && (hasAllBranches(actor.role) || actor.branchIds.includes(cust.branchId)) && samityAllows(actor, cust.samityId);
   let loan: MfDoc | null = null;
   let conflictCode: string | null = null;
   if (!cust || !inScope) conflictCode = 'NOT_IN_SCOPE_AT_RECORD_TIME';
@@ -140,7 +141,7 @@ export async function recordCollection(actor: MfActor, b: CollectionInput): Prom
   let doc: MfDoc;
   try {
     doc = await MfCollection().create({
-      clientId: b.clientId, payloadHash: hash, customerId: b.customerId, loanId: loan ? String(loan._id) : (b.loanId ?? null), branchId, collectorId: actor.id,
+      clientId: b.clientId, payloadHash: hash, customerId: b.customerId, loanId: loan ? String(loan._id) : (b.loanId ?? null), branchId, samityId: cust?.samityId ?? null, collectorId: actor.id,
       amountPoisha: b.amountPoisha, method: b.method, transactionRef: b.transactionRef, payerName: b.payerName, note: b.note, receiptNo: b.receiptNo, physicalReceiptNo: b.physicalReceiptNo,
       geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined, geoUnavailableReason: b.geoUnavailableReason, photoMediaId: b.photoMediaId, visitClientId: b.visitClientId,
       recordedAt, deviceTime, receivedAt: now, businessDate: bizDate, status: conflictCode ? 'conflict' : 'received', counted: !conflictCode, flags, outstandingAfterPoisha: outstandingAfter,
@@ -156,7 +157,7 @@ export async function recordCollection(actor: MfActor, b: CollectionInput): Prom
   if (!conflictCode) await onCollectionChanged(doc.loanId);
   if (cust) await refreshCustomer(String(cust._id));
   await fanout(doc);
-  if (conflictCode) await raise({ type: 'mf.collection.conflict', severity: 'warning', title: 'Collection conflict: ' + conflictCode, link: '/mf/collections/conflicts', branchId, dedupeKey: 'conflict:' + String(doc._id) });
+  if (conflictCode) await raise({ type: 'mf.collection.conflict', severity: 'warning', title: 'Collection conflict: ' + conflictCode, link: '/mf/collections/conflicts', branchId, samityId: cust?.samityId ?? null, dedupeKey: 'conflict:' + String(doc._id) });
   return { collection: doc, replayed: false, ...(conflictCode ? { conflict: { code: conflictCode } } : {}) };
 }
 
@@ -164,7 +165,7 @@ async function scopedCollection(actor: MfActor, id: string): Promise<MfDoc> {
   const c = await MfCollection().findById(id);
   if (!c) throw new AppError('NOT_FOUND');
   const own = c.collectorId === actor.id;
-  if (!own && !hasAllBranches(actor.role) && !actor.branchIds.includes(c.branchId)) throw new AppError('NOT_FOUND');
+  if (!own && ((!hasAllBranches(actor.role) && !actor.branchIds.includes(c.branchId)) || !samityAllows(actor, c.samityId))) throw new AppError('NOT_FOUND');
   return c;
 }
 export async function getCollection(actor: MfActor, id: string) { return collectionDto(await scopedCollection(actor, id)); }
@@ -172,7 +173,7 @@ export async function getCollection(actor: MfActor, id: string) { return collect
 export async function listCollections(actor: MfActor, q: Record<string, string | undefined>, limit: number) {
   const f: Record<string, unknown> = {};
   if (actor.role === 'mf_field_staff') f.collectorId = actor.id;
-  else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   if (q.branchId) f.branchId = q.branchId;
   if (q.collectorId && actor.role !== 'mf_field_staff') f.collectorId = q.collectorId;
   for (const k of ['method', 'status', 'customerId', 'loanId'] as const) if (q[k]) f[k] = q[k];
@@ -182,7 +183,7 @@ export async function listCollections(actor: MfActor, q: Record<string, string |
   const text = (q.q ?? '').trim().slice(0, 100);
   if (text) {
     const rx = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const custs = await MfCustomer().find({ ...(hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } }), $or: [{ 'name.bn': rx }, { 'name.en': rx }, { code: rx }, { memberNo: rx }] }, { _id: 1 }).limit(1000).lean();
+    const custs = await MfCustomer().find({ ...(hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } }), ...samityLimit(actor), $or: [{ 'name.bn': rx }, { 'name.en': rx }, { code: rx }, { memberNo: rx }] }, { _id: 1 }).limit(1000).lean();
     f.$or = [{ customerId: { $in: custs.map((c) => String(c._id)) } }, { receiptNo: rx }, { physicalReceiptNo: rx }];
   }
   const rows = await MfCollection().find({ ...f, ...(q.cursor ? { _id: { $lt: q.cursor } } : {}) }).sort({ _id: -1 }).limit(limit + 1).lean();
@@ -200,7 +201,7 @@ export async function listCollections(actor: MfActor, q: Record<string, string |
 
 export async function listConflicts(actor: MfActor, limit: number, cursor?: string) {
   const f: Record<string, unknown> = { status: 'conflict' };
-  if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   const rows = await MfCollection().find({ ...f, ...(cursor ? { _id: { $lt: cursor } } : {}) }).sort({ _id: -1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
   return { items: await Promise.all(page.map((c) => collectionDto(c))), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null };

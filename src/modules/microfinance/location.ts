@@ -41,7 +41,7 @@ export async function authenticateTracking(req: FastifyRequest): Promise<MfActor
   const u = await MfUser().findById(t.userId).lean();
   if (!s || s.revokedAt || !u || !u.active) throw new AppError('UNAUTHENTICATED');
   const actor: MfActor = {
-    id: String(u._id), role: roleOf(u.role as string), branchIds: (u.branchIds ?? []) as string[], name: { bn: u.name?.bn ?? undefined, en: u.name?.en ?? undefined }, employeeCode: u.employeeCode ?? '',
+    id: String(u._id), role: roleOf(u.role as string), branchIds: (u.branchIds ?? []) as string[], samityIds: ((u.samityIds ?? []) as string[]), name: { bn: u.name?.bn ?? undefined, en: u.name?.en ?? undefined }, employeeCode: u.employeeCode ?? '',
     sessionId: String(s._id), deviceId: s.deviceId ?? null, mustChangePassword: false, locale: u.locale === 'en' ? 'en' : 'bn', linkedFosUserId: u.linkedFosUserId ?? null,
   };
   req.mfActor = actor;

@@ -9,13 +9,14 @@ import { setLocation } from './customers.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { iso } from './loan-view.js';
 import { MfBranch, MfContactAttempt, MfCustomer, MfPinProposal, MfUser } from './models.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 import { hasAllBranches, permissionSet } from './rbac.js';
 import { settingValue } from './settings.js';
 
 /** FR-MF-140..142 pin proposals and FR-MF-105 contact attempts. */
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
-const inScope = (a: MfActor, branchId: string) => hasAllBranches(a.role) || a.branchIds.includes(branchId);
+const inScope = (a: MfActor, branchId: string, samityId?: string | null) => (hasAllBranches(a.role) || a.branchIds.includes(branchId)) && samityAllows(a, samityId);
 const ref = async (id?: string | null) => {
   if (!id) return undefined;
   const u = await MfUser().findById(id).lean();
@@ -53,7 +54,7 @@ export async function proposePin(actor: MfActor, customerId: string, b: PinIn): 
     return { proposal: existing, applied: existing.status === 'approved', direct: !!existing.direct, replayed: true };
   }
   const cust = await MfCustomer().findById(customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   if (b.mock) throw bad('mock', 'a mock location cannot be proposed');
   const maxAcc = (await settingValue<number>('mf.customers.pinMaxAccuracyM', cust.branchId)) ?? 30;
   if (b.method === 'gps' && (b.accuracyM ?? Infinity) > maxAcc) throw bad('accuracyM', `GPS accuracy must be ${maxAcc} m or better`);
@@ -64,7 +65,7 @@ export async function proposePin(actor: MfActor, customerId: string, b: PinIn): 
   const applyNow = approver || !hasPin;
   if (!applyNow) for (const old of await MfPinProposal().find({ customerId, status: 'pending' })) { old.status = 'superseded'; await old.save(); await changed(old); }
   const doc = await MfPinProposal().create({
-    clientId: b.clientId, payloadHash: hash, customerId, branchId: cust.branchId, proposedBy: actor.id, method: b.method, lat: b.lat, lng: b.lng, accuracyM: b.accuracyM, mock: false, note: b.note,
+    clientId: b.clientId, payloadHash: hash, customerId, branchId: cust.branchId, samityId: cust.samityId ?? null, proposedBy: actor.id, method: b.method, lat: b.lat, lng: b.lng, accuracyM: b.accuracyM, mock: false, note: b.note,
     photoMediaId: b.photoMediaId, currentLat: cur?.lat, currentLng: cur?.lng, distanceM: cur ? Math.round(distanceM(cur, { lat: b.lat, lng: b.lng })) : undefined,
     status: applyNow ? 'approved' : 'pending', direct: approver, decidedBy: applyNow ? actor.id : undefined, decidedAt: applyNow ? now : undefined, createdAt: now,
   });
@@ -76,7 +77,7 @@ export async function proposePin(actor: MfActor, customerId: string, b: PinIn): 
 
 export async function decidePin(actor: MfActor, id: string, b: { decision: 'approve' | 'reject'; reason?: string }) {
   const p = await MfPinProposal().findById(id);
-  if (!p || !inScope(actor, p.branchId)) throw new AppError('NOT_FOUND');
+  if (!p || !inScope(actor, p.branchId, p.samityId)) throw new AppError('NOT_FOUND');
   if (p.status !== 'pending') throw new AppError('BUSINESS_RULE', { reason: 'NOT_PENDING' });
   if (b.decision === 'reject' && (b.reason ?? '').trim().length < 5) throw bad('reason', 'at least 5 characters');
   p.status = b.decision === 'approve' ? 'approved' : 'rejected';
@@ -91,7 +92,7 @@ export async function decidePin(actor: MfActor, id: string, b: { decision: 'appr
 export async function listPins(actor: MfActor, q: { status?: string; branchId?: string; userId?: string; q?: string }, mine = false) {
   const f: Record<string, unknown> = {};
   if (mine) f.proposedBy = actor.id;
-  else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   if (q.branchId) f.branchId = mine || hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
   if (q.userId && !mine) f.proposedBy = q.userId;
   // counts per status for the chips, before the status filter
@@ -115,8 +116,8 @@ export async function recordContact(actor: MfActor, b: ContactIn) {
   const existing = await MfContactAttempt().findOne({ clientId: b.clientId });
   if (existing) return { id: String(existing._id), replayed: true };
   const cust = await MfCustomer().findById(b.customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   if (!['call', 'sms', 'whatsapp'].includes(b.channel)) throw bad('channel', 'unknown channel');
-  const doc = await MfContactAttempt().create({ ...b, durationSec: b.durationSec ?? undefined, at: new Date(b.at), branchId: cust.branchId, userId: actor.id, receivedAt: ctx().clock.now() });
+  const doc = await MfContactAttempt().create({ ...b, durationSec: b.durationSec ?? undefined, at: new Date(b.at), branchId: cust.branchId, samityId: cust.samityId ?? null, userId: actor.id, receivedAt: ctx().clock.now() });
   return { id: String(doc._id), replayed: false };
 }

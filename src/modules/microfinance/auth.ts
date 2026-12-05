@@ -18,6 +18,8 @@ export interface MfActor {
   id: string;
   role: MfRole;
   branchIds: string[];
+  /** Samities the user is limited to (FR-MF-230); empty = no samity limit. Always empty for all-branch roles. */
+  samityIds: string[];
   name: { bn?: string; en?: string };
   employeeCode: string;
   sessionId: string;
@@ -47,7 +49,7 @@ export async function authenticate(req: FastifyRequest): Promise<MfActor> {
   const s = await MfSession().findById(claims.sid).lean();
   if (!u || !u.active || !s || s.revokedAt || (s.expiresAt as Date) <= ctx().clock.now()) throw new AppError('UNAUTHENTICATED');
   const actor: MfActor = {
-    id: String(u._id), role: roleOf(u.role as string), branchIds: (u.branchIds ?? []) as string[],
+    id: String(u._id), role: roleOf(u.role as string), branchIds: (u.branchIds ?? []) as string[], samityIds: hasAllBranches(roleOf(u.role as string)) ? [] : ((u.samityIds ?? []) as string[]),
     name: { bn: u.name?.bn ?? undefined, en: u.name?.en ?? undefined }, employeeCode: u.employeeCode ?? '', sessionId: String(s._id),
     deviceId: s.deviceId ?? null, mustChangePassword: !!u.mustChangePassword, locale: u.locale === 'en' ? 'en' : 'bn', linkedFosUserId: u.linkedFosUserId ?? null,
   };
@@ -84,6 +86,7 @@ export async function meOf(a: { id: string; role: MfRole; branchIds: string[] })
   return {
     id: String(u._id), name: { bn: u.name?.bn ?? '', en: u.name?.en ?? undefined }, role: a.role,
     branches: branches.map((b) => ({ id: String(b._id), code: b.code, name: { bn: b.name?.bn ?? '', en: b.name?.en ?? undefined } })),
+    samityIds: all ? [] : ((u.samityIds ?? []) as string[]),
     homeBranchId: a.branchIds[0] ?? (all ? String(branches[0]?._id ?? '') : ''), permissions: [...(await permissionSet(a))].sort(), flags: await flagsFor(a.branchIds[0] ?? null),
     attendanceRequired: a.role === 'mf_field_staff', mustChangePassword: !!u.mustChangePassword, locale: u.locale === 'en' ? 'en' : 'bn', digits: 'bn' as const, linkedFos: !!u.linkedFosUserId,
   };

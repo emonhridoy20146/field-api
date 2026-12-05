@@ -7,6 +7,7 @@ import type { MfDoc } from './db.js';
 import { MfAdjustmentRow, MfBranch, MfCounter, MfCustomer, MfLoan } from './models.js';
 import { iso, loanDto, loanView, today } from './loan-view.js';
 import { hasAllBranches } from './rbac.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 import { settingValue } from './settings.js';
 import { refreshCustomer } from './customer-cache.js';
 
@@ -60,7 +61,7 @@ export async function insertLoan(actor: MfActor, customer: MfDoc, b: Omit<LoanCr
   const loanNo = await nextLoanNo(String(customer.branchId), branch!.code as string);
   const now = ctx().clock.now();
   const loan = await MfLoan().create({
-    customerId: String(customer._id), branchId: customer.branchId, loanNo, bookLoanNo: b.bookLoanNo, openingReceivablePoisha: b.openingReceivablePoisha,
+    customerId: String(customer._id), branchId: customer.branchId, samityId: customer.samityId ?? null, loanNo, bookLoanNo: b.bookLoanNo, openingReceivablePoisha: b.openingReceivablePoisha,
     receivableAsOf: b.receivableAsOf ?? t, principalPoisha: b.principalPoisha, takenOn: b.takenOn, maturityDate: b.maturityDate, plan: resolvePlan(b.plan, b.takenOn, b.maturityDate), adjustmentsPoisha: 0, paidPoisha: 0,
     outstandingPoisha: b.openingReceivablePoisha, status: 'active', note: b.note, createdBy: actor.id, createdAt: now, updatedAt: now,
   });
@@ -70,12 +71,12 @@ export async function insertLoan(actor: MfActor, customer: MfDoc, b: Omit<LoanCr
 
 async function scopedLoan(actor: MfActor, id: string): Promise<MfDoc> {
   const l = await MfLoan().findById(id);
-  if (!l || (!hasAllBranches(actor.role) && !actor.branchIds.includes(l.branchId))) throw new AppError('NOT_FOUND');
+  if (!l || (!hasAllBranches(actor.role) && !actor.branchIds.includes(l.branchId)) || !samityAllows(actor, l.samityId)) throw new AppError('NOT_FOUND');
   return l;
 }
 
 export async function listLoans(actor: MfActor, q: Record<string, string | undefined>, limit: number) {
-  const f: Record<string, unknown> = hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } };
+  const f: Record<string, unknown> = hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds }, ...samityLimit(actor) };
   if (q.branchId) {
     if (!hasAllBranches(actor.role) && !actor.branchIds.includes(q.branchId)) return { items: [], nextCursor: null };
     f.branchId = q.branchId;
@@ -105,7 +106,7 @@ export async function getLoan(actor: MfActor, id: string) {
 
 export async function createLoan(actor: MfActor, b: LoanCreate) {
   const c = await MfCustomer().findById(b.customerId);
-  if (!c || (!hasAllBranches(actor.role) && !actor.branchIds.includes(c.branchId))) throw new AppError('NOT_FOUND');
+  if (!c || (!hasAllBranches(actor.role) && !actor.branchIds.includes(c.branchId)) || !samityAllows(actor, c.samityId)) throw new AppError('NOT_FOUND');
   if (c.status === 'closed') throw new AppError('INVALID_STATE', { reason: 'CUSTOMER_CLOSED' });
   const loan = await insertLoan(actor, c.toObject(), b);
   await refreshCustomer(String(c._id));

@@ -23,6 +23,7 @@ export type ErrorCode =
   | 'LOAN_NOT_ACTIVE'
   | 'BRANCH_CODE_LOCKED'
   | 'BRANCH_IN_USE'
+  | 'SAMITY_CODE_TAKEN'
   | 'NID_DUPLICATE'
   | 'BUSINESS_RULE'
   | 'ACCOUNT_LOCKED'
@@ -51,6 +52,7 @@ const titles: Record<ErrorCode, { en: string; bn: string }> = {
   PAYLOAD_TOO_LARGE: { en: 'Payload too large', bn: 'ডেটা অনেক বড়' },
   NID_DUPLICATE: { en: 'NID already used by another customer', bn: 'এই NID অন্য গ্রাহকের আছে' },
   BRANCH_IN_USE: { en: 'Branch still has active users or loans', bn: 'শাখায় সক্রিয় ব্যবহারকারী বা ঋণ আছে' },
+  SAMITY_CODE_TAKEN: { en: 'This samity code is already used in the branch', bn: 'এই সমিতির কোড শাখায় আগে ব্যবহার হয়েছে' },
   BRANCH_CODE_LOCKED: { en: 'Branch code is already used in numbers and cannot change', bn: 'শাখার কোড আর বদলানো যাবে না' },
   LOAN_NOT_ACTIVE: { en: 'The loan is not active', bn: 'ঋণটি সক্রিয় নয়' },
   ACTIVE_LOAN_LIMIT: { en: 'Too many active loans for this customer', bn: 'গ্রাহকের সক্রিয় ঋণের সীমা পার হয়েছে' },
@@ -88,6 +90,7 @@ const defaultStatus: Record<ErrorCode, number> = {
   LOAN_NOT_ACTIVE: 409,
   BRANCH_CODE_LOCKED: 409,
   BRANCH_IN_USE: 409,
+  SAMITY_CODE_TAKEN: 409,
   NID_DUPLICATE: 409,
   BUSINESS_RULE: 422,
   ACCOUNT_LOCKED: 423,

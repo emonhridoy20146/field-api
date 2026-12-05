@@ -9,13 +9,14 @@ import type { MfDoc } from './db.js';
 import { refreshCustomer } from './customer-cache.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { MfBranch, MfCollection, MfCustomer, MfLoan, MfPromise, MfUser } from './models.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
 
 /** FR-MF-120..124: promise to pay, one open per loan, follow-ups, nightly evaluation. */
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
-const inScope = (a: MfActor, branchId: string) => hasAllBranches(a.role) || a.branchIds.includes(branchId);
+const inScope = (a: MfActor, branchId: string, samityId?: string | null) => (hasAllBranches(a.role) || a.branchIds.includes(branchId)) && samityAllows(a, samityId);
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * 86400_000).toISOString().slice(0, 10);
 
 export interface PromiseIn {
@@ -120,7 +121,7 @@ export async function createPromise(actor: MfActor, b: PromiseIn): Promise<{ pro
     return { promise: existing, replayed: true };
   }
   const cust = await MfCustomer().findById(b.customerId);
-  if (!cust || !inScope(actor, cust.branchId)) throw new AppError('NOT_FOUND');
+  if (!cust || !inScope(actor, cust.branchId, cust.samityId)) throw new AppError('NOT_FOUND');
   const loan = b.loanId ? await MfLoan().findOne({ _id: b.loanId, customerId: b.customerId }) : null;
   if (!loan) throw bad('loanId', 'a loan of this customer is required');
   if (loan.status !== 'active') throw new AppError('LOAN_NOT_ACTIVE');
@@ -150,7 +151,7 @@ export async function createPromise(actor: MfActor, b: PromiseIn): Promise<{ pro
     await recordMfChange({ entity: 'promise', entityId: String(old._id), op: 'upsert', branchId: old.branchId, fanoutBranchId: undefined, userIds: [old.userId] });
   }
   const doc = await MfPromise().create({
-    clientId: b.clientId, payloadHash: hash, customerId: b.customerId, loanId: String(loan._id), branchId: cust.branchId, userId: actor.id, promisedDate: b.promisedDate,
+    clientId: b.clientId, payloadHash: hash, customerId: b.customerId, loanId: String(loan._id), branchId: cust.branchId, samityId: cust.samityId ?? null, userId: actor.id, promisedDate: b.promisedDate,
     promisedAmountPoisha: b.promisedAmountPoisha, note: b.note, followUpOf: followUpId, chainRootId, attempt, createdAt: now, geo: b.geo ? { ...b.geo, at: new Date(b.geo.at) } : undefined,
   });
   if (!doc.chainRootId) { doc.chainRootId = String(doc._id); await doc.save(); }
@@ -165,7 +166,7 @@ export async function createPromise(actor: MfActor, b: PromiseIn): Promise<{ pro
 /** A staff member sees and changes only their own promises; managers those of their branches. */
 async function scoped(actor: MfActor, id: string, own: boolean): Promise<MfDoc> {
   const p = /^[0-9a-f]{24}$/i.test(id) ? await MfPromise().findById(id) : id ? await MfPromise().findOne({ clientId: id }) : null; // a phone may know it by its clientId
-  if (!p || !inScope(actor, p.branchId)) throw new AppError('NOT_FOUND');
+  if (!p || !inScope(actor, p.branchId, p.samityId)) throw new AppError('NOT_FOUND');
   if (own && actor.role === 'mf_field_staff' && p.userId !== actor.id) throw new AppError('NOT_FOUND');
   return p;
 }
@@ -214,7 +215,7 @@ const rx = (s: string) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), '
 async function baseFilter(actor: MfActor, q: Q): Promise<Record<string, unknown>> {
   const f: Record<string, unknown> = {};
   if (actor.role === 'mf_field_staff') f.userId = actor.id;
-  else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   if (q.branchId) f.branchId = hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
   if (q.userId && actor.role !== 'mf_field_staff') f.userId = q.userId;
   if (q.customerId) f.customerId = q.customerId;
@@ -309,7 +310,7 @@ async function rejudge(p: MfDoc, system: boolean): Promise<string | null> {
   await p.save();
   if (next !== was) {
     await recordAudit({ actorId: system ? 'system' : null, action: next === 'broken' ? 'mf.promise.broken' : 'mf.promise.kept', entity: 'promise', entityId: String(p._id), after: { status: next, paidTowardPoisha: paid } });
-    if (next === 'broken') await raise({ type: 'mf.promise.broken', severity: 'warning', title: 'Broken promise', link: '/mf/promises?status=broken', branchId: p.branchId, dedupeKey: `promise:${String(p._id)}` });
+    if (next === 'broken') await raise({ type: 'mf.promise.broken', severity: 'warning', title: 'Broken promise', link: '/mf/promises?status=broken', branchId: p.branchId, samityId: p.samityId ?? null, dedupeKey: `promise:${String(p._id)}` });
     else if (was === 'broken') { await resolveByKey(`promise:${String(p._id)}`); await resolveByKey(`promise-nfu:${String(p._id)}`); }
   }
   await changed(p);
@@ -342,7 +343,7 @@ export async function followUpAlerts(): Promise<number> {
     const days = (await settingValue<number>('mf.promises.followUpAlertDays', p.branchId)) ?? 2;
     const closed = businessDate(p.closedAt ?? p.evaluatedAt ?? p.createdAt);
     if (diffDays(closed, t) < Math.max(0, days)) continue;
-    await raise({ type: 'mf.promise.no_follow_up', severity: 'warning', title: 'Broken promise without a follow-up', link: '/mf/promises?noFollowUp=true', branchId: p.branchId, dedupeKey: `promise-nfu:${String(p._id)}` });
+    await raise({ type: 'mf.promise.no_follow_up', severity: 'warning', title: 'Broken promise without a follow-up', link: '/mf/promises?noFollowUp=true', branchId: p.branchId, samityId: p.samityId ?? null, dedupeKey: `promise-nfu:${String(p._id)}` });
     p.noFollowUpAlertedAt = ctx().clock.now();
     await p.save();
     n += 1;

@@ -11,3 +11,5 @@ export async function recordMfChange(c: Omit<ChangeInput, 'userIds'> & { userIds
 export const fanoutUpsert = (entity: string, entityId: string, branchId: string) => recordMfChange({ entity, entityId, op: 'upsert', branchId, fanoutBranchId: branchId });
 export const fanoutDelete = (entity: string, entityId: string, branchId: string) => recordMfChange({ entity, entityId, op: 'delete', branchId, fanoutBranchId: branchId, reason: 'scope' });
 
+/** Many changes in one counter step (a scope change touches many rows). */
+export const recordMfChanges = (list: (Omit<ChangeInput, 'userIds'> & { userIds?: string[] })[]) => recordChanges(list.map((c) => ({ userIds: [], ...c })), undefined, target());

@@ -12,6 +12,7 @@ import * as S from './settings.js';
 import { MfAuditRow } from './models.js';
 import { describeAudit } from './audit.js';
 import * as CU from './customers.js';
+import * as SM from './samities.js';
 import * as LO from './loans.js';
 import * as SY from './sync.js';
 import * as CO from './collections.js';
@@ -131,7 +132,7 @@ export function mfRoutes(app: FastifyInstance) {
   });
 
   // ---- users
-  const userBody = z.object({ name: nameZ, phone: z.string().min(6), username: z.string().min(3).max(40).optional(), role: z.enum(MF_ROLES), branchIds: z.array(z.string()).min(1), employeeCode: z.string().min(1).max(40), shiftId: z.string().nullable().optional(), weeklyOffDays: z.array(z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'])).nullable().optional() });
+  const userBody = z.object({ name: nameZ, phone: z.string().min(6), username: z.string().min(3).max(40).optional(), role: z.enum(MF_ROLES), branchIds: z.array(z.string()).min(1), samityIds: z.array(z.string()).max(500).optional(), employeeCode: z.string().min(1).max(40), shiftId: z.string().nullable().optional(), weeklyOffDays: z.array(z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'])).nullable().optional() });
   add('GET', '/mf/users', perm('mf.user.view'), async (req, _r, a) => M.listUsers(a, { ...q(req), limit: limitZ(req) }));
   add('POST', '/mf/users', perm('mf.user.manage'), async (req, reply, a) => { reply.code(201); return M.createUser(a, parse(userBody, req.body)); });
   add('GET', '/mf/users/:id', perm('mf.user.view'), async (req, reply, a) => { const u = await M.getUser(a, id(req)); return u; });
@@ -162,6 +163,17 @@ export function mfRoutes(app: FastifyInstance) {
   add('PATCH', '/mf/branches/:id', perm('mf.branch.manage'), async (req, _r, a) => M.patchBranch(a, id(req), parse(branchBody.partial().extend({ active: z.boolean().optional() }), req.body), ifMatch(req)));
   add('PUT', '/mf/branches/:id/location', perm('mf.branch.manage'), async (req, _r, a) => M.setBranchLocation(a, id(req), parse(z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }), req.body)));
 
+  // ---- samities (clusters of a branch, FR-MF-230)
+  const samityBody = z.object({ branchId: z.string().min(1), code: z.string().min(2).max(12).regex(/^[A-Za-z0-9-]+$/), name: nameZ, note: z.string().max(300).optional() });
+  add('GET', '/mf/samities', perm('mf.samity.view'), async (req, _r, a) => SM.listSamities(a, q(req), limitZ(req)));
+  add('POST', '/mf/samities', perm('mf.samity.manage'), async (req, reply, a) => { const s = await SM.createSamity(a, parse(samityBody, req.body)); reply.code(201); reply.header('ETag', etag(s.version)); return s; });
+  add('GET', '/mf/samities/:id', perm('mf.samity.view'), async (req, reply, a) => { const s = await SM.getSamity(a, id(req)); reply.header('ETag', etag(s.version)); return s; });
+  add('PATCH', '/mf/samities/:id', perm('mf.samity.manage'), async (req, reply, a) => {
+    const s = await SM.patchSamity(a, id(req), parse(z.object({ name: nameZ, note: z.string().max(300).nullable(), active: z.boolean() }).partial().strict(), req.body), ifMatch(req));
+    reply.header('ETag', etag(s.version));
+    return s;
+  });
+
   // ---- settings, flags
   add('GET', '/mf/settings', 'self', async (req) => S.getSettings({ appOnly: !(await A.can(req, 'mf.settings.manage')) }));
   add('PATCH', '/mf/settings', perm('mf.settings.manage'), async (req, reply, a) => {
@@ -190,7 +202,7 @@ export function mfRoutes(app: FastifyInstance) {
   const guarZ = z.object({ name: z.string().max(200).optional(), phone: z.union([phoneZ, z.literal('')]).optional(), address: z.string().max(300).optional(), relation: z.string().max(60).optional() });
   const planZ = z.object({ instalmentAmountPoisha: z.number().int().positive(), frequency: z.enum(['daily', 'weekly', 'monthly']), firstDueDate: dateZ().optional(), weeklyDay: z.enum(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']).optional() });
   const loanZ = z.object({ openingReceivablePoisha: z.number().int().positive(), receivableAsOf: dateZ().optional(), takenOn: dateZ(), maturityDate: dateZ(), principalPoisha: z.number().int().positive().optional(), plan: planZ.optional(), bookLoanNo: z.string().max(40).optional(), note: z.string().max(500).optional() });
-  const custZ = z.object({ branchId: z.string(), name: nameZ, fatherName: z.string().max(200).optional(), motherName: z.string().max(200).optional(), phone: phoneZ, address: addrZ.optional(), nid: z.string().max(30).optional(), guarantor: guarZ.optional(), memberNo: z.string().max(40).optional(), note: z.string().max(500).optional(), assigneeId: z.string().optional(), loan: loanZ });
+  const custZ = z.object({ branchId: z.string(), samityId: z.string().nullable().optional(), name: nameZ, fatherName: z.string().max(200).optional(), motherName: z.string().max(200).optional(), phone: phoneZ, address: addrZ.optional(), nid: z.string().max(30).optional(), guarantor: guarZ.optional(), memberNo: z.string().max(40).optional(), note: z.string().max(500).optional(), assigneeId: z.string().optional(), loan: loanZ });
   const idemKey = (req: FastifyRequest) => {
     const k = req.headers['idempotency-key'];
     if (typeof k !== 'string' || k.length < 8) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'Idempotency-Key', message: 'required' }] });
@@ -216,7 +228,7 @@ export function mfRoutes(app: FastifyInstance) {
     return c;
   }, CF);
   add('PATCH', '/mf/customers/:id', perm('mf.customer.edit'), async (req, _r, a) =>
-    CU.patchCustomer(a, id(req), parse(z.object({ name: nameZ, fatherName: z.string(), motherName: z.string(), phone: phoneZ, address: addrZ, nid: z.string(), guarantor: guarZ, memberNo: z.string(), note: z.string().max(500), reason: z.string().max(500) }).partial(), req.body), ifMatch(req)), CF);
+    CU.patchCustomer(a, id(req), parse(z.object({ samityId: z.string().nullable(), name: nameZ, fatherName: z.string(), motherName: z.string(), phone: phoneZ, address: addrZ, nid: z.string(), guarantor: guarZ, memberNo: z.string(), note: z.string().max(500), reason: z.string().max(500) }).partial(), req.body), ifMatch(req)), CF);
   add('POST', '/mf/customers/:id/close', perm('mf.customer.edit'), async (req, _r, a) => CU.closeCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500), code: z.enum(['entered_by_mistake', 'left_area', 'deceased', 'other']) }), req.body)), CF);
   add('POST', '/mf/customers/:id/reopen', perm('mf.customer.edit'), async (req, _r, a) => CU.reopenCustomer(a, id(req), parse(z.object({ reason: z.string().min(5).max(500) }), req.body).reason), CF);
   add('POST', '/mf/customers/:id/transfer', perm('mf.customer.edit'), async (req, _r, a) => CU.transferCustomer(a, id(req), parse(z.object({ toBranchId: z.string(), reason: z.string().min(5).max(500) }), req.body)), CF);
