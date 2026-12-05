@@ -131,7 +131,7 @@ export function mfRoutes(app: FastifyInstance) {
   });
 
   // ---- users
-  const userBody = z.object({ name: nameZ, phone: z.string().min(6), username: z.string().min(3).max(40).optional(), role: z.enum(MF_ROLES), branchIds: z.array(z.string()).min(1), employeeCode: z.string().min(1).max(40) });
+  const userBody = z.object({ name: nameZ, phone: z.string().min(6), username: z.string().min(3).max(40).optional(), role: z.enum(MF_ROLES), branchIds: z.array(z.string()).min(1), employeeCode: z.string().min(1).max(40), shiftId: z.string().nullable().optional(), weeklyOffDays: z.array(z.enum(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'])).nullable().optional() });
   add('GET', '/mf/users', perm('mf.user.view'), async (req, _r, a) => M.listUsers(a, { ...q(req), limit: limitZ(req) }));
   add('POST', '/mf/users', perm('mf.user.manage'), async (req, reply, a) => { reply.code(201); return M.createUser(a, parse(userBody, req.body)); });
   add('GET', '/mf/users/:id', perm('mf.user.view'), async (req, reply, a) => { const u = await M.getUser(a, id(req)); return u; });

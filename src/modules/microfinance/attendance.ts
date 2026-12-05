@@ -8,7 +8,7 @@ import type { MfDoc } from './db.js';
 import { distanceM } from './collections.js';
 import { recordMfChange } from './feed.js';
 import { iso } from './loan-view.js';
-import { MfAttEvent, MfAttOverride, MfBranch, MfHoliday, MfLeave, MfUser } from './models.js';
+import { MfAttEvent, MfAttOverride, MfBranch, MfHoliday, MfLeave, MfShift, MfUser } from './models.js';
 import { hasAllBranches, permissionSet } from './rbac.js';
 import { settingValue } from './settings.js';
 
@@ -20,10 +20,26 @@ const DAYNAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const dhakaMin = (d: Date) => Math.floor(((d.getTime() + 6 * 3600_000) % 86400_000) / 60_000);
 const hm = (s: string) => { const [h, m] = s.split(':').map(Number); return (h ?? 0) * 60 + (m ?? 0); };
 
-export interface ShiftRule { start: string; end: string; weeklyOff: string[]; lateGraceMin: number; breakLimitMin: number }
-export async function shiftFor(branchId: string): Promise<ShiftRule> {
+export interface ShiftRule { start: string; end: string; weeklyOff: string[]; lateGraceMin: number; breakLimitMin: number; shiftId?: string; shiftName?: { bn?: string; en?: string } }
+export const WEEK_DAYS = DAYNAMES;
+/**
+ * The rule of one person's day: their own shift if one is set, else the branch's default shift, else the settings default.
+ * Weekly off days: their own list if set (an empty list = works every day), else the branch's, else the settings'.
+ * A shift that is switched off is ignored (falls back to the next level).
+ */
+export async function shiftFor(branchId: string, userId?: string): Promise<ShiftRule> {
   const v = (await settingValue<Partial<ShiftRule>>('mf.attendance.defaultShift', branchId)) ?? {};
-  return { start: v.start ?? '09:00', end: v.end ?? '17:00', weeklyOff: v.weeklyOff ?? ['fri'], lateGraceMin: v.lateGraceMin ?? 15, breakLimitMin: v.breakLimitMin ?? 60 };
+  const rule: ShiftRule = { start: v.start ?? '09:00', end: v.end ?? '17:00', weeklyOff: v.weeklyOff ?? ['fri'], lateGraceMin: v.lateGraceMin ?? 15, breakLimitMin: v.breakLimitMin ?? 60 };
+  const branch = branchId ? ((await MfBranch().findById(branchId).lean().catch(() => null)) as { defaultShiftId?: string; weeklyOffDays?: string[] } | null) : null;
+  const user = userId ? ((await MfUser().findById(userId, { shiftId: 1, weeklyOffDays: 1 }).lean().catch(() => null)) as { shiftId?: string | null; weeklyOffDays?: string[] | null } | null) : null;
+  if (Array.isArray(branch?.weeklyOffDays)) rule.weeklyOff = branch!.weeklyOffDays!;
+  const shiftId = user?.shiftId || branch?.defaultShiftId;
+  const shift = shiftId ? ((await MfShift().findById(shiftId).lean().catch(() => null)) as { active?: boolean; name?: { bn?: string; en?: string }; startTime?: string; endTime?: string; graceMin?: number; breakMin?: number } | null) : null;
+  if (shift && shift.active !== false && shift.startTime && shift.endTime) {
+    Object.assign(rule, { start: shift.startTime, end: shift.endTime, lateGraceMin: shift.graceMin ?? rule.lateGraceMin, breakLimitMin: shift.breakMin ?? rule.breakLimitMin, shiftId: String(shiftId), shiftName: shift.name });
+  }
+  if (Array.isArray(user?.weeklyOffDays)) rule.weeklyOff = user!.weeklyOffDays!;
+  return rule;
 }
 
 export interface EventIn { selfieMediaId?: string; clientId: string; type: string; at: string; deviceTime: string; mock: boolean; geo?: { lat: number; lng: number; accuracyM: number; mock: boolean; at: string; provider?: string }; geoUnavailableReason?: string; selfiePending?: boolean }
@@ -93,7 +109,7 @@ async function holidayOn(date: string, branchId: string): Promise<boolean> {
 
 /** The day of one user, derived from events, shift, holidays, approved leave and an override (FR-MF-162, 164). */
 export async function dayOf(userId: string, branchId: string, date: string) {
-  const shift = await shiftFor(branchId);
+  const shift = await shiftFor(branchId, userId);
   const events = await MfAttEvent().find({ userId, businessDate: date }).sort({ at: 1 }).lean();
   const override = await MfAttOverride().findOne({ userId, date }).lean();
   const leave = await MfLeave().findOne({ userId, status: 'approved', from: { $lte: date }, to: { $gte: date } }).lean();
@@ -133,7 +149,7 @@ export async function month(actor: MfActor, ym: string) {
   for (let d = 1; d <= days; d++) items.push(await dayOf(actor.id, actor.branchIds[0] ?? '', `${ym}-${String(d).padStart(2, '0')}`));
   return { items };
 }
-export async function myShift(actor: MfActor) { const s = await shiftFor(actor.branchIds[0] ?? ''); return { id: 'default', name: { bn: 'নিয়মিত শিফট', en: 'Regular shift' }, startTime: s.start, endTime: s.end, graceMin: s.lateGraceMin, breakMin: s.breakLimitMin, active: true }; }
+export async function myShift(actor: MfActor) { const s = await shiftFor(actor.branchIds[0] ?? '', actor.id); return { id: s.shiftId ?? 'default', name: s.shiftName ?? { bn: 'নিয়মিত শিফট', en: 'Regular shift' }, startTime: s.start, endTime: s.end, graceMin: s.lateGraceMin, breakMin: s.breakLimitMin, active: true }; }
 
 async function staffOf(actor: MfActor, q: { branchId?: string; userId?: string }) {
   // Attendance is only for field staff (office roles do not clock in); the days list never shows a super admin or a manager.
@@ -197,7 +213,7 @@ export async function autoClose(): Promise<number> {
     const evs = await MfAttEvent().find({ userId, businessDate: date }).sort({ at: 1 }).lean();
     const last = evs[evs.length - 1];
     if (!last || last.type === 'work_out') continue;
-    const shift = await shiftFor(branchId);
+    const shift = await shiftFor(branchId, userId);
     const after = (await settingValue<number>('mf.attendance.autoCloseAfterMin', branchId)) ?? 180;
     if (dhakaMin(now) < hm(shift.end) + after) continue;
     const at = new Date(`${date}T${shift.end}:00+06:00`);

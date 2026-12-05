@@ -17,6 +17,8 @@ const SA_ONLY: readonly MfRole[] = ['mf_super_admin', 'mf_area_manager', 'mf_bra
 const userDto = (u: Record<string, any>) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
   id: id(u), name: nm(u.name), phone: u.phone, ...(u.username ? { username: u.username } : {}), role: u.role, branchIds: u.branchIds ?? [], employeeCode: u.employeeCode ?? '', active: !!u.active,
   linkedFosUserId: u.linkedFosUserId ?? null, lastLoginAt: u.lastLoginAt ?? null,
+  // null = follows the branch (default shift / weekly off days)
+  shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null,
 });
 const scopeFilter = (a: MfActor) => (hasAllBranches(a.role) ? {} : { branchIds: { $in: a.branchIds } });
 function mayManage(a: MfActor, targetRole: string) {
@@ -52,8 +54,18 @@ export async function getUser(a: MfActor, uid: string) {
   if (!u) throw new AppError('NOT_FOUND');
   return userDto(u);
 }
-export async function createUser(a: MfActor, b: { name: { bn: string; en?: string }; phone: string; username?: string; role: MfRole; branchIds: string[]; employeeCode: string }) {
+const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+/** A person's own shift must be an existing, active shift; their weekly off days are weekday names (an empty list = works every day). */
+async function assertShiftAndDays(shiftId?: string | null, days?: string[] | null) {
+  if (shiftId) {
+    const sh = await MfShift().findById(shiftId).lean().catch(() => null);
+    if (!sh || (sh as { active?: boolean }).active === false) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'shiftId', message: 'unknown or inactive shift' }] });
+  }
+  if (Array.isArray(days) && days.some((d) => !WEEK.includes(d))) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'weeklyOffDays', message: 'sun … sat' }] });
+}
+export async function createUser(a: MfActor, b: { name: { bn: string; en?: string }; phone: string; username?: string; role: MfRole; branchIds: string[]; employeeCode: string; shiftId?: string | null; weeklyOffDays?: string[] | null }) {
   mayManage(a, b.role);
+  await assertShiftAndDays(b.shiftId, b.weeklyOffDays);
   await assertBranches(a, b.branchIds);
   const phone = normalizeBdPhone(b.phone);
   if (!phone) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
@@ -61,7 +73,7 @@ export async function createUser(a: MfActor, b: { name: { bn: string; en?: strin
   if (await U.exists({ phone })) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'already used' }] });
   const pw = temporaryPassword();
   const now = ctx().clock.now();
-  const u = await U.create({ name: b.name, phone, username: b.username?.toLowerCase(), role: b.role, branchIds: b.branchIds, employeeCode: b.employeeCode, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true, createdAt: now, updatedAt: now });
+  const u = await U.create({ name: b.name, phone, username: b.username?.toLowerCase(), role: b.role, branchIds: b.branchIds, employeeCode: b.employeeCode, shiftId: b.shiftId ?? null, weeklyOffDays: b.weeklyOffDays ?? null, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true, createdAt: now, updatedAt: now });
   await MfBranch().updateMany({ _id: { $in: b.branchIds } }, { $set: { codeLocked: true } });
   await recordAudit({ actorId: a.id, action: 'mf.user.created', entity: 'user', entityId: id(u), after: { role: b.role, branchIds: b.branchIds } });
   for (const br of b.branchIds) await fanoutUpsert('staff', id(u), br);
@@ -76,8 +88,9 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   if (b.linkedFosUserId !== undefined && a.role !== 'mf_super_admin') throw new AppError('FORBIDDEN', { reason: 'LINK_SUPER_ADMIN_ONLY' });
   if (b.role && b.role !== u.role && u.role === 'mf_super_admin' && (await lastSuperAdmin(uid))) throw new AppError('BUSINESS_RULE', { reason: 'LAST_SUPER_ADMIN' });
   if (b.branchIds) await assertBranches(a, b.branchIds);
-  const before = { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId };
-  for (const k of ['name', 'username', 'role', 'branchIds', 'employeeCode', 'linkedFosUserId'] as const) if (b[k] !== undefined) (u as any)[k] = k === 'username' ? String(b[k]).toLowerCase() : b[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  await assertShiftAndDays(b.shiftId, b.weeklyOffDays);
+  const before = { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null };
+  for (const k of ['name', 'username', 'role', 'branchIds', 'employeeCode', 'linkedFosUserId', 'shiftId', 'weeklyOffDays'] as const) if (b[k] !== undefined) (u as any)[k] = k === 'username' ? String(b[k]).toLowerCase() : b[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
   if (b.phone && b.phone !== u.phone) { // an unchanged phone is kept as it is (the linked owner has a placeholder, not a mobile number)
     const p = normalizeBdPhone(b.phone);
     if (!p) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
@@ -86,7 +99,7 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   u.version = (u.version ?? 1) + 1;
   u.updatedAt = ctx().clock.now();
   await u.save();
-  await recordAudit({ actorId: a.id, action: b.linkedFosUserId !== undefined ? 'mf.user.linked' : 'mf.user.updated', entity: 'user', entityId: uid, before, after: { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId } });
+  await recordAudit({ actorId: a.id, action: b.linkedFosUserId !== undefined ? 'mf.user.linked' : 'mf.user.updated', entity: 'user', entityId: uid, before, after: { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null } });
   for (const br of new Set([...(before.branchIds ?? []), ...(u.branchIds ?? [])] as string[])) await fanoutUpsert('staff', uid, br);
   return userDto(u.toObject());
 }
