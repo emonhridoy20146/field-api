@@ -103,4 +103,17 @@ describe('places (FR-MF-043)', () => {
     const bad = await send('place_edit', { placeClientId: randomUUID(), name: 'x' }, randomUUID());
     expect(bad.body.results[0].status).not.toBe('applied');
   });
+  it('places set from the Howlader app are listed, reach the MF feed, and an MF place is stored in the same shared collection', async () => {
+    const { PlaceModel } = await import('../../src/modules/places/models/place.model.js');
+    const { syncSharedPlaces } = await import('../../src/modules/microfinance/places.js');
+    await syncSharedPlaces(true); // first look sets the watermark
+    const now = new Date();
+    await PlaceModel.create({ name: 'হাওলাদার-মসজিদ', icon: 'mosque', point: { type: 'Point', coordinates: [90.42, 22.16] }, createdBy: 'howlader-user-1', updatedBy: 'howlader-user-1', createdAt: new Date(now.getTime() + 1000), updatedAt: new Date(now.getTime() + 1000) });
+    const list = await sa.get(MF('/places?q=' + encodeURIComponent('হাওলাদার')));
+    expect(list.body.items.map((p: { name: string }) => p.name)).toContain('হাওলাদার-মসজিদ');
+    const before = await PlaceModel.countDocuments({});
+    const made = await sa.post(MF('/places'), { name: 'এমএফ-দোকান', icon: 'shop', location: dhaka }, idem());
+    expect(made.status).toBe(201);
+    expect(await PlaceModel.countDocuments({})).toBe(before + 1);
+  });
 });

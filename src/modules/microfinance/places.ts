@@ -1,16 +1,19 @@
-import mongoose from 'mongoose';
 import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { recordMfChange } from './feed.js';
-import { MfBranch, MfPlace } from './models.js';
+import { MfBranch } from './models.js';
+import { PlaceModel } from '../places/models/place.model.js';
+import { mfConn } from './db.js';
 import { permissionSet } from './rbac.js';
 
 /**
- * Places: a text marker on the map (a shop, a mosque, a market …). Not customer data. Every MF user sees every place
- * (like Howlader, ADR-054). Owner decision 2026-12-05: the places Howlader staff set are shown here too, read only
- * (`source: "howlader"`); a place added here stays in Ashar Alo (own collection `mf_places`).
+ * Places: a text marker on the map (a shop, a mosque, a market …). Not customer data. Owner decision 2026-12-05: ONE set
+ * of places for both businesses — Howlader's collection `map_places` is the single store. A place added from the Ashar
+ * Alo app is written there and goes out on BOTH change feeds; a place set by Howlader staff reaches MF phones through
+ * the `place.changed` event (see `watchPlaces`). Customer pins are NOT shared (they stay in each business's own data).
+ * The shared-store documents carry the creator's id as a string; an MF user's id never clashes with a Howlader id.
  */
 export const PLACE_ICONS = ['shop', 'market', 'mosque', 'school', 'bank', 'hospital', 'bus_stop', 'office', 'landmark', 'other'] as const;
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
@@ -32,44 +35,35 @@ export const placeDto = (p: any) => ({
   location: { lat: p.point.coordinates[1] as number, lng: p.point.coordinates[0] as number }, version: p.version ?? 1, createdBy: p.createdBy, updatedAt: iso(p.updatedAt),
 });
 
-/** Every active place: Ashar Alo's own, then Howlader's (read only). */
 export async function list(_actor: MfActor, q: { q?: string; bbox?: string }) {
   const f: Record<string, unknown> = { status: 'active' };
   if (q.q) f.name = { $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
-  const rows = await MfPlace().find(f).sort({ name: 1 }).limit(2000).lean();
-  const own = rows.map(placeDto);
-  let shared: ReturnType<typeof sharedDto>[] = [];
-  try {
-    const h = mongoose.connection.collection('mapplaces'); // Howlader's collection of the `MapPlace` model
-    const hf: Record<string, unknown> = { status: { $ne: 'deleted' } };
-    if (q.q) hf.name = f.name;
-    shared = (await h.find(hf).limit(2000).toArray()).filter((p) => p.point?.coordinates).map(sharedDto);
-  } catch {
-    shared = [];
-  }
-  return { items: [...own, ...shared] };
+  const rows = await PlaceModel.find(f).sort({ name: 1 }).limit(2000).lean();
+  return { items: rows.map(placeDto) };
 }
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const sharedDto = (p: any) => ({ id: `hw:${String(p._id)}`, name: String(p.name), ...(p.note ? { note: String(p.note) } : {}), icon: String(p.icon ?? 'other'), source: 'howlader' as const, location: { lat: Number(p.point.coordinates[1]), lng: Number(p.point.coordinates[0]) }, version: Number(p.version ?? 1), updatedAt: iso(p.updatedAt) });
 
 async function everyBranch(): Promise<string[]> {
   return (await MfBranch().find({}, { _id: 1 }).lean()).map((b) => String(b._id));
 }
 /** A place is global: every branch's staff get it in their feed. */
 async function publish(id: string, op: 'upsert' | 'delete') {
+  await publishMf(id, op);
+}
+export async function publishMf(id: string, op: 'upsert' | 'delete') {
   for (const b of await everyBranch()) await recordMfChange({ entity: 'place', entityId: id, op, branchId: b, fanoutBranchId: b, ...(op === 'delete' ? { reason: 'scope' } : {}) });
 }
 
 export async function create(actor: MfActor, b: PlaceIn) {
   check(b);
   if (b.clientId) {
-    const prior = await MfPlace().findOne({ createdBy: actor.id, clientId: b.clientId }).lean();
+    const prior = await PlaceModel.findOne({ createdBy: actor.id, clientId: b.clientId }).lean();
     if (prior) return { place: placeDto(prior), replayed: true };
   }
   const now = ctx().clock.now();
-  const doc = await MfPlace().create({
+  const doc = await PlaceModel.create({
     clientId: b.clientId ?? null, name: b.name.trim(), note: b.note?.trim() || null, icon: b.icon, point: { type: 'Point', coordinates: [b.location.lng, b.location.lat] },
-    branchId: actor.branchIds[0] ?? null, status: 'active', createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
+    branchId: null, status: 'active', createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
+    events: [{ type: 'created', by: actor.id, at: now, note: null, from: null, to: { lat: b.location.lat, lng: b.location.lng }, clientId: null }],
   });
   await recordAudit({ actorId: actor.id, action: 'mf.place.created', entity: 'place', entityId: String(doc._id), after: { name: doc.name, icon: doc.icon } });
   await publish(String(doc._id), 'upsert');
@@ -78,7 +72,7 @@ export async function create(actor: MfActor, b: PlaceIn) {
 
 export async function edit(actor: MfActor, id: string, b: { name?: string; note?: string | null; icon?: string; location?: { lat: number; lng: number } }) {
   check(b);
-  const p = await MfPlace().findOne({ _id: id, status: 'active' });
+  const p = await PlaceModel.findOne({ _id: id, status: 'active' });
   if (!p) throw new AppError('NOT_FOUND');
   const manage = (await permissionSet(actor)).has('mf.place.manage');
   if (!manage && p.createdBy !== actor.id) throw new AppError('FORBIDDEN', { reason: 'ONLY_YOUR_OWN_PLACE' });
@@ -90,6 +84,7 @@ export async function edit(actor: MfActor, id: string, b: { name?: string; note?
   p.updatedBy = actor.id;
   p.updatedAt = ctx().clock.now();
   p.version = (p.version ?? 1) + 1;
+  p.events.push({ type: b.location ? 'moved' : 'edited', by: actor.id, at: p.updatedAt, note: null, from: null, to: b.location ?? null, clientId: null } as never);
   await p.save();
   await recordAudit({ actorId: actor.id, action: b.location ? 'mf.place.moved' : 'mf.place.updated', entity: 'place', entityId: id, after: { name: p.name, icon: p.icon } });
   await publish(id, 'upsert');
@@ -98,17 +93,20 @@ export async function edit(actor: MfActor, id: string, b: { name?: string; note?
 
 /** A phone edits its own place before the create came back: resolve it by the clientId (= the create's mutationId). */
 export async function idByClientId(actor: MfActor, clientId: string): Promise<string> {
-  const p = clientId ? await MfPlace().findOne({ createdBy: actor.id, clientId, status: 'active' }).lean() : null;
+  const p = clientId ? await PlaceModel.findOne({ createdBy: actor.id, clientId, status: 'active' }).lean() : null;
   if (!p) throw new AppError('NOT_FOUND');
   return String(p._id);
 }
 
 export async function remove(actor: MfActor, id: string, reason?: string) {
-  const p = await MfPlace().findOne({ _id: id, status: 'active' });
+  const p = await PlaceModel.findOne({ _id: id, status: 'active' });
   if (!p) throw new AppError('NOT_FOUND');
   p.status = 'deleted';
   p.deletedAt = ctx().clock.now();
+  p.deletedBy = actor.id;
+  p.deleteReason = reason ?? null;
   p.updatedAt = p.deletedAt;
+  p.events.push({ type: 'deleted', by: actor.id, at: p.deletedAt, note: reason ?? null, from: null, to: null, clientId: null } as never);
   p.version = (p.version ?? 1) + 1;
   await p.save();
   await recordAudit({ actorId: actor.id, action: 'mf.place.deleted', entity: 'place', entityId: id, meta: { reason: reason ?? null } });
@@ -118,9 +116,29 @@ export async function remove(actor: MfActor, id: string, reason?: string) {
 /** Sync pull: every active place (global), ids given. */
 export async function syncLoad(ids: string[]): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
-  for (const p of await MfPlace().find({ _id: { $in: ids }, status: 'active' }).lean()) out.set(String(p._id), placeDto(p));
+  for (const p of await PlaceModel.find({ _id: { $in: ids }, status: 'active' }).lean()) out.set(String(p._id), placeDto(p));
   return out;
 }
 export async function snapshotIds(): Promise<string[]> {
-  return (await MfPlace().find({ status: 'active' }, { _id: 1 }).sort({ _id: 1 }).lean()).map((p) => String(p._id));
+  return (await PlaceModel.find({ status: 'active' }, { _id: 1 }).sort({ _id: 1 }).lean()).map((p) => String(p._id));
+}
+
+/**
+ * Places set from the Howlader app land in the shared collection without any call into this module (and Howlader code is
+ * not touched). Before a pull we look at what changed there since the last look (`updatedAt` watermark kept in our own
+ * database) and put it on the Ashar Alo feed. At most once every 20 seconds per process; only reads Howlader's data.
+ */
+let lastScan = 0;
+export async function syncSharedPlaces(force = false): Promise<void> {
+  const nowMs = Date.now();
+  if (!force && nowMs - lastScan < 20_000) return;
+  lastScan = nowMs;
+  const meta = mfConn().db!.collection('mf_meta');
+  const mark = (await meta.findOne({ _id: 'places_watermark' as never })) as { at?: Date } | null;
+  if (!mark?.at) { await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: new Date() } }, { upsert: true }); return; } // first look: the snapshot already has everything
+  const since = mark.at;
+  const rows = await PlaceModel.find({ updatedAt: { $gt: since } }, { _id: 1, status: 1, updatedAt: 1 }).sort({ updatedAt: 1 }).limit(500).lean();
+  if (!rows.length) return;
+  for (const r of rows) await publishMf(String(r._id), r.status === 'deleted' ? 'delete' : 'upsert');
+  await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: rows[rows.length - 1]!.updatedAt } }, { upsert: true });
 }

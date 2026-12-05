@@ -6,7 +6,8 @@ import { noticeDto } from './notifications.js';
 import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNotice, MfPinProposal, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
 import * as PL from './places.js';
-import { MfPlace } from './models.js';
+import { syncSharedPlaces } from './places.js';
+import { PlaceModel } from '../places/models/place.model.js';
 import { customerDetail, scopeFilter } from './customers.js';
 import { loanDto } from './loan-view.js';
 import { collectionDto } from './collections.js';
@@ -83,7 +84,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: MfPlace() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: PlaceModel }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
   if (stageName === 'customer') Object.assign(f, scope);
@@ -125,6 +126,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
 
 /** Incremental feed. A cursor below the floor cannot be continued: 410 CURSOR_EXPIRED → fresh snapshot, outbox kept. */
 export async function pull(actor: MfActor, cursor: string | undefined, limit: number, canNid: boolean) {
+  await syncSharedPlaces().catch(() => undefined); // places set from the Howlader app (shared collection)
   const from = Number(cursor ?? 0) || 0;
   const floor = (await MfCounter().findById('sync_floor').lean())?.value ?? 0;
   if (from > 0 && from < floor) throw new AppError('CURSOR_EXPIRED');
