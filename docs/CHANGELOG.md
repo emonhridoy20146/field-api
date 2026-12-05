@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — a newly set customer pin never reached the phones (FR-MF-052)
+- `setLocation` (used by an approver's direct pin, a first pin and an approved proposal) saved the customer but never put it on the change feed, so the app kept showing no pin until a full re-download. It now refreshes the customer like every other edit.
+
 ### Changed — places are ONE shared set for both businesses (FR-MF-043, owner decision 2026-12-05)
 - Ashar Alo places are now read from and written to Howlader's collection `map_places` (data only; no Howlader code, route or feed is touched). A place added from the MF app is stored there and shows in the MF list/snapshot; a place set from the Howlader app reaches MF phones through a watermark scan before each MF pull. Customer pins stay separate. The old `mf_places` collection is gone (it was never deployed). The earlier read of the wrong collection name (`mapplaces`) is fixed by this.
 
