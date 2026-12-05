@@ -130,6 +130,25 @@ describe('MF-6b: location', () => {
     expect(g.gaps).toEqual([]); // the two points are 2 minutes apart
   });
 
+  it('history thins the track, finds a 10 minute stop and sums the distance; latest carries the board fields', async () => {
+    const uid = (await fsA.get(MF('/auth/me'))).body.id as string;
+    const day = '2026-11-17';
+    const at = (m: number) => new Date(new Date(`${day}T05:00:00Z`).getTime() + m * 60_000);
+    const rows = [0, 3, 6, 10].map((m) => ({ userId: uid, branchId: 'x', deviceId: 'dev-FSA', t: at(m), lat: 22.7, lng: 90.35, acc: 8, mock: false, bat: 70 }))
+      .concat([{ userId: uid, branchId: 'x', deviceId: 'dev-FSA', t: at(20), lat: 22.709, lng: 90.35, acc: 8, mock: false, bat: 69 }]);
+    await mfConn().collection('mf_location_points').insertMany(rows);
+    const h = (await bm.get(MF(`/location/history?userId=${uid}&date=${day}`))).body;
+    expect(h.track.length).toBe(5);
+    expect(h.stops).toHaveLength(1);
+    expect(h.stops[0].dwellMin).toBe(10);
+    expect(h.summary.stopsCount).toBe(1);
+    expect(h.segments.length).toBeGreaterThan(0);
+    expect(Array.isArray(h.events)).toBe(true);
+    expect(h.summary.distanceKm).toBeGreaterThan(0.9);
+    expect(h.summary.distanceKm).toBeLessThan(1.1);
+    const items = (await bm.get(MF('/location/latest'))).body.items as Record<string, unknown>[];
+    for (const it of items) expect(it).toEqual(expect.objectContaining({ userId: expect.any(String), freshness: expect.any(String), todayVisits: expect.any(Number), todayCollectedPoisha: expect.any(Number), onBreak: expect.any(Boolean) }));
+  });
   it('with mf.module.location off the routes answer 403 FEATURE_DISABLED', async () => {
     await sa.put(MF('/feature-flags/mf.module.location'), { enabled: false, reason: 'test' });
     const r = await fsA.get(MF('/tracking/status'));

@@ -373,6 +373,7 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/location/heartbeat', perm('mf.attendance.record'), async (req, reply, a) => { await LC.heartbeat(a, parse(z.record(z.unknown()), req.body ?? {})); reply.code(204); }, LOC);
   add('GET', '/mf/location/latest', perm('mf.location.view'), async (req, _r, a) => LC.latest(a, q(req).branchId), LOC);
   add('GET', '/mf/location/route', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.route(a, q(req)), LOC);
+  add('GET', '/mf/location/history', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.history(a, q(req)), LOC);
   add('GET', '/mf/tracking/status', perm('mf.location.view'), async (req, _r, a) => LC.status(a, q(req).branchId), LOC);
   add('GET', '/mf/tracking/gaps', { anyOf: ['mf.location.history.view', 'mf.attendance.record'] }, async (req, _r, a) => LC.gaps(a, q(req)), LOC);
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
