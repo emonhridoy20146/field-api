@@ -76,13 +76,15 @@ async function issue(user: { _id?: unknown; role?: string } & Record<string, unk
 
 export async function meOf(a: { id: string; role: MfRole; branchIds: string[] }) {
   const u = (await MfUser().findById(a.id).lean())!;
-  const branches = await MfBranch().find({ _id: { $in: a.branchIds } }).lean();
+  // A super admin / area manager sees every active branch, whatever is in their own list (a linked owner has none).
+  const all = hasAllBranches(a.role);
+  const branches = await MfBranch().find(all ? { active: { $ne: false } } : { _id: { $in: a.branchIds } }).lean();
   const order = new Map(a.branchIds.map((b, i) => [b, i]));
-  branches.sort((x, y) => (order.get(String(x._id)) ?? 0) - (order.get(String(y._id)) ?? 0));
+  branches.sort((x, y) => (order.get(String(x._id)) ?? 1e9) - (order.get(String(y._id)) ?? 1e9) || String(x.code).localeCompare(String(y.code)));
   return {
     id: String(u._id), name: { bn: u.name?.bn ?? '', en: u.name?.en ?? undefined }, role: a.role,
     branches: branches.map((b) => ({ id: String(b._id), code: b.code, name: { bn: b.name?.bn ?? '', en: b.name?.en ?? undefined } })),
-    homeBranchId: a.branchIds[0] ?? '', permissions: [...(await permissionSet(a))].sort(), flags: await flagsFor(a.branchIds[0] ?? null),
+    homeBranchId: a.branchIds[0] ?? (all ? String(branches[0]?._id ?? '') : ''), permissions: [...(await permissionSet(a))].sort(), flags: await flagsFor(a.branchIds[0] ?? null),
     attendanceRequired: a.role === 'mf_field_staff', mustChangePassword: !!u.mustChangePassword, locale: u.locale === 'en' ? 'en' : 'bn', digits: 'bn' as const, linkedFos: !!u.linkedFosUserId,
   };
 }
