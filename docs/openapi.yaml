@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.74.0
+  version: 1.75.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -6814,6 +6814,16 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MfAttendanceDay'
+                  summary:
+                    type: object
+                    description: Person-day counts of the whole range including staff who have not started (omitted from items). onBreak is a subset of present/late.
+                    properties:
+                      present: {type: integer}
+                      late: {type: integer}
+                      absent: {type: integer}
+                      leave: {type: integer}
+                      notStarted: {type: integer}
+                      onBreak: {type: integer}
                 required:
                 - items
         '401':
@@ -7810,7 +7820,7 @@ paths:
       - mf-reports
       operationId: mfDashboardOverview
       summary: Dashboard overview
-      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.report.view`. Additive fields (FR-MF-209): `dueToday {count, amountPoisha}` = instalments whose due date is today (schedule lines of the active loans in scope); `collectionRate.today` and `.monthToDate` = {collectedPoisha, expectedPoisha, ratePct}: counted collections of the period divided by the instalment amount that fell due in the period (arrears recovered count in the collected amount, so the rate can pass 100; `ratePct` is null, never a division by zero, when nothing fell due; the month-to-date expected amount uses the loans active now); `payStates` member counts by MfCustomer payState (same scope rule as the customer list); `promises.dueToday` (open, date today), `promises.keptToday`, `promises.brokenOpen`; `attendance` {present, late, absent, leave, notStarted, onBreak} of today for active field staff in scope (needs `mf.attendance.view`, else omitted; onBreak is a subset of present/late); `pending` {leave (`mf.attendance.manage`), inbox (`mf.inbox.view`), pins (`mf.pin.approve`), conflicts (`mf.collection.view`)} open counts, a key the caller lacks the permission for is omitted; `trackingIssues` = people on duty with GPS off or silent (only with `mf.location.view`). All counts respect branch scope and the `branchId` filter. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/FromDate'
       - $ref: '#/components/parameters/ToDate'
@@ -7832,7 +7842,7 @@ paths:
       - mf-reports
       operationId: mfReportPortfolio
       summary: Portfolio and ageing
-      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.report.view`. `branches[]` items are {branchId, name, loans, activeLoans, outstandingPoisha, arrearsPoisha, principalPoisha} for the branch comparison (FR-MF-209). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - name: date
         in: query
@@ -7854,13 +7864,48 @@ paths:
           $ref: '#/components/responses/Problem'
         '403':
           $ref: '#/components/responses/Problem'
+  /mf/reports/portfolio-trend:
+    get:
+      tags:
+      - mf-reports
+      operationId: mfReportPortfolioTrend
+      summary: Portfolio trend by day
+      description: 'Permission: `mf.report.view`. Daily outstanding, arrears, active loans and members in arrears summed over the caller''s branches (or `branchId`), from the nightly snapshot job; today''s point is computed live. Default range is the last 30 days, at most 400 days (FR-MF-209).'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date: {type: string}
+                        outstandingPoisha: {type: integer}
+                        arrearsPoisha: {type: integer}
+                        activeLoans: {type: integer}
+                        membersInArrears: {type: integer}
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
   /mf/reports/collections:
     get:
       tags:
       - mf-reports
       operationId: mfReportCollections
       summary: Collections by day, staff or method
-      description: 'Permission: `mf.report.view`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.report.view`. `groupBy` = day | staff | method | branch (branch items: {key: branchId, name, code, count, totalPoisha}). Each `day` item also has `expectedPoisha` (instalment amount due that day in scope; days with something due and nothing collected are listed with count 0) (FR-MF-209). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/FromDate'
       - $ref: '#/components/parameters/ToDate'
@@ -14206,6 +14251,19 @@ components:
         pinsWaiting:
           type: integer
         conflicts:
+          type: integer
+        collectionRate:
+          type: object
+          additionalProperties: true
+        payStates:
+          type: object
+          additionalProperties:
+            type: integer
+        pending:
+          type: object
+          additionalProperties:
+            type: integer
+        trackingIssues:
           type: integer
         topStaff:
           type: array

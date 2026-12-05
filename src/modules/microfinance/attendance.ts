@@ -160,6 +160,26 @@ async function staffOf(actor: MfActor, q: { branchId?: string; userId?: string }
   return MfUser().find(f).lean();
 }
 export async function days(actor: MfActor, q: { date?: string; from?: string; to?: string; branchId?: string; userId?: string }) {
+  const all = await allDays(actor, q);
+  return { items: all.filter((x) => x.status !== 'not_started'), summary: summarise(all) };
+}
+
+export interface DaySummary { present: number; late: number; absent: number; leave: number; notStarted: number; onBreak: number }
+/** Person-day counts of a derived day list. `present` includes half days; `onBreak` is a subset of present/late (a break still open). Off days and holidays are in no count. */
+export function summarise(items: { status: string; breaks?: { to?: string }[] }[]): DaySummary {
+  const s: DaySummary = { present: 0, late: 0, absent: 0, leave: 0, notStarted: 0, onBreak: 0 };
+  for (const d of items) {
+    if (d.status === 'present' || d.status === 'half_day') s.present += 1;
+    else if (d.status === 'late') s.late += 1;
+    else if (d.status === 'absent') s.absent += 1;
+    else if (d.status === 'leave') s.leave += 1;
+    else if (d.status === 'not_started') s.notStarted += 1;
+    if (['present', 'half_day', 'late'].includes(d.status) && (d.breaks ?? []).some((b) => !b.to)) s.onBreak += 1;
+  }
+  return s;
+}
+/** The derived days of the field staff in scope (all of them, not-started included). */
+export async function allDays(actor: MfActor, q: { date?: string; from?: string; to?: string; branchId?: string; userId?: string }) {
   const from = q.date ?? q.from ?? businessDate(ctx().clock.now());
   const to = q.date ?? q.to ?? from;
   const out = [];
@@ -167,7 +187,7 @@ export async function days(actor: MfActor, q: { date?: string; from?: string; to
     if (!inScope(actor, (u.branchIds ?? [])[0] ?? '') && !hasAllBranches(actor.role)) continue;
     for (let d = new Date(`${from}T00:00:00Z`); d.toISOString().slice(0, 10) <= to; d = new Date(d.getTime() + 86400_000)) out.push(await dayOf(String(u._id), (u.branchIds ?? [])[0] ?? '', d.toISOString().slice(0, 10)));
   }
-  return { items: out.filter((x) => x.status !== 'not_started') };
+  return out;
 }
 export async function events(actor: MfActor, q: { userId?: string; date?: string }) {
   const target = q.userId ?? actor.id;

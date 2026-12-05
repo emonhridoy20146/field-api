@@ -6,6 +6,7 @@ import { integrityCheck } from './collections.js';
 import { backfillChains, evaluatePromises, followUpAlerts } from './promises.js';
 import { autoClose } from './attendance.js';
 import { watchdog } from './location.js';
+import { snapshotPortfolio } from './reports.js';
 import { recordAudit } from './audit.js';
 import { ctx } from '../../core/context/index.js';
 
@@ -111,6 +112,13 @@ const mfLocIndexes: Migration = {
   },
 };
 
+const mfPortfolioIndexes: Migration = {
+  id: '20261205-0002-mf-portfolio-snapshots',
+  async up() {
+    await mfConn().db!.collection('mf_portfolio_snapshots').createIndex({ branchId: 1, date: 1 }, { unique: true });
+  },
+};
+
 export const manifest: ModuleManifest = {
   name: 'microfinance',
   version: '0.1.0',
@@ -134,7 +142,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPromiseLifecycle, mfPinIndexes, mfAttIndexes, mfLocIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPromiseLifecycle, mfPinIndexes, mfAttIndexes, mfLocIndexes, mfPortfolioIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
@@ -164,6 +172,16 @@ export const manifest: ModuleManifest = {
         if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
         await evaluatePromises();
         await followUpAlerts();
+      },
+    },
+    {
+      // FR-MF-209: 23:55 Dhaka, one portfolio row per branch for today's business date (idempotent upsert; a re-run overwrites the same row)
+      name: 'mf.portfolio.snapshot',
+      schedule: '55 23 * * *',
+      heavy: true,
+      handler: async () => {
+        if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
+        await snapshotPortfolio();
       },
     },
     {

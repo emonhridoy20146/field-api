@@ -220,3 +220,7 @@ export const MfPushToken = () =>
 
 export const MfExportJob = () =>
   mfModel('MfExportJob', new Schema({ kind: String, params: Schema.Types.Mixed, status: String, key: String, rows: Number, requestedBy: String, createdAt: Date }, opts('mf_export_jobs')));
+
+/** Daily portfolio numbers per branch and business date, written by the nightly job `mf.portfolio.snapshot` (FR-MF-209). */
+export const MfPortfolioSnapshot = () =>
+  mfModel('MfPortfolioSnapshot', new Schema({ branchId: String, date: String, outstandingPoisha: Number, arrearsPoisha: Number, activeLoans: Number, membersInArrears: Number, takenAt: Date }, opts('mf_portfolio_snapshots')));

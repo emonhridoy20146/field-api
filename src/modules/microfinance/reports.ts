@@ -2,10 +2,12 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { businessDate } from '../../core/time/index.js';
 import type { MfActor } from './auth.js';
-import { month as myAttendanceMonth } from './attendance.js';
-import { MfBranch, MfCollection, MfLoan, MfPinProposal, MfPromise, MfUser, MfVisit } from './models.js';
+import { allDays, month as myAttendanceMonth, summarise } from './attendance.js';
+import { scopeFilter as customerScope } from './customers.js';
+import { MfBranch, MfCollection, MfCustomer, MfHoliday, MfInboxItem, MfLeave, MfLoan, MfPinProposal, MfPortfolioSnapshot, MfPromise, MfUser, MfVisit } from './models.js';
+import { status as trackingStatus } from './location.js';
 import { loanView } from './loan-view.js';
-import { hasAllBranches } from './rbac.js';
+import { hasAllBranches, permissionSet } from './rbac.js';
 
 /** FR-MF-200…208. Branch scope only (reports are office numbers); money is poisha integers; everything is counted from the same rows the lists show. */
 const branchScope = (actor: MfActor, branchId?: string): Record<string, unknown> => {
@@ -18,8 +20,47 @@ const branchScope = (actor: MfActor, branchId?: string): Record<string, unknown>
 type Amt = { amountPoisha?: number; businessDate?: string; collectorId?: string; method?: string };
 const sum = (rows: Amt[]) => rows.reduce((s, r) => s + (r.amountPoisha ?? 0), 0);
 
-/** Outstanding of every active loan in scope, by branch; the total equals the sum of the loans list for the same filter (FR-MF-201). */
-export async function portfolio(actor: MfActor, q: { branchId?: string }) {
+type LoanFacts = { branchId: string; customerId: string; outstandingPoisha: number; arrearsPoisha: number; lines: { dueDate: string; amountPoisha: number }[] };
+/** Every active loan in scope with its derived numbers and instalment lines (one pass; the same derivation as the loan lists). */
+async function activeLoanFacts(f: Record<string, unknown>): Promise<LoanFacts[]> {
+  const loans = await MfLoan().find({ ...f, status: 'active' });
+  const holidays = new Set((await MfHoliday().find({}).lean()).map((h) => h.date as string));
+  const out: LoanFacts[] = [];
+  for (const l of loans) {
+    const v = await loanView(l, holidays);
+    out.push({ branchId: String(l.branchId), customerId: String(l.customerId), outstandingPoisha: v.derived.outstandingPoisha, arrearsPoisha: v.derived.arrearsPoisha, lines: v.lines });
+  }
+  return out;
+}
+type Stat = { outstandingPoisha: number; arrearsPoisha: number; activeLoans: number; membersInArrears: number };
+const statsByBranch = (facts: LoanFacts[]): Map<string, Stat> => {
+  const by = new Map<string, Stat & { m: Set<string> }>();
+  for (const l of facts) {
+    const r = by.get(l.branchId) ?? { outstandingPoisha: 0, arrearsPoisha: 0, activeLoans: 0, membersInArrears: 0, m: new Set<string>() };
+    r.outstandingPoisha += l.outstandingPoisha; r.arrearsPoisha += l.arrearsPoisha; r.activeLoans += 1;
+    if (l.arrearsPoisha > 0) r.m.add(l.customerId);
+    by.set(l.branchId, r);
+  }
+  for (const r of by.values()) r.membersInArrears = r.m.size;
+  return by;
+};
+/** Instalment amount and count that fall due on each date of [from, to] (the schedule lines of the active loans in scope). */
+function dueByDate(facts: LoanFacts[], from: string, to: string): Map<string, { count: number; amountPoisha: number }> {
+  const m = new Map<string, { count: number; amountPoisha: number }>();
+  for (const l of facts) for (const x of l.lines) {
+    if (x.dueDate < from || x.dueDate > to) continue;
+    const r = m.get(x.dueDate) ?? { count: 0, amountPoisha: 0 };
+    r.count += 1; r.amountPoisha += x.amountPoisha;
+    m.set(x.dueDate, r);
+  }
+  return m;
+}
+const dueSum = (m: Map<string, { count: number; amountPoisha: number }>) => [...m.values()].reduce((a, r) => ({ count: a.count + r.count, amountPoisha: a.amountPoisha + r.amountPoisha }), { count: 0, amountPoisha: 0 });
+/** collected ÷ expected as a percentage with one decimal; null when nothing was due (never a division by zero). It can pass 100 when arrears are recovered. */
+const rate = (collectedPoisha: number, expectedPoisha: number) => ({ collectedPoisha, expectedPoisha, ratePct: expectedPoisha > 0 ? Math.round((collectedPoisha / expectedPoisha) * 1000) / 10 : null });
+
+/** Outstanding of every active loan in scope, by branch; the total equals the sum of the loans list for the same filter (FR-MF-201). With `arrears`, each branch also carries arrearsPoisha and activeLoans (FR-MF-209). */
+export async function portfolio(actor: MfActor, q: { branchId?: string }, opts: { arrears?: boolean } = {}) {
   const f = { ...branchScope(actor, q.branchId), status: 'active' };
   const loans = await MfLoan().find(f, { branchId: 1, outstandingPoisha: 1, principalPoisha: 1 }).lean();
   const by = new Map<string, { loans: number; outstandingPoisha: number; principalPoisha: number }>();
@@ -29,13 +70,53 @@ export async function portfolio(actor: MfActor, q: { branchId?: string }) {
     r.loans += 1; r.outstandingPoisha += l.outstandingPoisha ?? 0; r.principalPoisha += l.principalPoisha ?? 0;
     by.set(k, r);
   }
+  const live = opts.arrears ? statsByBranch(await activeLoanFacts(branchScope(actor, q.branchId))) : null;
   const bs = await MfBranch().find({ _id: { $in: [...by.keys()] } }).lean();
-  const branches = [...by.entries()].map(([id, v]) => ({ branchId: id, name: bs.find((b) => String(b._id) === id)?.name ?? null, ...v }));
+  const branches = [...by.entries()].map(([id, v]) => ({ branchId: id, name: bs.find((b) => String(b._id) === id)?.name ?? null, ...v, ...(live ? { activeLoans: v.loans, arrearsPoisha: live.get(id)?.arrearsPoisha ?? 0 } : {}) }));
   return {
     totals: { loans: loans.length, outstandingPoisha: loans.reduce((s, l) => s + (l.outstandingPoisha ?? 0), 0), principalPoisha: loans.reduce((s, l) => s + (l.principalPoisha ?? 0), 0) },
     branches,
     rows: branches,
   };
+}
+
+/** FR-MF-209: one row per branch for today's business date; an upsert on (branchId, date), so a re-run overwrites the same row. */
+export async function snapshotPortfolio(): Promise<number> {
+  const now = ctx().clock.now();
+  const date = businessDate(now);
+  const live = statsByBranch(await activeLoanFacts({}));
+  const ids = new Set([...(await MfBranch().find({}, { _id: 1 }).lean()).map((b) => String(b._id)), ...live.keys()]);
+  for (const branchId of ids) {
+    const v = live.get(branchId) ?? { outstandingPoisha: 0, arrearsPoisha: 0, activeLoans: 0, membersInArrears: 0 };
+    await MfPortfolioSnapshot().updateOne({ branchId, date }, { $set: { ...v, takenAt: now } }, { upsert: true });
+  }
+  return ids.size;
+}
+
+/** Portfolio numbers per day summed over the caller's branches (FR-MF-209): stored nightly snapshots, today's point computed live. */
+export async function portfolioTrend(actor: MfActor, q: { from?: string; to?: string; branchId?: string }) {
+  const today = businessDate(ctx().clock.now());
+  const to = q.to ?? today;
+  const from = q.from ?? new Date(new Date(`${to}T00:00:00Z`).getTime() - 29 * 86400_000).toISOString().slice(0, 10);
+  const ok = /^\d{4}-\d{2}-\d{2}$/;
+  if (!ok.test(from) || !ok.test(to)) throw new AppError('VALIDATION_FAILED', { details: { range: 'YYYY-MM-DD' } });
+  if (from > to) throw new AppError('VALIDATION_FAILED', { details: { from: 'after to' } });
+  if (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime() > 400 * 86400_000) throw new AppError('VALIDATION_FAILED', { details: { range: 'at most 400 days' } });
+  const scope = branchScope(actor, q.branchId);
+  const rows = await MfPortfolioSnapshot().find({ ...scope, date: { $gte: from, $lte: to } }, { date: 1, outstandingPoisha: 1, arrearsPoisha: 1, activeLoans: 1, membersInArrears: 1 }).lean();
+  const by = new Map<string, Stat>();
+  const add = (date: string, v: Partial<Stat>) => {
+    const r = by.get(date) ?? { outstandingPoisha: 0, arrearsPoisha: 0, activeLoans: 0, membersInArrears: 0 };
+    r.outstandingPoisha += v.outstandingPoisha ?? 0; r.arrearsPoisha += v.arrearsPoisha ?? 0; r.activeLoans += v.activeLoans ?? 0; r.membersInArrears += v.membersInArrears ?? 0;
+    by.set(date, r);
+  };
+  for (const r of rows) add(r.date as string, r as Partial<Stat>);
+  if (today >= from && today <= to) {
+    by.delete(today);
+    for (const v of statsByBranch(await activeLoanFacts(scope)).values()) add(today, v);
+    if (!by.has(today)) add(today, {});
+  }
+  return { items: [...by.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date, ...v })) };
 }
 
 /** Counted collections of a date range, grouped by day, staff or method. */
@@ -44,34 +125,79 @@ export async function collectionsReport(actor: MfActor, q: { from?: string; to?:
   const from = q.from ?? to;
   if (from > to) throw new AppError('VALIDATION_FAILED', { details: { from: 'after to' } });
   const groupBy = q.groupBy ?? 'day';
-  if (!['day', 'staff', 'method'].includes(groupBy)) throw new AppError('VALIDATION_FAILED', { details: { groupBy: 'day | staff | method' } });
-  const rows = await MfCollection().find({ ...branchScope(actor, q.branchId), counted: true, businessDate: { $gte: from, $lte: to } }, { amountPoisha: 1, businessDate: 1, collectorId: 1, method: 1 }).lean() as unknown as Amt[];
-  const key = (r: Amt) => (groupBy === 'day' ? r.businessDate : groupBy === 'staff' ? r.collectorId : r.method) ?? '';
+  if (!['day', 'staff', 'method', 'branch'].includes(groupBy)) throw new AppError('VALIDATION_FAILED', { details: { groupBy: 'day | staff | method | branch' } });
+  const rows = await MfCollection().find({ ...branchScope(actor, q.branchId), counted: true, businessDate: { $gte: from, $lte: to } }, { amountPoisha: 1, businessDate: 1, collectorId: 1, method: 1, branchId: 1 }).lean() as unknown as (Amt & { branchId?: string })[];
+  const key = (r: Amt & { branchId?: string }) => (groupBy === 'day' ? r.businessDate : groupBy === 'staff' ? r.collectorId : groupBy === 'branch' ? r.branchId : r.method) ?? '';
   const g = new Map<string, { count: number; totalPoisha: number }>();
   for (const r of rows) { const k = key(r); const v = g.get(k) ?? { count: 0, totalPoisha: 0 }; v.count += 1; v.totalPoisha += r.amountPoisha ?? 0; g.set(k, v); }
   const names = groupBy === 'staff' ? new Map((await MfUser().find({ _id: { $in: [...g.keys()] } }).lean()).map((u) => [String(u._id), u.name])) : new Map();
-  const items = [...g.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => ({ key: k, ...(groupBy === 'staff' ? { name: names.get(k) ?? null } : {}), ...v }));
+  const branches = groupBy === 'branch' ? new Map((await MfBranch().find({ _id: { $in: [...g.keys()] } }).lean()).map((b) => [String(b._id), b])) : new Map();
+  // day: `expectedPoisha` is the instalment amount that fell due that day (schedule lines of the active loans in scope); days with something due and nothing collected are listed with count 0
+  let due: Map<string, { count: number; amountPoisha: number }> | null = null;
+  if (groupBy === 'day') {
+    due = dueByDate(await activeLoanFacts(branchScope(actor, q.branchId)), from, to);
+    for (const d of due.keys()) if (!g.has(d)) g.set(d, { count: 0, totalPoisha: 0 });
+  }
+  const items = [...g.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => ({
+    key: k,
+    ...(groupBy === 'staff' ? { name: names.get(k) ?? null } : {}),
+    ...(groupBy === 'branch' ? { name: branches.get(k)?.name ?? null, code: branches.get(k)?.code ?? null } : {}),
+    ...v,
+    ...(due ? { expectedPoisha: due.get(k)?.amountPoisha ?? 0 } : {}),
+  }));
   return { from, to, groupBy, totals: { count: rows.length, totalPoisha: sum(rows) }, items, rows: items };
 }
 
-/** Today's numbers; each links to the list it is counted from (FR-MF-200). */
+/** Today's numbers; each links to the list it is counted from (FR-MF-200). FR-MF-209 adds the sections for the dashboard; a section the caller has no permission for is omitted, never 0. */
 export async function overview(actor: MfActor, q: { branchId?: string }) {
   const f = branchScope(actor, q.branchId);
   const today = businessDate(ctx().clock.now());
-  const [p, todayRows, brokenPromises] = await Promise.all([
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const perms = await permissionSet(actor);
+  const [p, mtdRows, brokenPromises, facts] = await Promise.all([
     portfolio(actor, q),
-    MfCollection().find({ ...f, counted: true, businessDate: today }, { amountPoisha: 1 }).lean() as unknown as Promise<Amt[]>,
+    MfCollection().find({ ...f, counted: true, businessDate: { $gte: monthStart, $lte: today } }, { amountPoisha: 1, businessDate: 1 }).lean() as unknown as Promise<Amt[]>,
     MfPromise().countDocuments({ ...f, status: 'broken' }),
+    activeLoanFacts(f),
   ]);
+  const todayRows = mtdRows.filter((r) => r.businessDate === today);
   const [conflicts, pinsWaiting] = await Promise.all([MfCollection().countDocuments({ ...f, status: 'conflict' }), MfPinProposal().countDocuments({ ...f, status: 'pending' })]);
-  return {
+  const due = dueByDate(facts, monthStart, today);
+  const dueToday = due.get(today) ?? { count: 0, amountPoisha: 0 };
+
+  const pay = await MfCustomer().aggregate([{ $match: { $and: [await customerScope(actor), f] } }, { $group: { _id: '$payState', n: { $sum: 1 } } }]);
+  const payStates: Record<string, number> = { bad: 0, missedMany: 0, missedOne: 0, dueToday: 0, onTrack: 0, paidOff: 0 };
+  for (const r of pay) if (r._id in payStates) payStates[r._id as string] = r.n as number;
+
+  const [dueTodayPromises, keptRecent] = await Promise.all([
+    MfPromise().countDocuments({ ...f, status: 'open', promisedDate: today }),
+    MfPromise().find({ ...f, status: 'kept', closedAt: { $gte: new Date(ctx().clock.now().getTime() - 48 * 3600_000) } }, { closedAt: 1 }).lean(),
+  ]);
+  const keptToday = keptRecent.filter((r) => r.closedAt && businessDate(r.closedAt as Date) === today).length;
+
+  const out: Record<string, unknown> = {
     date: today,
     collections: { todayPoisha: sum(todayRows), count: todayRows.length, link: `/mf/collections?from=${today}&to=${today}` },
     portfolio: { outstandingPoisha: p.totals.outstandingPoisha, loans: p.totals.loans, link: '/mf/loans' },
-    promises: { brokenCount: brokenPromises, link: '/mf/promises?status=broken' },
+    promises: { brokenCount: brokenPromises, link: '/mf/promises?status=broken', dueToday: dueTodayPromises, keptToday, brokenOpen: brokenPromises },
     pinsWaiting,
     conflicts,
+    dueToday,
+    collectionRate: { today: rate(sum(todayRows), dueToday.amountPoisha), monthToDate: rate(sum(mtdRows), dueSum(due).amountPoisha) },
+    payStates,
   };
+  if (perms.has('mf.attendance.view')) out.attendance = summarise(await allDays(actor, { date: today, ...(q.branchId ? { branchId: q.branchId } : {}) }));
+  const pending: Record<string, number> = {};
+  if (perms.has('mf.attendance.manage')) pending.leave = await MfLeave().countDocuments({ ...(q.branchId ? { branchId: q.branchId } : hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } }), status: 'pending' });
+  if (perms.has('mf.inbox.view')) {
+    const now = ctx().clock.now();
+    pending.inbox = await MfInboxItem().countDocuments({ ...f, $or: [{ status: 'open' }, { status: 'snoozed', snoozedUntil: { $lte: now } }] });
+  }
+  if (perms.has('mf.pin.approve')) pending.pins = pinsWaiting;
+  if (perms.has('mf.collection.view')) pending.conflicts = conflicts;
+  out.pending = pending;
+  if (perms.has('mf.location.view')) out.trackingIssues = (await trackingStatus(actor, q.branchId)).items.filter((i) => i.issues.length > 0).length;
+  return out;
 }
 
 const monthRange = (month: string) => {
