@@ -350,14 +350,18 @@ export function mfRoutes(app: FastifyInstance) {
   const promiseZ = z.object({ clientId: z.string().min(8), customerId: z.string(), loanId: z.string().optional(), promisedDate: dateZ(), promisedAmountPoisha: z.number().int(), note: z.string().max(500).optional(), followUpOf: z.string().optional(), geo: geoZ.optional() });
   add('POST', '/mf/promises', perm('mf.promise.create'), async (req, reply, a) => { const r = await PR.createPromise(a, parse(promiseZ, req.body)); reply.code(r.replayed ? 200 : 201); return PR.promiseDto(r.promise); }, PRO);
   add('GET', '/mf/promises', perm('mf.promise.view'), async (req, _r, a) => PR.listPromises(a, q(req), limitZ(req)), PRO);
-  add('POST', '/mf/promises/:id/cancel', perm('mf.promise.create'), async (req, _r, a) => PR.cancelPromise(a, id(req), parse(z.object({ reason: z.string().max(500).optional() }), req.body ?? {}).reason), PRO);
+  // FR-MF-125: counts per status and the KPI numbers behind the admin Promises page (declared before :id)
+  add('GET', '/mf/promises/summary', perm('mf.promise.view'), async (req, _r, a) => PR.promisesSummary(a, q(req)), PRO);
+  add('GET', '/mf/promises/:id', perm('mf.promise.view'), async (req, _r, a) => PR.getPromise(a, id(req)), PRO);
+  add('POST', '/mf/promises/:id/cancel', perm('mf.promise.create'), async (req, _r, a) => { const b = parse(z.object({ reason: z.string().max(500).optional(), reasonCode: z.enum(PR.CANCEL_REASON_CODES).optional() }), req.body ?? {}); return PR.cancelPromise(a, id(req), b.reason, b.reasonCode); }, PRO);
+  add('POST', '/mf/promises/:id/resolve', perm('mf.promise.resolve'), async (req, _r, a) => PR.resolvePromise(a, id(req), parse(z.object({ note: z.string().trim().min(5).max(500), reasonCode: z.enum(PR.RESOLVE_REASON_CODES).optional() }), req.body ?? {})), PRO);
   SY.registerMutation('promise', {
     permission: 'mf.promise.create', flag: 'mf.module.promises',
     apply: async (actor, m) => { const r = await PR.createPromise(actor, parse(promiseZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.promise._id) }; },
   });
   SY.registerMutation('promise_cancel', {
     permission: 'mf.promise.create', flag: 'mf.module.promises',
-    apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined); return { entityId: p.id }; },
+    apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined, typeof m.payload.reasonCode === 'string' && (PR.CANCEL_REASON_CODES as readonly string[]).includes(m.payload.reasonCode) ? m.payload.reasonCode : undefined); return { entityId: p.id }; },
   });
 
   // ---- pin proposals (flag mf.module.customers) and contact attempts (sync only)

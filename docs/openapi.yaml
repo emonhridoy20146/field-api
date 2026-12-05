@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.72.0
+  version: 1.73.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -6089,6 +6089,16 @@ paths:
         in: query
         schema:
           type: boolean
+        description: 'Broken or partly kept promises nobody followed up (alias noFollowUp, added 1.73.0; combine with status to narrow).'
+      - name: noFollowUp
+        in: query
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        schema:
+          type: string
+        description: 'Added 1.73.0: member name, code, phone or loan number.'
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
       responses:
@@ -6136,13 +6146,69 @@ paths:
           $ref: '#/components/responses/Problem'
         '403':
           $ref: '#/components/responses/Problem'
+  /mf/promises/summary:
+    get:
+      tags:
+      - mf-field
+      operationId: mfPromisesSummary
+      summary: Promise counts and KPIs
+      description: 'Added in 1.73.0. Permission: `mf.promise.view`. Counts per status for the same filters as the list (from/to on the promised date, branchId, userId, customerId, q), plus open today, due this 7 days (ignoring the date range), broken / partly kept without a follow-up and the kept rate. Open promises past their date are judged first.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: customerId
+        in: query
+        schema:
+          type: string
+      - name: q
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPromiseSummary'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+  /mf/promises/{id}:
+    get:
+      tags:
+      - mf-field
+      operationId: mfPromiseGet
+      summary: One promise with its chain
+      description: 'Added in 1.73.0. Permission: `mf.promise.view`. `chain` holds every promise of the same chain, original first. 404 outside the caller scope.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPromiseDetail'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
   /mf/promises/{id}/cancel:
     post:
       tags:
       - mf-field
       operationId: mfPromiseCancel
       summary: Cancel a promise
-      description: 'Permission: `mf.promise.create`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.promise.create`. Only an open promise; a staff member cancels their own, a manager those of their branches. `reasonCode` added in 1.73.0. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
       parameters:
       - $ref: '#/components/parameters/Id'
       requestBody:
@@ -6150,7 +6216,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/MfReason'
+              $ref: '#/components/schemas/MfPromiseCancel'
       responses:
         '200':
           description: OK
@@ -6163,6 +6229,36 @@ paths:
         '403':
           $ref: '#/components/responses/Problem'
         '404':
+          $ref: '#/components/responses/Problem'
+  /mf/promises/{id}/resolve:
+    post:
+      tags:
+      - mf-field
+      operationId: mfPromiseResolve
+      summary: Resolve a promise by hand
+      description: 'Added in 1.73.0. Permission: `mf.promise.resolve` (office). An open, broken or partly kept promise is closed as `resolved` with a note (e.g. the member paid outside the app); 422 BUSINESS_RULE NOT_RESOLVABLE otherwise. Audited; the broken-promise inbox items close.'
+      parameters:
+      - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfPromiseResolve'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfPromise'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '422':
           $ref: '#/components/responses/Problem'
   /mf/pin-proposals:
     get:
@@ -12669,6 +12765,7 @@ components:
       - text
     MfPromise:
       type: object
+      description: 'Added in 1.73.0: customer, branch, createdAt, chainRootId, followUpId, closedAt, daysLate, shortfallPoisha, cancel and resolve details; status gains `resolved`.'
       properties:
         id:
           type: string
@@ -12678,8 +12775,28 @@ components:
           type: string
         loanId:
           type: string
+        branchId:
+          type: string
         createdBy:
           $ref: '#/components/schemas/MfUserRef'
+        customer:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              $ref: '#/components/schemas/MfName'
+            code:
+              type: string
+        branch:
+          type: object
+          properties:
+            id:
+              type: string
+            code:
+              type: string
+            name:
+              $ref: '#/components/schemas/MfName'
         promisedDate:
           type: string
           format: date
@@ -12687,24 +12804,114 @@ components:
           $ref: '#/components/schemas/MfMoney'
         status:
           type: string
+          enum: [open, kept, partially_kept, broken, resolved, cancelled, superseded]
         paidTowardPoisha:
           $ref: '#/components/schemas/MfMoney'
+        shortfallPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        daysLate:
+          type: integer
+          description: 'Days from the promised date to the day it was kept or resolved, or to today while it is unpaid; 0 for cancelled / superseded.'
         followUpOf:
+          type: string
+        followUpId:
+          type:
+          - string
+          - 'null'
+          description: 'The newest follow-up that is not cancelled; null = nobody followed up.'
+        chainRootId:
           type: string
         attempt:
           type: integer
         note:
           type: string
+        createdAt:
+          type: string
+          format: date-time
+        closedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        cancelReason:
+          type: string
+        reasonCode:
+          type: string
+          description: 'Cancel: customer_asked, wrong_amount, wrong_date, member_unreachable, entered_by_mistake, other. Resolve: paid_outside_app, rescheduled, member_unreachable, waived, other.'
+        cancelledBy:
+          $ref: '#/components/schemas/MfUserRef'
+        resolveNote:
+          type: string
+        resolvedBy:
+          $ref: '#/components/schemas/MfUserRef'
+        resolvedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        resolvedFrom:
+          type:
+          - string
+          - 'null'
+          description: 'The status the office resolved it from: open, broken or partially_kept.'
       required:
       - id
       - clientId
-      - customerId
-      - loanId
-      - promisedDate
-      - promisedAmountPoisha
-      - status
-      - paidTowardPoisha
-      - attempt
+    MfPromiseDetail:
+      allOf:
+      - $ref: '#/components/schemas/MfPromise'
+      - type: object
+        properties:
+          chain:
+            type: array
+            description: 'Every promise of the chain, original first (attempt, then time).'
+            items:
+              $ref: '#/components/schemas/MfPromise'
+    MfPromiseSummary:
+      type: object
+      properties:
+        counts:
+          type: object
+          additionalProperties:
+            type: integer
+          description: 'Per status (every status present, 0 when none) for the filters except status.'
+        total:
+          type: integer
+        openToday:
+          type: integer
+        dueThisWeek:
+          type: integer
+        noFollowUp:
+          type: integer
+        keptRatePct:
+          type:
+          - number
+          - 'null'
+        judgedPromisedPoisha:
+          $ref: '#/components/schemas/MfMoney'
+        judgedCollectedPoisha:
+          $ref: '#/components/schemas/MfMoney'
+    MfPromiseResolve:
+      type: object
+      properties:
+        note:
+          type: string
+          minLength: 5
+          maxLength: 500
+        reasonCode:
+          type: string
+          enum: [paid_outside_app, rescheduled, member_unreachable, waived, other]
+      required:
+      - note
+    MfPromiseCancel:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+        reasonCode:
+          type: string
+          enum: [customer_asked, wrong_amount, wrong_date, member_unreachable, entered_by_mistake, other]
     MfPromiseCreate:
       type: object
       properties:

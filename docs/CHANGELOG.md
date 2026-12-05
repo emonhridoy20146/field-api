@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — promise lifecycle for Ashar Alo (contract 1.73.0, FR-MF-126..129)
+- A promise now follows Howlader's concept, adapted to loans. New status `resolved`; `kept` is set as soon as enough money is collected on the loan (a voided or resolved collection re-judges), `partially_kept` / `broken` when the date (+ grace) passes, by the nightly job **and when the office reads** the list, one promise or the summary.
+- `POST /mf/promises/{id}/resolve` (new key `mf.promise.resolve`, office only): resolve an open, broken or partly kept promise with a note and optional reason code (audited, closes the inbox items). `POST /mf/promises/{id}/cancel` accepts `reasonCode`, a staff member can cancel only their own promise (others are 404), and the sync mutation `promise_cancel` takes the phone's clientId too.
+- Follow-up chain: only a broken or partly kept promise can be followed up (422 `PROMISE_FOLLOW_UP_INVALID`); promises carry `chainRootId` and the parent's `followUpId`; `GET /mf/promises/{id}` returns `chain`; list filters `noFollowUp` (also `withoutFollowUp`, now paged correctly and with partly kept), multiple `status` values, `q` (member). Inbox item `mf.promise.no_follow_up` after setting `mf.promises.followUpAlertDays` (default 2).
+- Each promise now has `customer`, `branch`, `createdBy` names, `daysLate`, `shortfallPoisha`, `closedAt`, cancel / resolve details. New `GET /mf/promises/summary` (counts per status, open today, due in 7 days, kept rate). `GET /mf/reports/promises` adds `keptRatePct`, `brokenWithoutFollowUp` and `byStaff`.
+- Migration `20261205-0001-mf-promise-lifecycle` backfills chains and adds indexes. Only the `microfinance` module changed. Tests: `test/integration/mf-promises.test.ts`.
 ### Added — a person's own shift and weekly off days (contract 1.72.0, FR-MF-161)
 - `MfUser` carries `shiftId` and `weeklyOffDays` (create and patch; null follows the branch). Attendance now really uses them: own shift, else the branch's default shift, else the settings default; weekly off days likewise. Before, the shifts and the branch's days that the admin could set were never read by the attendance rules (only the settings default was). An unknown or switched-off shift and a bad day name are `VALIDATION_FAILED`.
 ### Changed — names in the Microfinance audit list (FR-MF-190)

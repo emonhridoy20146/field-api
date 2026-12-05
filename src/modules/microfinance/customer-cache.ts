@@ -27,7 +27,7 @@ export async function refreshCustomer(customerId: string): Promise<void> {
   };
   // FR-MF-123: the cycle comes from the latest promise that was not superseded or cancelled
   const last = (await MfPromise().find({ customerId, status: { $nin: ['superseded', 'cancelled'] } }).sort({ createdAt: -1 }).limit(1).lean())[0];
-  const cycleState: Record<string, string> = { open: 'open', broken: 'broken', partially_kept: 'partial', kept: 'resolved' };
+  const cycleState: Record<string, string> = { open: 'open', broken: 'broken', partially_kept: 'partial', kept: 'resolved', resolved: 'resolved' };
   c.promiseCycle = last
     ? { state: cycleState[last.status as string] ?? 'none', promiseId: String(last._id), promisedDate: last.promisedDate, promisedAmountPoisha: last.promisedAmountPoisha }
     : { state: 'none' };
