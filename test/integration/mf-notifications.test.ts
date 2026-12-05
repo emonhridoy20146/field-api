@@ -81,6 +81,23 @@ describe('MF-7: notifications and notices', () => {
     expect(rec.filter((x: { acked: boolean }) => x.acked)).toHaveLength(1);
     expect((await fsA.post(MF('/notices/000000000000000000000000/ack'), {})).status).toBe(404);
   });
+  it('notices reach the phone by sync, and the ack mutation is applied once then replayed', async () => {
+    const r = await bm.post(MF('/notices'), { title: { bn: 'সিঙ্ক নোটিশ' }, body: { bn: 'বার্তা' }, requireAck: true });
+    let cursor: string | undefined;
+    let found = false;
+    for (let i = 0; i < 30 && !found; i++) {
+      const page = (await fsA.get(MF('/sync/bootstrap' + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : '')))).body;
+      found = page.items.some((x: { entity: string; id: string; data: { acked: boolean } }) => x.entity === 'notice' && x.id === r.body.id && x.data.acked === false);
+      if (page.done) break;
+      cursor = page.nextCursor;
+    }
+    expect(found).toBe(true);
+    const mut = { mutationId: randomUUID(), entity: 'notice_ack', op: 'create', payload: { noticeId: r.body.id }, clientTime: '2026-11-15T04:00:00Z' };
+    const p1 = await fsA.post(MF('/sync/push'), { mutations: [mut] });
+    expect(p1.body.results[0].status).toBe('applied');
+    expect((await fsA.post(MF('/sync/push'), { mutations: [mut] })).body.results[0].status).toBe('replayed');
+    expect((await fsA.get(MF('/notices'))).body.items.find((n: { id: string }) => n.id === r.body.id).acked).toBe(true);
+  });
   it('validates: a Bangla title is required; field staff cannot broadcast; read needs ids or all', async () => {
     expect((await bm.post(MF('/notices'), { title: { bn: ' ' }, body: { bn: 'x' } })).status).toBe(400);
     expect((await fsA.post(MF('/notices'), { title: { bn: 'ক' }, body: { bn: 'খ' } })).status).toBe(403);
