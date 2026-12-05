@@ -3,6 +3,7 @@ import { ctx } from '../../core/context/index.js';
 import { businessDate } from '../../core/time/index.js';
 import type { MfActor } from './auth.js';
 import { MfBranch, MfCollection, MfLoan, MfPinProposal, MfPromise, MfUser } from './models.js';
+import { loanView } from './loan-view.js';
 import { hasAllBranches } from './rbac.js';
 
 /** FR-MF-200…208. Branch scope only (reports are office numbers); money is poisha integers; everything is counted from the same rows the lists show. */
@@ -113,4 +114,30 @@ export async function staffPerformance(actor: MfActor, q: { month?: string; bran
   const users = await MfUser().find({ _id: { $in: [...by.keys()] } }).lean();
   const rows = [...by.entries()].map(([userId, v]) => ({ userId, name: users.find((u) => String(u._id) === userId)?.name ?? null, ...v })).sort((a, b) => b.collectedPoisha - a.collectedPoisha);
   return { month: q.month, rows, totals: { receipts: cols.length, collectedPoisha: sum(cols) } };
+}
+
+const BUCKETS = [{ key: 'current', max: 0 }, { key: 'd1_7', max: 7 }, { key: 'd8_30', max: 30 }, { key: 'd31_90', max: 90 }, { key: 'd90_plus', max: Infinity }];
+
+/** FR-MF-201: active loans by days overdue; the outstanding of all buckets equals the portfolio total for the same filter. */
+export async function ageing(actor: MfActor, q: { branchId?: string }) {
+  const loans = await MfLoan().find({ ...branchScope(actor, q.branchId), status: 'active' });
+  const out = BUCKETS.map((b) => ({ key: b.key, loans: 0, outstandingPoisha: 0, arrearsPoisha: 0 }));
+  for (const l of loans) {
+    const v = (await loanView(l)).derived;
+    const i = BUCKETS.findIndex((b) => v.daysOverdue <= b.max);
+    const row = out[i === -1 ? out.length - 1 : i]!;
+    row.loans += 1; row.outstandingPoisha += v.outstandingPoisha; row.arrearsPoisha += v.arrearsPoisha;
+  }
+  return { rows: out, totals: { loans: loans.length, outstandingPoisha: out.reduce((x, r) => x + r.outstandingPoisha, 0), arrearsPoisha: out.reduce((x, r) => x + r.arrearsPoisha, 0) } };
+}
+
+/** FR-MF-208: my own month: receipts and money collected, promises made. */
+export async function myMonth(actor: MfActor, q: { month?: string }) {
+  const { from, to } = monthRange(q.month ?? '');
+  const [cols, proms] = await Promise.all([
+    MfCollection().find({ collectorId: actor.id, counted: true, businessDate: { $gte: from, $lte: to } }, { amountPoisha: 1 }).lean() as unknown as Promise<Amt[]>,
+    MfPromise().countDocuments({ userId: actor.id, promisedDate: { $gte: from, $lte: to } }),
+  ]);
+  const row = { receipts: cols.length, collectedPoisha: sum(cols), promises: proms };
+  return { month: q.month, rows: [row], totals: row };
 }

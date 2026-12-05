@@ -373,7 +373,8 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/inbox/:id/snooze', perm('mf.inbox.view'), async (req, _r, a) => IB.snooze(a, id(req), parse(z.object({ until: z.string() }), req.body).until), INB);
   add('GET', '/mf/search', 'self', async (req, _r, a) => SE.search(a, q(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
-  add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => RP.portfolio(a, q(req)));
+  add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => ({ ...(await RP.portfolio(a, q(req))), ageing: (await RP.ageing(a, q(req))).rows }));
+  add('GET', '/mf/reports/me', 'self', async (req, _r, a) => RP.myMonth(a, q(req)));
   add('GET', '/mf/reports/collection-sheet', perm('mf.report.view'), async (req, _r, a) => RP.collectionSheet(a, q(req)));
   add('GET', '/mf/reports/staff-performance', perm('mf.report.view'), async (req, _r, a) => RP.staffPerformance(a, q(req)));
   add('GET', '/mf/reports/promises', perm('mf.report.view'), async (req, _r, a) => RP.promisesReport(a, q(req)));
