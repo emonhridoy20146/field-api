@@ -108,7 +108,7 @@ describe('MF-7: dashboard and reports', () => {
     expect(rows.reduce((x, r) => x + r.outstandingPoisha, 0)).toBe(pf.totals.outstandingPoisha);
     expect(rows.reduce((x, r) => x + r.loans, 0)).toBe(pf.totals.loans);
     const me = (await fsA.get(MF('/reports/me?month=2026-11'))).body;
-    expect(me.totals).toEqual({ receipts: 1, collectedPoisha: 50_000, promises: 0 });
+    expect(me.totals).toEqual({ receipts: 1, collectedPoisha: 50_000, visits: 0, promises: 0, promisesKept: 0, presentDays: 0, lateDays: 0 });
     expect((await fsA.get(MF('/reports/me?month=bad'))).status).toBe(400);
   });
   it('rejects a bad range or group, and field staff have no report key', async () => {
