@@ -131,6 +131,16 @@ describe('pull (FR-SYNC-001/004)', () => {
     expect(small.body.changes.length).toBeLessThanOrEqual(2);
   });
 
+  it('the cash position goes to anyone who may record a deposit, not only field staff (owner report 2026-12-05)', async () => {
+    const bm = await as(t, '01700000002');
+    const r = await bm.get(`/sync/pull?cursor=${pullCursor}`);
+    expect(r.status).toBe(200);
+    expect(typeof r.body.cash?.onHandPoisha).toBe('number');
+    const vw = await as(t, '01700000006');
+    const v = await vw.get(`/sync/pull?cursor=${pullCursor}`);
+    expect(v.body.cash).toBeUndefined();
+  });
+
   it("does not leak another staff member's changes; losing scope becomes a tombstone", async () => {
     const fs2 = await as(t, '01700000004');
     const r = await fs2.get('/sync/pull?cursor=s_0');
