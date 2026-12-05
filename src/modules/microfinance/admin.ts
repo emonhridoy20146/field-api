@@ -78,7 +78,7 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   if (b.branchIds) await assertBranches(a, b.branchIds);
   const before = { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId };
   for (const k of ['name', 'username', 'role', 'branchIds', 'employeeCode', 'linkedFosUserId'] as const) if (b[k] !== undefined) (u as any)[k] = k === 'username' ? String(b[k]).toLowerCase() : b[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (b.phone) {
+  if (b.phone && b.phone !== u.phone) { // an unchanged phone is kept as it is (the linked owner has a placeholder, not a mobile number)
     const p = normalizeBdPhone(b.phone);
     if (!p) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
     u.phone = p;
