@@ -1,4 +1,4 @@
-import { model, models, Schema } from 'mongoose';
+import mongoose, { Schema } from 'mongoose';
 
 /**
  * The places collection both businesses share (owner decision 2026-12-05): Howlader's `map_places`, on the main
@@ -20,5 +20,5 @@ const schema = new Schema(
   },
   { collection: 'map_places', versionKey: false },
 );
-const make = () => model('MfSharedPlace', schema);
-export const SharedPlace = () => (models.MfSharedPlace ?? make()) as unknown as ReturnType<typeof make>;
+const make = () => mongoose.model('MfSharedPlace', schema);
+export const SharedPlace = () => (mongoose.models.MfSharedPlace ?? make()) as unknown as ReturnType<typeof make>;
