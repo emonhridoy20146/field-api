@@ -91,4 +91,16 @@ describe('places (FR-MF-043)', () => {
     const list = await sa.get(MF('/places?q=' + encodeURIComponent('ফার্মেসি')));
     expect(list.body.items.filter((p: { name: string }) => p.name === 'ফার্মেসি')).toHaveLength(1);
   });
+  it('an edit made before the create synced names the place by its clientId', async () => {
+    const mutationId = randomUUID();
+    const send = (entity: string, payload: Record<string, unknown>, id: string) =>
+      fsA.post(MF('/sync/push'), { mutations: [{ mutationId: id, entity, op: entity === 'place' ? 'create' : 'update', payload, clientTime: new Date().toISOString() }] }, idem());
+    expect((await send('place', { name: 'দোকান-ক', icon: 'shop', location: dhaka }, mutationId)).body.results[0].status).toBe('applied');
+    const e = await send('place_edit', { placeClientId: mutationId, name: 'দোকান-খ' }, randomUUID());
+    expect(e.body.results[0].status).toBe('applied');
+    const list = await sa.get(MF('/places?q=' + encodeURIComponent('দোকান-খ')));
+    expect(list.body.items).toHaveLength(1);
+    const bad = await send('place_edit', { placeClientId: randomUUID(), name: 'x' }, randomUUID());
+    expect(bad.body.results[0].status).not.toBe('applied');
+  });
 });
