@@ -211,3 +211,6 @@ export const MfNotice = () =>
 
 export const MfInboxItem = () =>
   mfModel('MfInboxItem', new Schema({ type: String, severity: String, status: { type: String, default: 'open' }, title: String, link: String, branchId: String, dedupeKey: String, snoozedUntil: Date, resolvedBy: String, resolvedAt: Date, createdAt: Date }, opts('mf_inbox')));
+
+export const MfPushToken = () =>
+  mfModel('MfPushToken', new Schema({ userId: String, deviceId: String, fcmToken: String, updatedAt: Date }, opts('mf_push_tokens')));

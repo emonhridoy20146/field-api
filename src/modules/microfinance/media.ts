@@ -2,7 +2,9 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { storage, URL_TTL_SEC } from '../../core/storage/index.js';
 import type { MfActor } from './auth.js';
+import { recordAudit } from './audit.js';
 import { MfMedia } from './models.js';
+import { settingValue } from './settings.js';
 import { hasAllBranches } from './rbac.js';
 
 /** FR-MF-103: camera photos only (kinds below), presigned PUT under the `mf/` prefix, one row per owner + file. */
@@ -55,4 +57,35 @@ export async function mfSignedUrl(actor: MfActor, id: string, origin?: string) {
 /** A media id the actor uploaded (used before a visit, a collection or a pin names it). */
 export async function ownsMedia(actor: MfActor, id?: string): Promise<boolean> {
   return !id || (isOid(id) && !!(await MfMedia().exists({ _id: id, ownerId: actor.id })));
+}
+
+/** FR-MF-018: a month of media is purgeable only when it is older than the retention setting; the person types "DELETE YYYY-MM". */
+async function purgeWindow(month: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month ?? '')) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'month', message: 'YYYY-MM' }] });
+  const keep = (await settingValue<number>('mf.media.retentionMonths', null)) ?? 12;
+  const now = ctx().clock.now();
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const monthsAgo = (now.getUTCFullYear() - y) * 12 + (now.getUTCMonth() + 1 - m);
+  if (monthsAgo < keep) throw new AppError('BUSINESS_RULE', { reason: 'WITHIN_RETENTION', details: { retentionMonths: keep } });
+  const from = new Date(`${month}-01T00:00:00+06:00`);
+  const to = new Date(Date.UTC(y, m, 1) - 6 * 3600_000);
+  return { from, to, filter: { capturedAt: { $gte: from, $lt: to }, status: { $ne: 'purged' } } };
+}
+export async function retentionPreview(month: string) {
+  const w = await purgeWindow(month);
+  const rows = await MfMedia().find(w.filter, { sizeBytes: 1 }).lean();
+  return { month, count: rows.length, bytes: rows.reduce((s, r) => s + ((r.sizeBytes as number) ?? 0), 0) };
+}
+export async function purgeMonth(actor: MfActor, b: { month: string; confirm: string }) {
+  if (b.confirm !== `DELETE ${b.month}`) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'confirm', message: `type DELETE ${b.month}` }] });
+  const w = await purgeWindow(b.month);
+  const rows = await MfMedia().find(w.filter).lean();
+  let purged = 0;
+  for (const r of rows) {
+    await storage().delete(r.key as string).catch(() => undefined);
+    await MfMedia().updateOne({ _id: r._id }, { $set: { status: 'purged' } });
+    purged += 1;
+  }
+  await recordAudit({ actorId: actor.id, action: 'mf.media.purged', entity: 'media', entityId: b.month, after: { purged } });
+  return { month: b.month, purged };
 }

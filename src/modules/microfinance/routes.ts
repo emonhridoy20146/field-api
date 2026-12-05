@@ -375,6 +375,9 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/inbox', perm('mf.inbox.view'), async (req, _r, a) => IB.list(a, q(req)), INB);
   add('POST', '/mf/inbox/:id/resolve', perm('mf.inbox.view'), async (req, _r, a) => IB.resolve(a, id(req)), INB);
   add('POST', '/mf/inbox/:id/snooze', perm('mf.inbox.view'), async (req, _r, a) => IB.snooze(a, id(req), parse(z.object({ until: z.string() }), req.body).until), INB);
+  add('POST', '/mf/devices/push-token', 'self', async (req, reply, a) => { await NT.registerPushToken(a, parse(z.object({ deviceId: z.string().min(3).max(100), fcmToken: z.string().min(10).max(4096) }), req.body)); reply.code(204); });
+  add('GET', '/mf/media/retention-preview', perm('mf.media.delete'), async (req, _r, _a) => MD.retentionPreview(String(q(req).month ?? '')));
+  add('POST', '/mf/media/purge', perm('mf.media.delete'), async (req, _r, a) => MD.purgeMonth(a, parse(z.object({ month: z.string(), confirm: z.string() }), req.body)));
   add('GET', '/mf/search', 'self', async (req, _r, a) => SE.search(a, q(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => ({ ...(await RP.portfolio(a, q(req))), ageing: (await RP.ageing(a, q(req))).rows }));
