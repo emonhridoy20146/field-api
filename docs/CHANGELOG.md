@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — editing the linked owner, and attendance only for field staff (A10/A16, FR-MF-022, FR-MF-160)
+- `PATCH /mf/users/:id`: a phone that is unchanged is kept without being validated again. The linked owner has a placeholder instead of a mobile number, so giving them every branch in Microfinance → Users answered 400 `VALIDATION_FAILED`.
+- `GET /mf/attendance/days` lists active field staff only (`mf_field_staff`); a super admin or a manager no longer appears. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`, `mf-attendance.test.ts`.
+- `POST /mf/users/:id/deactivate` refuses a super admin (422 `SUPER_ADMIN_NOT_DEACTIVATED`, or `LAST_SUPER_ADMIN`) and refuses deactivating yourself (`CANNOT_DEACTIVATE_SELF`); change the role first. Test: `mf-isolation.test.ts`.
 ### Fixed — branch list for a super admin / area manager (A10, FR-MF-022)
 - `GET /mf/auth/me` (and the login and exchange answers) listed only the branches in the user's own `branchIds`, so the linked owner (who has none) saw an empty branch list in the new-customer form. A super admin or area manager now gets every active branch, with a home branch. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`.
 

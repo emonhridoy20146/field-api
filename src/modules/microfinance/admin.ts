@@ -78,7 +78,7 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   if (b.branchIds) await assertBranches(a, b.branchIds);
   const before = { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId };
   for (const k of ['name', 'username', 'role', 'branchIds', 'employeeCode', 'linkedFosUserId'] as const) if (b[k] !== undefined) (u as any)[k] = k === 'username' ? String(b[k]).toLowerCase() : b[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (b.phone) {
+  if (b.phone && b.phone !== u.phone) { // an unchanged phone is kept as it is (the linked owner has a placeholder, not a mobile number)
     const p = normalizeBdPhone(b.phone);
     if (!p) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
     u.phone = p;
@@ -106,7 +106,9 @@ export async function setActive(a: MfActor, uid: string, active: boolean, reason
   const u = await MfUser().findOne({ _id: uid, ...scopeFilter(a) });
   if (!u) throw new AppError('NOT_FOUND');
   mayManage(a, u.role as string);
-  if (!active && u.role === 'mf_super_admin' && (await lastSuperAdmin(uid))) throw new AppError('BUSINESS_RULE', { reason: 'LAST_SUPER_ADMIN' });
+  if (!active && uid === a.id) throw new AppError('BUSINESS_RULE', { reason: 'CANNOT_DEACTIVATE_SELF' });
+  // A super admin is never switched off from the Users page (owner decision 2026-12-05): change the role first.
+  if (!active && u.role === 'mf_super_admin') throw new AppError('BUSINESS_RULE', { reason: (await lastSuperAdmin(uid)) ? 'LAST_SUPER_ADMIN' : 'SUPER_ADMIN_NOT_DEACTIVATED' });
   u.active = active;
   await u.save();
   if (!active) await MfSession().updateMany({ userId: uid, revokedAt: null }, { $set: { revokedAt: ctx().clock.now() } });

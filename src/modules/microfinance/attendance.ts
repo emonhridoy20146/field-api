@@ -136,7 +136,8 @@ export async function month(actor: MfActor, ym: string) {
 export async function myShift(actor: MfActor) { const s = await shiftFor(actor.branchIds[0] ?? ''); return { id: 'default', name: { bn: 'নিয়মিত শিফট', en: 'Regular shift' }, startTime: s.start, endTime: s.end, graceMin: s.lateGraceMin, breakMin: s.breakLimitMin, active: true }; }
 
 async function staffOf(actor: MfActor, q: { branchId?: string; userId?: string }) {
-  const f: Record<string, unknown> = { active: true };
+  // Attendance is only for field staff (office roles do not clock in); the days list never shows a super admin or a manager.
+  const f: Record<string, unknown> = { active: true, role: 'mf_field_staff' };
   if (q.userId) f._id = q.userId;
   if (!hasAllBranches(actor.role)) f.branchIds = { $in: actor.branchIds };
   if (q.branchId) f.branchIds = q.branchId;
