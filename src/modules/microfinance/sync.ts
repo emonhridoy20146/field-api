@@ -7,7 +7,7 @@ import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNoti
 import { meOf } from './auth.js';
 import * as PL from './places.js';
 import { syncSharedPlaces } from './places.js';
-import { PlaceModel } from '../places/models/place.model.js';
+import { SharedPlace } from './shared-places.js';
 import { customerDetail, scopeFilter } from './customers.js';
 import { loanDto } from './loan-view.js';
 import { collectionDto } from './collections.js';
@@ -84,7 +84,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: PlaceModel }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: SharedPlace() }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
   if (stageName === 'customer') Object.assign(f, scope);

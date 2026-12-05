@@ -104,7 +104,8 @@ describe('places (FR-MF-043)', () => {
     expect(bad.body.results[0].status).not.toBe('applied');
   });
   it('places set from the Howlader app are listed, reach the MF feed, and an MF place is stored in the same shared collection', async () => {
-    const { PlaceModel } = await import('../../src/modules/places/models/place.model.js');
+    const { SharedPlace } = await import('../../src/modules/microfinance/shared-places.js');
+    const PlaceModel = SharedPlace();
     const { syncSharedPlaces } = await import('../../src/modules/microfinance/places.js');
     await syncSharedPlaces(true); // first look sets the watermark
     const now = new Date();

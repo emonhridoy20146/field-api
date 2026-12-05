@@ -4,7 +4,7 @@ import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { recordMfChange } from './feed.js';
 import { MfBranch } from './models.js';
-import { PlaceModel } from '../places/models/place.model.js';
+import { SharedPlace } from './shared-places.js';
 import { mfConn } from './db.js';
 import { permissionSet } from './rbac.js';
 
@@ -38,7 +38,7 @@ export const placeDto = (p: any) => ({
 export async function list(_actor: MfActor, q: { q?: string; bbox?: string }) {
   const f: Record<string, unknown> = { status: 'active' };
   if (q.q) f.name = { $regex: q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
-  const rows = await PlaceModel.find(f).sort({ name: 1 }).limit(2000).lean();
+  const rows = await SharedPlace().find(f).sort({ name: 1 }).limit(2000).lean();
   return { items: rows.map(placeDto) };
 }
 
@@ -56,11 +56,11 @@ export async function publishMf(id: string, op: 'upsert' | 'delete') {
 export async function create(actor: MfActor, b: PlaceIn) {
   check(b);
   if (b.clientId) {
-    const prior = await PlaceModel.findOne({ createdBy: actor.id, clientId: b.clientId }).lean();
+    const prior = await SharedPlace().findOne({ createdBy: actor.id, clientId: b.clientId }).lean();
     if (prior) return { place: placeDto(prior), replayed: true };
   }
   const now = ctx().clock.now();
-  const doc = await PlaceModel.create({
+  const doc = await SharedPlace().create({
     clientId: b.clientId ?? null, name: b.name.trim(), note: b.note?.trim() || null, icon: b.icon, point: { type: 'Point', coordinates: [b.location.lng, b.location.lat] },
     branchId: null, status: 'active', createdBy: actor.id, updatedBy: actor.id, createdAt: now, updatedAt: now,
     events: [{ type: 'created', by: actor.id, at: now, note: null, from: null, to: { lat: b.location.lat, lng: b.location.lng }, clientId: null }],
@@ -72,7 +72,7 @@ export async function create(actor: MfActor, b: PlaceIn) {
 
 export async function edit(actor: MfActor, id: string, b: { name?: string; note?: string | null; icon?: string; location?: { lat: number; lng: number } }) {
   check(b);
-  const p = await PlaceModel.findOne({ _id: id, status: 'active' });
+  const p = await SharedPlace().findOne({ _id: id, status: 'active' });
   if (!p) throw new AppError('NOT_FOUND');
   const manage = (await permissionSet(actor)).has('mf.place.manage');
   if (!manage && p.createdBy !== actor.id) throw new AppError('FORBIDDEN', { reason: 'ONLY_YOUR_OWN_PLACE' });
@@ -93,13 +93,13 @@ export async function edit(actor: MfActor, id: string, b: { name?: string; note?
 
 /** A phone edits its own place before the create came back: resolve it by the clientId (= the create's mutationId). */
 export async function idByClientId(actor: MfActor, clientId: string): Promise<string> {
-  const p = clientId ? await PlaceModel.findOne({ createdBy: actor.id, clientId, status: 'active' }).lean() : null;
+  const p = clientId ? await SharedPlace().findOne({ createdBy: actor.id, clientId, status: 'active' }).lean() : null;
   if (!p) throw new AppError('NOT_FOUND');
   return String(p._id);
 }
 
 export async function remove(actor: MfActor, id: string, reason?: string) {
-  const p = await PlaceModel.findOne({ _id: id, status: 'active' });
+  const p = await SharedPlace().findOne({ _id: id, status: 'active' });
   if (!p) throw new AppError('NOT_FOUND');
   p.status = 'deleted';
   p.deletedAt = ctx().clock.now();
@@ -116,11 +116,11 @@ export async function remove(actor: MfActor, id: string, reason?: string) {
 /** Sync pull: every active place (global), ids given. */
 export async function syncLoad(ids: string[]): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
-  for (const p of await PlaceModel.find({ _id: { $in: ids }, status: 'active' }).lean()) out.set(String(p._id), placeDto(p));
+  for (const p of await SharedPlace().find({ _id: { $in: ids }, status: 'active' }).lean()) out.set(String(p._id), placeDto(p));
   return out;
 }
 export async function snapshotIds(): Promise<string[]> {
-  return (await PlaceModel.find({ status: 'active' }, { _id: 1 }).sort({ _id: 1 }).lean()).map((p) => String(p._id));
+  return (await SharedPlace().find({ status: 'active' }, { _id: 1 }).sort({ _id: 1 }).lean()).map((p) => String(p._id));
 }
 
 /**
@@ -137,7 +137,7 @@ export async function syncSharedPlaces(force = false): Promise<void> {
   const mark = (await meta.findOne({ _id: 'places_watermark' as never })) as { at?: Date } | null;
   if (!mark?.at) { await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: ctx().clock.now() } }, { upsert: true }); return; } // first look: the snapshot already has everything
   const since = mark.at;
-  const rows = await PlaceModel.find({ updatedAt: { $gt: since } }, { _id: 1, status: 1, updatedAt: 1 }).sort({ updatedAt: 1 }).limit(500).lean();
+  const rows = await SharedPlace().find({ updatedAt: { $gt: since } }, { _id: 1, status: 1, updatedAt: 1 }).sort({ updatedAt: 1 }).limit(500).lean();
   if (!rows.length) return;
   for (const r of rows) await publishMf(String(r._id), r.status === 'deleted' ? 'delete' : 'upsert');
   await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: rows[rows.length - 1]!.updatedAt } }, { upsert: true });
