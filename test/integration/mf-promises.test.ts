@@ -128,8 +128,11 @@ describe('MF-5b: promises', () => {
     expect((await pay(30_000)).status).toBe(201);
     t.clock.set('2026-11-22T04:00:00Z');
     const { evaluatePromises } = await import('../../src/modules/microfinance/promises.js');
-    expect((await evaluatePromises()).kept).toBe(1);
+    // enough money arrived on the 19th: kept at once, not only at the nightly run (FR-MF-122)
+    expect((await evaluatePromises()).kept).toBe(0);
     expect(await cycle()).toBe('resolved');
+    await relogin();
+    expect((await bm.get(MF(`/promises?customerId=${cust}&status=kept`))).body.items).toHaveLength(1);
     await relogin();
     const p2 = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-11-23', promisedAmountPoisha: 100_000 }))).body;
     expect((await pay(40_000)).status).toBe(201);
@@ -155,5 +158,103 @@ describe('MF-5b: promises', () => {
     const off = await fsA.get(MF('/promises'));
     expect(off.status).toBe(403);
     expect(off.body.details.flag).toBe('mf.module.promises');
+  });
+});
+
+describe('MF-5c: promise lifecycle (chain, resolve, cancel reasons, summary)', () => {
+  it('a broken promise has days late, outcome amounts, names and a chain; summary counts', async () => {
+    t.clock.set('2026-11-26T04:00:00Z');
+    await relogin();
+    await sa.put(MF('/feature-flags/mf.module.promises'), { enabled: true, reason: 'test' });
+    const a = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-11-27', promisedAmountPoisha: 70_000 }))).body;
+    expect(a.status).toBe('open');
+    expect(a.customer.name.bn).toBe('রহিমা বেগম');
+    expect(a.branch.code).toBeTruthy();
+    expect(a.createdBy.name.bn).toBe('FSA');
+    expect(a.chainRootId).toBe(a.id);
+    t.clock.set('2026-11-29T04:00:00Z'); // two days after the promised 27th, nothing paid
+    await relogin();
+    // broken on read: nobody ran the nightly job
+    const row = (await bm.get(MF(`/promises/${a.id}`))).body;
+    expect(row.status).toBe('broken');
+    expect(row.daysLate).toBe(2);
+    expect(row.paidTowardPoisha).toBe(0);
+    expect(row.shortfallPoisha).toBe(70_000);
+    const nofu = (await bm.get(MF('/promises?noFollowUp=true'))).body.items as { id: string }[];
+    expect(nofu.map((x) => x.id)).toContain(a.id);
+    // not a broken one: cannot be followed up
+    const open = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-12-02' }))).body;
+    expect((await fsA.post(MF('/promises'), promise({ promisedDate: '2026-12-03', followUpOf: open.id }))).status).toBe(422);
+    // follow-up: the chain root is the original, the parent shows its follow-up
+    const fu = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-12-03', followUpOf: a.id, promisedAmountPoisha: 40_000 }))).body;
+    expect(fu.attempt).toBe(2);
+    expect(fu.chainRootId).toBe(a.id);
+    const parent = (await bm.get(MF(`/promises/${a.id}`))).body;
+    expect(parent.followUpId).toBe(fu.id);
+    expect(parent.chain.map((c: { id: string }) => c.id)).toEqual([a.id, fu.id]);
+    expect((await bm.get(MF('/promises?noFollowUp=true'))).body.items.map((x: { id: string }) => x.id)).not.toContain(a.id);
+    const sum = (await bm.get(MF('/promises/summary'))).body;
+    expect(sum.counts.broken).toBeGreaterThanOrEqual(2);
+    expect(sum.counts.open).toBeGreaterThanOrEqual(1);
+    expect(sum.keptRatePct).toBeGreaterThanOrEqual(0);
+    expect(typeof sum.noFollowUp).toBe('number');
+  });
+
+  it('a cancelled follow-up gives the parent its marker back; cancel keeps the reason and code; staff cannot cancel others', async () => {
+    await relogin();
+    const broken = (await bm.get(MF('/promises?noFollowUp=true'))).body.items[0];
+    expect(broken).toBeTruthy();
+    const fu = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-12-04', followUpOf: broken.id }))).body;
+    expect((await bm.get(MF(`/promises/${broken.id}`))).body.followUpId).toBe(fu.id);
+    const c = await bm.post(MF(`/promises/${fu.id}/cancel`), { reason: 'wrong amount entered', reasonCode: 'wrong_amount' });
+    expect(c.status).toBe(200);
+    expect(c.body.status).toBe('cancelled');
+    expect(c.body.reasonCode).toBe('wrong_amount');
+    expect(c.body.cancelledBy.name.bn).toBe('BMA');
+    expect((await bm.get(MF(`/promises/${broken.id}`))).body.followUpId).toBeNull();
+    expect((await bm.post(MF(`/promises/${fu.id}/cancel`), { reasonCode: 'nope' })).status).toBe(400);
+  });
+
+  it('the office resolves a broken promise with a note; staff cannot; the item leaves the no-follow-up list and the inbox', async () => {
+    await relogin();
+    await fsA.post(MF('/promises'), promise({ promisedDate: '2026-11-30', promisedAmountPoisha: 25_000 }));
+    t.clock.set('2026-12-02T04:00:00Z');
+    await relogin();
+    const broken = (await bm.get(MF('/promises?noFollowUp=true&status=broken'))).body.items[0];
+    expect(await mfConn().collection('mf_inbox').countDocuments({ dedupeKey: `promise:${broken.id}`, status: 'open' })).toBe(1);
+    expect((await fsA.post(MF(`/promises/${broken.id}/resolve`), { note: 'paid at the office' })).status).toBe(403);
+    expect((await bm.post(MF(`/promises/${broken.id}/resolve`), { note: 'abc' })).status).toBe(400);
+    const r = await bm.post(MF(`/promises/${broken.id}/resolve`), { note: 'paid at the office on 27 Nov', reasonCode: 'paid_outside_app' });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('resolved');
+    expect(r.body.resolvedFrom).toBe('broken');
+    expect(r.body.resolveNote).toContain('paid at the office');
+    expect(r.body.resolvedBy.name.bn).toBe('BMA');
+    expect(await mfConn().collection('mf_inbox').countDocuments({ dedupeKey: `promise:${broken.id}`, status: 'open' })).toBe(0);
+    expect((await bm.get(MF('/promises?noFollowUp=true'))).body.items.map((x: { id: string }) => x.id)).not.toContain(broken.id);
+    expect((await bm.post(MF(`/promises/${broken.id}/resolve`), { note: 'again again' })).status).toBe(422);
+    expect((await sa.get(MF('/promises/summary'))).body.counts.resolved).toBeGreaterThanOrEqual(1);
+  });
+
+  it('money arriving after a broken date but counted within it turns broken into kept; a no-follow-up alert is raised after the alert days', async () => {
+    t.clock.set('2026-12-06T04:00:00Z');
+    await relogin();
+    const mk = (await fsA.post(MF('/promises'), promise({ promisedDate: '2026-12-07', promisedAmountPoisha: 20_000 }))).body;
+    t.clock.set('2026-12-10T04:00:00Z');
+    const { evaluatePromises, followUpAlerts } = await import('../../src/modules/microfinance/promises.js');
+    expect((await evaluatePromises()).broken).toBeGreaterThanOrEqual(1);
+    t.clock.set('2026-12-13T04:00:00Z');
+    expect(await followUpAlerts()).toBeGreaterThanOrEqual(1);
+    expect(await mfConn().collection('mf_inbox').countDocuments({ type: 'mf.promise.no_follow_up', status: 'open' })).toBeGreaterThanOrEqual(1);
+    expect(mk.status).toBe('open');
+  });
+
+  it('the report carries the kept rate, the no-follow-up count and a row per staff member', async () => {
+    await relogin();
+    const r = (await sa.get(MF('/reports/promises?month=2026-11'))).body;
+    expect(r.byStaff.length).toBeGreaterThan(0);
+    expect(r.byStaff[0].staff.name.bn).toBe('FSA');
+    expect(r.keptRatePct).not.toBeUndefined();
+    expect(typeof r.brokenWithoutFollowUp).toBe('number');
   });
 });

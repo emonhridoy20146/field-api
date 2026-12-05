@@ -225,10 +225,17 @@ export async function autoClose(): Promise<number> {
 }
 
 // ---------- leave (FR-MF-165)
-const leaveDto = (l: MfDoc) => ({
+const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400_000) + 1;
+const leaveDto = (l: MfDoc, extra: { user?: MfDoc | null; branch?: MfDoc | null; approvedDaysThisYear?: number; annualDays?: number | null } = {}) => ({
   id: String(l._id), userId: l.userId, from: l.from, to: l.to, status: l.status, ...(l.reason ? { reason: l.reason } : {}),
   // additive: the phone shows when it asked and what the manager answered
   createdAt: iso(l.createdAt), ...(l.decidedAt ? { decidedAt: iso(l.decidedAt) } : {}), ...(l.decisionReason ? { decisionReason: l.decisionReason } : {}),
+  // 1.73.0 (office list): days asked, who, branch and the approved days this year against the optional yearly allowance
+  days: daysBetween(l.from, l.to),
+  ...(extra.user ? { user: { id: String(extra.user._id), name: { bn: extra.user.name?.bn ?? '', ...(extra.user.name?.en ? { en: extra.user.name.en } : {}) }, employeeCode: extra.user.employeeCode ?? '' } } : {}),
+  ...(extra.branch ? { branch: { id: String(extra.branch._id), code: extra.branch.code as string } } : {}),
+  ...(extra.approvedDaysThisYear != null ? { approvedDaysThisYear: extra.approvedDaysThisYear } : {}),
+  ...(extra.annualDays != null ? { annualDays: extra.annualDays } : {}),
 });
 export async function createLeave(actor: MfActor, b: { clientId?: string; from: string; to: string; reason?: string }) {
   if (b.to < b.from) throw bad('to', 'not before the start');
@@ -236,11 +243,35 @@ export async function createLeave(actor: MfActor, b: { clientId?: string; from: 
   const l = await MfLeave().create({ ...b, userId: actor.id, branchId: actor.branchIds[0] ?? '', createdAt: ctx().clock.now() });
   return leaveDto(l);
 }
-export async function listLeave(actor: MfActor) {
+export async function listLeave(actor: MfActor, q: { status?: string; userId?: string; branchId?: string; from?: string; to?: string } = {}) {
   const f: Record<string, unknown> = {};
-  if (!(await permissionSet(actor)).has('mf.attendance.manage')) f.userId = actor.id;
+  const office = (await permissionSet(actor)).has('mf.attendance.manage');
+  if (!office) f.userId = actor.id;
   else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
-  return { items: (await MfLeave().find(f).sort({ _id: -1 }).limit(200).lean()).map(leaveDto) };
+  if (office && q.userId) f.userId = q.userId;
+  if (q.branchId) f.branchId = hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
+  // leave that touches the range
+  if (q.from) f.to = { $gte: q.from };
+  if (q.to) f.from = { $lte: q.to };
+  const g = await MfLeave().aggregate([{ $match: f }, { $group: { _id: '$status', n: { $sum: 1 } } }]);
+  const counts: Record<string, number> = { pending: 0, approved: 0, rejected: 0, cancelled: 0 };
+  for (const r of g) counts[r._id as string] = r.n as number;
+  if (q.status) f.status = q.status;
+  const rows = await MfLeave().find(f).sort({ _id: -1 }).limit(200).lean();
+  const ids = [...new Set(rows.map((r) => r.userId as string))];
+  const year = businessDate(ctx().clock.now()).slice(0, 4);
+  const [users, branches, taken] = await Promise.all([
+    MfUser().find({ _id: { $in: ids } }, { name: 1, employeeCode: 1 }).lean(),
+    MfBranch().find({ _id: { $in: [...new Set(rows.map((r) => r.branchId as string).filter(Boolean))] } }, { code: 1 }).lean(),
+    MfLeave().find({ userId: { $in: ids }, status: 'approved', from: { $lte: `${year}-12-31` }, to: { $gte: `${year}-01-01` } }, { userId: 1, from: 1, to: 1 }).lean(),
+  ]);
+  const U = new Map(users.map((u) => [String(u._id), u]));
+  const B = new Map(branches.map((b) => [String(b._id), b]));
+  const used = new Map<string, number>();
+  for (const t of taken) used.set(t.userId as string, (used.get(t.userId as string) ?? 0) + daysBetween(t.from < `${year}-01-01` ? `${year}-01-01` : t.from, t.to > `${year}-12-31` ? `${year}-12-31` : t.to));
+  const allowance = (await settingValue<number>('mf.leave.annualDays', null)) ?? 0; // 0 = no yearly allowance set
+  const annual = allowance > 0 ? allowance : null;
+  return { items: rows.map((l) => leaveDto(l, { user: U.get(l.userId as string), branch: B.get(l.branchId as string), approvedDaysThisYear: used.get(l.userId as string) ?? 0, annualDays: annual })), counts };
 }
 export async function decideLeave(actor: MfActor, id: string, b: { decision: 'approve' | 'reject'; reason?: string }) {
   const l = await MfLeave().findById(id);

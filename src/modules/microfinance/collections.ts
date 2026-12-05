@@ -7,6 +7,7 @@ import type { MfActor } from './auth.js';
 import type { MfDoc } from './db.js';
 import { outstandingOf } from './domain/loan.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
+import { onCollectionChanged } from './promises.js';
 import { iso } from './loan-view.js';
 import { raise } from './inbox.js';
 import { MfBranch, MfCollection, MfCounter, MfCustomer, MfLoan, MfReceiptBlock, MfUser } from './models.js';
@@ -152,6 +153,7 @@ export async function recordCollection(actor: MfActor, b: CollectionInput): Prom
     throw e;
   }
   await recordAudit({ actorId: actor.id, action: conflictCode ? 'mf.collection.conflict' : 'mf.collection.recorded', entity: 'collection', entityId: String(doc._id), after: { amountPoisha: b.amountPoisha, loanId: doc.loanId, flags, conflictCode } });
+  if (!conflictCode) await onCollectionChanged(doc.loanId);
   if (cust) await refreshCustomer(String(cust._id));
   await fanout(doc);
   if (conflictCode) await raise({ type: 'mf.collection.conflict', severity: 'warning', title: 'Collection conflict: ' + conflictCode, link: '/mf/collections/conflicts', branchId, dedupeKey: 'conflict:' + String(doc._id) });
@@ -219,6 +221,7 @@ export async function voidCollection(actor: MfActor, id: string, reason: string,
   c.events.push({ at: now, by: actor.id, kind: 'voided', note: reason.trim() });
   await c.save();
   await recordAudit({ actorId: actor.id, action: 'mf.collection.voided', entity: 'collection', entityId: id, after: { amountPoisha: c.amountPoisha, loanId: c.loanId }, meta: { reason } });
+  await onCollectionChanged(c.loanId);
   await refreshCustomer(c.customerId);
   await fanout(c);
   return collectionDto(c);
@@ -245,6 +248,7 @@ export async function resolveCollection(actor: MfActor, id: string, b: { action:
   c.events.push({ at: now, by: actor.id, kind: status, note: b.note.trim() });
   await c.save();
   await recordAudit({ actorId: actor.id, action: 'mf.collection.resolved', entity: 'collection', entityId: id, after: { action: b.action, status, loanId: c.loanId }, meta: { note: b.note } });
+  await onCollectionChanged(c.loanId);
   await refreshCustomer(c.customerId);
   await fanout(c);
   return collectionDto(c);

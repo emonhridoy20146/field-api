@@ -3,7 +3,7 @@ import type { Migration } from '../../core/db/migrations.js';
 import { mfConn } from './db.js';
 import { microfinanceRoutes } from './routes.js';
 import { integrityCheck } from './collections.js';
-import { evaluatePromises } from './promises.js';
+import { backfillChains, evaluatePromises, followUpAlerts } from './promises.js';
 import { autoClose } from './attendance.js';
 import { watchdog } from './location.js';
 import { recordAudit } from './audit.js';
@@ -60,6 +60,18 @@ const mfPromiseIndexes: Migration = {
     await d.collection('mf_promises').createIndex({ clientId: 1 }, { unique: true });
     await d.collection('mf_promises').createIndex({ loanId: 1, status: 1 });
     await d.collection('mf_promises').createIndex({ status: 1, promisedDate: 1 });
+  },
+};
+
+/** FR-MF-124: chain root and newest follow-up on promises made before the lifecycle fields; indexes for the office list. */
+const mfPromiseLifecycle: Migration = {
+  id: '20261205-0001-mf-promise-lifecycle',
+  async up() {
+    const d = mfConn().db!;
+    await d.collection('mf_promises').createIndex({ branchId: 1, promisedDate: -1, status: 1 });
+    await d.collection('mf_promises').createIndex({ customerId: 1, chainRootId: 1 });
+    await d.collection('mf_promises').createIndex({ followUpOf: 1 });
+    await backfillChains();
   },
 };
 
@@ -122,7 +134,7 @@ export const manifest: ModuleManifest = {
   ],
   routes: microfinanceRoutes,
   // The migration itself creates indexes in the MF database through the MF connection; only its id is recorded in the shared changelog.
-  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPinIndexes, mfAttIndexes, mfLocIndexes],
+  migrations: [mfIndexes, mfCollectionIndexes, mfPromiseIndexes, mfPromiseLifecycle, mfPinIndexes, mfAttIndexes, mfLocIndexes],
   // FR-MF-078: every night 02:30 Dhaka, recompute each active loan's outstanding and compare; a difference is audited
   // (the inbox item `mf.loan.balance_mismatch` comes with the inbox, MF-7) and is fixed only by an admin action.
   jobs: [
@@ -151,6 +163,7 @@ export const manifest: ModuleManifest = {
       handler: async () => {
         if (!(await ctx().ports.flagEnabled?.('module.microfinance', null))) return;
         await evaluatePromises();
+        await followUpAlerts();
       },
     },
     {

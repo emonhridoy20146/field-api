@@ -8,7 +8,7 @@ import type { MfDoc } from './db.js';
 import { distanceM } from './collections.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { iso } from './loan-view.js';
-import { MfCustomer, MfNote, MfUser, MfVisit } from './models.js';
+import { MfBranch, MfCustomer, MfNote, MfUser, MfVisit } from './models.js';
 import { hasAllBranches } from './rbac.js';
 import { settingValue } from './settings.js';
 import { ownsMedia } from './media.js';
@@ -27,11 +27,28 @@ async function userRef(id: string) {
 }
 
 export async function visitDto(v: MfDoc) {
-  return {
-    id: String(v._id), clientId: v.clientId, customerId: v.customerId, user: await userRef(v.userId), checkInAt: iso(v.checkInAt), outcome: v.outcome ?? 'other',
-    geo: v.geo?.lat != null ? { lat: v.geo.lat, lng: v.geo.lng, accuracyM: v.geo.accuracyM, mock: !!v.geo.mock, at: iso(v.geo.at), ...(v.geo.provider ? { provider: v.geo.provider } : {}) } : { lat: 0, lng: 0, accuracyM: 0, mock: false, at: iso(v.checkInAt) },
-    flags: v.flags ?? [], ...(v.checkOutAt ? { checkOutAt: iso(v.checkOutAt) } : {}), ...(v.note ? { note: v.note } : {}), ...(v.distanceToPinM != null ? { distanceToPinM: v.distanceToPinM } : {}), photos: (v.photos ?? []).map((p: { mediaId: string }) => ({ mediaId: p.mediaId })),
-  };
+  return (await visitDtos([v]))[0]!;
+}
+
+/** The visits with the names an office list needs (member, branch), looked up once for the whole page. */
+export async function visitDtos(rows: MfDoc[]) {
+  const [custs, branches] = await Promise.all([
+    MfCustomer().find({ _id: { $in: [...new Set(rows.map((v) => v.customerId as string))] } }, { name: 1, code: 1 }).lean(),
+    MfBranch().find({ _id: { $in: [...new Set(rows.map((v) => v.branchId as string).filter(Boolean))] } }, { code: 1, name: 1 }).lean(),
+  ]);
+  const C = new Map(custs.map((c) => [String(c._id), c]));
+  const B = new Map(branches.map((b) => [String(b._id), b]));
+  return Promise.all(rows.map(async (v) => {
+    const c = C.get(v.customerId as string);
+    const b = B.get(v.branchId as string);
+    return {
+      id: String(v._id), clientId: v.clientId, customerId: v.customerId, user: await userRef(v.userId), checkInAt: iso(v.checkInAt), outcome: v.outcome ?? 'other',
+      customer: { id: v.customerId as string, name: nm(c?.name), code: (c?.code as string | undefined) ?? '' },
+      ...(b ? { branch: { id: String(b._id), code: b.code as string, name: nm(b.name) } } : {}),
+      geo: v.geo?.lat != null ? { lat: v.geo.lat, lng: v.geo.lng, accuracyM: v.geo.accuracyM, mock: !!v.geo.mock, at: iso(v.geo.at), ...(v.geo.provider ? { provider: v.geo.provider } : {}) } : { lat: 0, lng: 0, accuracyM: 0, mock: false, at: iso(v.checkInAt) },
+      flags: v.flags ?? [], ...(v.checkOutAt ? { checkOutAt: iso(v.checkOutAt) } : {}), ...(v.note ? { note: v.note } : {}), ...(v.distanceToPinM != null ? { distanceToPinM: v.distanceToPinM } : {}), photos: (v.photos ?? []).map((p: { mediaId: string }) => ({ mediaId: p.mediaId })),
+    };
+  }));
 }
 
 export async function recordVisit(actor: MfActor, b: VisitIn): Promise<{ visit: MfDoc; replayed: boolean }> {
@@ -104,17 +121,39 @@ export async function getVisit(actor: MfActor, id: string) {
   return visitDto(v);
 }
 
-export async function listVisits(actor: MfActor, q: Record<string, string | undefined>, limit: number) {
+function visitFilter(actor: MfActor, q: Record<string, string | undefined>) {
   const f: Record<string, unknown> = {};
   if (actor.role === 'mf_field_staff') f.userId = actor.id;
   else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
-  if (q.branchId) f.branchId = q.branchId;
+  if (q.branchId) f.branchId = hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
   if (q.userId && actor.role !== 'mf_field_staff') f.userId = q.userId;
-  for (const k of ['outcome', 'customerId'] as const) if (q[k]) f[k] = q[k];
+  if (q.customerId) f.customerId = q.customerId;
   if (q.from || q.to) f.businessDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) };
+  if (q.flag) f.flags = q.flag;
+  return f;
+}
+
+export async function listVisits(actor: MfActor, q: Record<string, string | undefined>, limit: number) {
+  const f = visitFilter(actor, q);
+  if (q.outcome) f.outcome = q.outcome.includes(',') ? { $in: q.outcome.split(',') } : q.outcome;
   const rows = await MfVisit().find({ ...f, ...(q.cursor ? { _id: { $lt: q.cursor } } : {}) }).sort({ _id: -1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
-  return { items: await Promise.all(page.map((v) => visitDto(v))), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null };
+  return { items: await visitDtos(page), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null };
+}
+
+/** FR-MF-106: counts per outcome for the chips and KPI strip of the admin Visits page (same filters as the list, except outcome). */
+export async function visitsSummary(actor: MfActor, q: Record<string, string | undefined>) {
+  const f = visitFilter(actor, q);
+  const rows = await MfVisit().find(f, { outcome: 1, userId: 1, customerId: 1, flags: 1 }).lean();
+  const byOutcome: Record<string, number> = {};
+  for (const r of rows) byOutcome[(r.outcome as string) ?? 'other'] = (byOutcome[(r.outcome as string) ?? 'other'] ?? 0) + 1;
+  const staff = new Set(rows.map((r) => r.userId as string));
+  return {
+    total: rows.length, byOutcome, staff: staff.size, members: new Set(rows.map((r) => r.customerId as string)).size,
+    flagged: rows.filter((r) => ((r.flags as string[] | undefined) ?? []).length > 0).length,
+    farFromPin: rows.filter((r) => ((r.flags as string[] | undefined) ?? []).includes('far_from_pin')).length,
+    noLocation: rows.filter((r) => ((r.flags as string[] | undefined) ?? []).includes('no_location')).length,
+  };
 }
 
 // ---------- notes (FR-MF-104)

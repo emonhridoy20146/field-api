@@ -291,6 +291,7 @@ export function mfRoutes(app: FastifyInstance) {
   const visitZ = z.object({ clientId: z.string().min(8), customerId: z.string(), outcome: z.string().max(40).optional(), note: z.string().max(1000).optional(), checkInAt: z.string().optional(), checkOutAt: z.string().optional(), geo: geoZ.optional() });
   const noteZ = z.object({ clientId: z.string().min(8), category: z.string().min(1).max(40), text: z.string().min(1).max(1000) });
   add('POST', '/mf/visits', perm('mf.visit.record'), async (req, reply, a) => { const r = await VI.recordVisit(a, parse(visitZ, req.body)); reply.code(r.replayed ? 200 : 201); return VI.visitDto(r.visit); }, VIS);
+  add('GET', '/mf/visits/summary', perm('mf.visit.view'), async (req, _r, a) => VI.visitsSummary(a, q(req)), VIS);
   add('GET', '/mf/visits', perm('mf.visit.view'), async (req, _r, a) => VI.listVisits(a, q(req), limitZ(req)), VIS);
   add('GET', '/mf/visits/:id', perm('mf.visit.view'), async (req, _r, a) => VI.getVisit(a, id(req)), VIS);
   add('POST', '/mf/visits/:id/checkout', perm('mf.visit.record'), async (req, _r, a) => VI.checkoutVisit(a, id(req), parse(z.object({ checkOutAt: z.string().optional() }).passthrough(), req.body ?? {}).checkOutAt), VIS);
@@ -354,14 +355,18 @@ export function mfRoutes(app: FastifyInstance) {
   const promiseZ = z.object({ clientId: z.string().min(8), customerId: z.string(), loanId: z.string().optional(), promisedDate: dateZ(), promisedAmountPoisha: z.number().int(), note: z.string().max(500).optional(), followUpOf: z.string().optional(), geo: geoZ.optional() });
   add('POST', '/mf/promises', perm('mf.promise.create'), async (req, reply, a) => { const r = await PR.createPromise(a, parse(promiseZ, req.body)); reply.code(r.replayed ? 200 : 201); return PR.promiseDto(r.promise); }, PRO);
   add('GET', '/mf/promises', perm('mf.promise.view'), async (req, _r, a) => PR.listPromises(a, q(req), limitZ(req)), PRO);
-  add('POST', '/mf/promises/:id/cancel', perm('mf.promise.create'), async (req, _r, a) => PR.cancelPromise(a, id(req), parse(z.object({ reason: z.string().max(500).optional() }), req.body ?? {}).reason), PRO);
+  // FR-MF-125: counts per status and the KPI numbers behind the admin Promises page (declared before :id)
+  add('GET', '/mf/promises/summary', perm('mf.promise.view'), async (req, _r, a) => PR.promisesSummary(a, q(req)), PRO);
+  add('GET', '/mf/promises/:id', perm('mf.promise.view'), async (req, _r, a) => PR.getPromise(a, id(req)), PRO);
+  add('POST', '/mf/promises/:id/cancel', perm('mf.promise.create'), async (req, _r, a) => { const b = parse(z.object({ reason: z.string().max(500).optional(), reasonCode: z.enum(PR.CANCEL_REASON_CODES).optional() }), req.body ?? {}); return PR.cancelPromise(a, id(req), b.reason, b.reasonCode); }, PRO);
+  add('POST', '/mf/promises/:id/resolve', perm('mf.promise.resolve'), async (req, _r, a) => PR.resolvePromise(a, id(req), parse(z.object({ note: z.string().trim().min(5).max(500), reasonCode: z.enum(PR.RESOLVE_REASON_CODES).optional() }), req.body ?? {})), PRO);
   SY.registerMutation('promise', {
     permission: 'mf.promise.create', flag: 'mf.module.promises',
     apply: async (actor, m) => { const r = await PR.createPromise(actor, parse(promiseZ, { ...m.payload, clientId: m.mutationId })); return { entityId: String(r.promise._id) }; },
   });
   SY.registerMutation('promise_cancel', {
     permission: 'mf.promise.create', flag: 'mf.module.promises',
-    apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined); return { entityId: p.id }; },
+    apply: async (actor, m) => { const p = await PR.cancelPromise(actor, String(m.payload.promiseId ?? ''), typeof m.payload.reason === 'string' ? m.payload.reason : undefined, typeof m.payload.reasonCode === 'string' && (PR.CANCEL_REASON_CODES as readonly string[]).includes(m.payload.reasonCode) ? m.payload.reasonCode : undefined); return { entityId: p.id }; },
   });
 
   // ---- pin proposals (flag mf.module.customers) and contact attempts (sync only)
@@ -436,7 +441,7 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/attendance/days', perm('mf.attendance.view'), async (req, _r, a) => AT.days(a, { ...q(req), from: q(req).from, to: q(req).to }), ATT);
   add('POST', '/mf/attendance/corrections', perm('mf.attendance.manage'), async (req, reply, a) => { reply.code(201); return AT.correct(a, parse(z.object({ userId: z.string(), date: dateZ(), reason: z.string().max(500), type: z.string().optional(), at: z.string().optional() }), req.body)); }, ATT);
   add('PUT', '/mf/attendance/days/:userId/:date/override', perm('mf.attendance.manage'), async (req, _r, a) => { const p = req.params as { userId: string; date: string }; return AT.override(a, p.userId, p.date, parse(z.object({ status: z.string(), reason: z.string().max(500) }), req.body)); }, ATT);
-  add('GET', '/mf/leave-requests', { anyOf: ['mf.leave.request', 'mf.attendance.manage'] }, async (_req, _r, a) => AT.listLeave(a), ATT);
+  add('GET', '/mf/leave-requests', { anyOf: ['mf.leave.request', 'mf.attendance.manage'] }, async (req, _r, a) => AT.listLeave(a, q(req)), ATT);
   add('POST', '/mf/leave-requests', perm('mf.leave.request'), async (req, reply, a) => { reply.code(201); return AT.createLeave(a, parse(z.object({ clientId: z.string().optional(), from: dateZ(), to: dateZ(), reason: z.string().max(500).optional() }), req.body)); }, ATT);
   add('POST', '/mf/leave-requests/:id/decision', perm('mf.attendance.manage'), async (req, _r, a) => AT.decideLeave(a, id(req), parse(z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().max(500).optional() }), req.body)), ATT);
   add('POST', '/mf/leave-requests/:id/cancel', perm('mf.leave.request'), async (req, _r, a) => AT.cancelLeave(a, id(req)), ATT);
