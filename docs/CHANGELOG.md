@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — names in the Microfinance audit list (FR-MF-190)
+- `GET /mf/audit` now returns `actor` as `{ id, name, role, employeeCode }` and `entityName` (the member, loan, user, branch or place the entry is about), so the admin page shows people and things by name instead of MongoDB ids. Additive; ids stay.
+
 ### Added — branch on each row of `GET /mf/tracking/status` (FR-MF-173)
 - Each row now carries `branchId` (the person's home branch) so the admin tracking board can filter by branch.
 

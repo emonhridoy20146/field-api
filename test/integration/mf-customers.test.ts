@@ -137,6 +137,10 @@ describe('MF-2 acceptance 2: scope and NID visibility', () => {
     const audit = await sa.get(MF('/audit?action=mf.customer.nid_viewed'));
     expect(audit.body.items.filter((e: { entityId: string }) => e.entityId === inA)).toHaveLength(1);
     expect(JSON.stringify(audit.body)).not.toContain('1990123456789');
+    // the audit page shows who did it and to whom by name, not by id
+    const row = audit.body.items.find((e: { entityId: string }) => e.entityId === inA);
+    expect(row.actor.name.bn).toBeTruthy();
+    expect(row.entityName.bn).toContain('রহিমা');
   });
   it('search finds by father name, Bangla-digit mobile with spaces, loan number and NID last 4', async () => {
     for (const q of ['আব্দুল', '০১৭০০ ০০০০১১', 'GLC-26-00001', '6789']) {
