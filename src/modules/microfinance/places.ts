@@ -130,12 +130,12 @@ export async function snapshotIds(): Promise<string[]> {
  */
 let lastScan = 0;
 export async function syncSharedPlaces(force = false): Promise<void> {
-  const nowMs = Date.now();
+  const nowMs = ctx().clock.now().getTime();
   if (!force && nowMs - lastScan < 20_000) return;
   lastScan = nowMs;
   const meta = mfConn().db!.collection('mf_meta');
   const mark = (await meta.findOne({ _id: 'places_watermark' as never })) as { at?: Date } | null;
-  if (!mark?.at) { await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: new Date() } }, { upsert: true }); return; } // first look: the snapshot already has everything
+  if (!mark?.at) { await meta.updateOne({ _id: 'places_watermark' as never }, { $set: { at: ctx().clock.now() } }, { upsert: true }); return; } // first look: the snapshot already has everything
   const since = mark.at;
   const rows = await PlaceModel.find({ updatedAt: { $gt: since } }, { _id: 1, status: 1, updatedAt: 1 }).sort({ updatedAt: 1 }).limit(500).lean();
   if (!rows.length) return;
