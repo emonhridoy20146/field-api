@@ -3,6 +3,7 @@ import { ctx } from '../../core/context/index.js';
 import { payloadHash } from '../../core/idempotency/index.js';
 import { businessDate } from '../../core/time/index.js';
 import { recordAudit } from './audit.js';
+import { raise } from './inbox.js';
 import type { MfActor } from './auth.js';
 import type { MfDoc } from './db.js';
 import { refreshCustomer } from './customer-cache.js';
@@ -133,6 +134,7 @@ export async function evaluatePromises(): Promise<{ kept: number; partial: numbe
     await p.save();
     out[p.status === 'kept' ? 'kept' : p.status === 'broken' ? 'broken' : 'partial'] += 1;
     await recordAudit({ actorId: 'system', action: p.status === 'broken' ? 'mf.promise.broken' : 'mf.promise.kept', entity: 'promise', entityId: String(p._id), after: { status: p.status, paidTowardPoisha: paid } });
+    if (p.status === 'broken') await raise({ type: 'mf.promise.broken', severity: 'warning', title: 'Broken promise', link: '/mf/promises?status=broken', branchId: p.branchId, dedupeKey: `promise:${String(p._id)}` });
     await changed(p);
   }
   return out;

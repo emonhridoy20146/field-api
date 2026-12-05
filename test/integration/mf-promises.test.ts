@@ -108,6 +108,7 @@ describe('MF-5b: promises', () => {
     const { evaluatePromises } = await import('../../src/modules/microfinance/promises.js');
     const r = await evaluatePromises();
     expect(r.broken).toBe(1);
+    expect(await mfConn().collection('mf_inbox').countDocuments({ type: 'mf.promise.broken', status: 'open' })).toBe(1);
     expect(await cycle()).toBe('broken');
     await relogin();
     const broken = (await bm.get(MF(`/promises?status=broken&withoutFollowUp=true`))).body.items[0];

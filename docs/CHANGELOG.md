@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo inbox producers (roadmap A9k, FR-MF-208; no contract change)
+- The tracking watchdog raises an inbox item for each new `gps_off` / `tracking_lost` incident (one per user, kind and day) and closes it when the issue clears; the nightly promise evaluation raises one for each broken promise. Not yet: loan balance mismatch, failed sync.
 ### Added — Ashar Alo report exports (roadmap A9j, FR-MF-206; no contract change)
 - `POST /mf/exports` (kinds `portfolio`, `collections`, `staff-performance`; `mf.report.export`) builds a UTF-8 CSV (with BOM, for Bangla in Excel) from the same report functions as the screens, stores it and answers `{ id, status: done, url, rows }`; `GET /mf/exports/{id}` (own jobs only) gives a fresh signed link. Audited. No phone numbers or NIDs are exported. Not yet: XLSX/PDF, customer export.
 ### Added — Ashar Alo push token and media retention (roadmap A9i, FR-MF-018, FR-MF-185; no contract change)
