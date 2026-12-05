@@ -4,18 +4,23 @@ import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { MfInboxItem } from './models.js';
 import { hasAllBranches } from './rbac.js';
+import { isSamityRestricted } from './samity-scope.js';
 
 /** FR-MF-208: the office "needs attention" inbox. Producers call `raise` (one open item per dedupeKey); people resolve or snooze. */
-export async function raise(i: { type: string; severity?: 'info' | 'warning' | 'critical'; title: string; link?: string; branchId?: string; dedupeKey: string }) {
+export async function raise(i: { type: string; severity?: 'info' | 'warning' | 'critical'; title: string; link?: string; branchId?: string; samityId?: string | null; dedupeKey: string }) {
   if (await MfInboxItem().exists({ dedupeKey: i.dedupeKey, status: { $in: ['open', 'snoozed'] } })) return null;
-  return MfInboxItem().create({ type: i.type, severity: i.severity ?? 'warning', status: 'open', title: i.title, link: i.link, branchId: i.branchId, dedupeKey: i.dedupeKey, createdAt: ctx().clock.now() });
+  return MfInboxItem().create({ type: i.type, severity: i.severity ?? 'warning', status: 'open', title: i.title, link: i.link, branchId: i.branchId, samityId: i.samityId ?? null, dedupeKey: i.dedupeKey, createdAt: ctx().clock.now() });
 }
 
 const dto = (n: Record<string, any>) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
   id: String(n._id), type: n.type, severity: n.severity, status: n.status === 'snoozed' && n.snoozedUntil && n.snoozedUntil <= ctx().clock.now() ? 'open' : n.status,
   ...(n.title ? { title: n.title } : {}), ...(n.link ? { link: n.link } : {}), ...(n.branchId ? { branchId: n.branchId } : {}), createdAt: n.createdAt?.toISOString(),
 });
-const scope = (a: MfActor): Record<string, unknown> => (hasAllBranches(a.role) ? {} : { branchId: { $in: a.branchIds } });
+/** Branch scope; a samity-limited user sees items about members of their samities and the staff tracking items (they name no member). */
+const scope = (a: MfActor): Record<string, unknown> =>
+  hasAllBranches(a.role) ? {} : { branchId: { $in: a.branchIds }, ...(isSamityRestricted(a) ? { $and: [{ $or: [{ samityId: { $in: a.samityIds } }, { type: /^mf\.tracking\./ }] }] } : {}) };
+
+export const inboxScope = scope;
 
 export async function list(a: MfActor, q: { status?: string; severity?: string; type?: string; branchId?: string; cursor?: string; limit?: string | number }) {
   const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);

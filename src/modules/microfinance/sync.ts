@@ -3,7 +3,7 @@ import { ctx } from '../../core/context/index.js';
 import { payloadHash, withIdempotency, type IdempotencyModel } from '../../core/idempotency/index.js';
 import type { MfActor } from './auth.js';
 import { noticeDto, notExpiredFilter } from './notifications.js';
-import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNotice, MfPinProposal, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
+import { MfBranch, MfSamity, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNotice, MfPinProposal, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
 import * as PL from './places.js';
 import { syncSharedPlaces } from './places.js';
@@ -17,10 +17,11 @@ import { pinDto } from './pins.js';
 import { dayOf } from './attendance.js';
 import { getSettings, flagsFor } from './settings.js';
 import { permissionSet, hasAllBranches } from './rbac.js';
+import { samityAllows, samityLimit } from './samity-scope.js';
 export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
 
 const PAGE = 500;
-const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note', 'promise', 'pin_proposal', 'notice', 'place'] as const;
+const ENTITIES = ['branch', 'samity', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note', 'promise', 'pin_proposal', 'notice', 'place'] as const;
 type Entity = (typeof ENTITIES)[number];
 const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
@@ -36,23 +37,23 @@ export async function versionGate(clientHeader: string | undefined, compare: (a:
 
 async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid: boolean): Promise<Map<string, Record<string, unknown>>> {
   const out = new Map<string, Record<string, unknown>>();
-  const inScope = (branchId: string) => hasAllBranches(actor.role) || actor.branchIds.includes(branchId);
+  const inScope = (branchId: string, samityId?: string | null) => (hasAllBranches(actor.role) || actor.branchIds.includes(branchId)) && samityAllows(actor, samityId);
   if (entity === 'customer') {
     for (const c of await MfCustomer().find({ _id: { $in: ids }, ...(await scopeFilter(actor)) })) out.set(String(c._id), await customerDetail(actor, c.toObject(), canNid, false));
   } else if (entity === 'loan') {
     const scope = await scopeFilter(actor);
     const custIds = new Set((await MfCustomer().find({ ...scope }, { _id: 1 }).lean()).map((c) => String(c._id)));
-    for (const l of await MfLoan().find({ _id: { $in: ids } }).lean()) if (inScope(l.branchId as string) && custIds.has(l.customerId as string)) out.set(String(l._id), await loanDto(l));
+    for (const l of await MfLoan().find({ _id: { $in: ids } }).lean()) if (inScope(l.branchId as string, l.samityId as string | null) && custIds.has(l.customerId as string)) out.set(String(l._id), await loanDto(l));
   } else if (entity === 'collection') {
-    for (const c of await MfCollection().find({ _id: { $in: ids } }).lean()) if (c.collectorId === actor.id || (actor.role !== 'mf_field_staff' && inScope(c.branchId as string))) out.set(String(c._id), await collectionDto(c));
+    for (const c of await MfCollection().find({ _id: { $in: ids } }).lean()) if (c.collectorId === actor.id || (actor.role !== 'mf_field_staff' && inScope(c.branchId as string, c.samityId as string | null))) out.set(String(c._id), await collectionDto(c));
   } else if (entity === 'visit') {
-    for (const v of await MfVisit().find({ _id: { $in: ids } }).lean()) if (v.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(v.branchId as string))) out.set(String(v._id), await visitDto(v));
+    for (const v of await MfVisit().find({ _id: { $in: ids } }).lean()) if (v.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(v.branchId as string, v.samityId as string | null))) out.set(String(v._id), await visitDto(v));
   } else if (entity === 'note') {
-    for (const n of await MfNote().find({ _id: { $in: ids } }).lean()) if (inScope(n.branchId as string)) out.set(String(n._id), await noteDto(n));
+    for (const n of await MfNote().find({ _id: { $in: ids } }).lean()) if (inScope(n.branchId as string, n.samityId as string | null)) out.set(String(n._id), await noteDto(n));
   } else if (entity === 'promise') {
-    for (const p of await MfPromise().find({ _id: { $in: ids } }).lean()) if (p.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await promiseDto(p));
+    for (const p of await MfPromise().find({ _id: { $in: ids } }).lean()) if (p.userId === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string, p.samityId as string | null))) out.set(String(p._id), await promiseDto(p));
   } else if (entity === 'pin_proposal') {
-    for (const p of await MfPinProposal().find({ _id: { $in: ids } }).lean()) if (p.proposedBy === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await pinDto(p));
+    for (const p of await MfPinProposal().find({ _id: { $in: ids } }).lean()) if (p.proposedBy === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string, p.samityId as string | null))) out.set(String(p._id), await pinDto(p));
   } else if (entity === 'notice') {
     for (const n of await MfNotice().find({ _id: { $in: ids }, recipientIds: actor.id, ...notExpiredFilter() }).lean()) out.set(String(n._id), noticeDto(n, actor.id));
   } else if (entity === 'place') {
@@ -66,6 +67,8 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
       if (!own && (actor.role === 'mf_field_staff' || !u || !(hasAllBranches(actor.role) || (u.branchIds ?? []).some((b: string) => actor.branchIds.includes(b))))) continue;
       out.set(id, { ...(await dayOf(uid, own ? (actor.branchIds[0] ?? '') : ((u?.branchIds ?? [])[0] ?? ''), date)) });
     }
+  } else if (entity === 'samity') {
+    for (const s of await MfSamity().find({ _id: { $in: ids } }).lean()) if (inScope(s.branchId as string, String(s._id))) out.set(String(s._id), { id: String(s._id), branchId: s.branchId, code: s.code, name: nm(s.name), ...(s.note ? { note: s.note } : {}), active: s.active !== false });
   } else if (entity === 'branch') {
     for (const b of await MfBranch().find({ _id: { $in: ids } }).lean()) if (inScope(String(b._id))) out.set(String(b._id), { id: String(b._id), code: b.code, name: nm(b.name), active: !!b.active, ...(b.location?.lat != null ? { location: { lat: b.location.lat, lng: b.location.lng } } : {}) });
   } else if (entity === 'staff') {
@@ -84,35 +87,36 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: SharedPlace() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), samity: MfSamity(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: SharedPlace() }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
+  if (stageName === 'samity' && !hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, actor.samityIds.length ? { _id: { ...(f._id as object | undefined), $in: actor.samityIds } } : {});
   if (stageName === 'customer') Object.assign(f, scope);
   if (stageName === 'branch' && !hasAllBranches(actor.role)) f._id = { ...(f._id as object), $in: actor.branchIds };
   if (stageName === 'collection') {
     // the snapshot carries the last 60 days; the phone's own are always there, a manager also sees the branch
     f.businessDate = { $gte: new Date(ctx().clock.now().getTime() - 60 * 86400_000).toISOString().slice(0, 10) };
     if (actor.role === 'mf_field_staff') f.collectorId = actor.id;
-    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+    else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   }
   if (stageName === 'visit') {
     f.businessDate = { $gte: new Date(ctx().clock.now().getTime() - 60 * 86400_000).toISOString().slice(0, 10) };
     if (actor.role === 'mf_field_staff') f.userId = actor.id;
-    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+    else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   }
   if (stageName === 'pin_proposal') {
     f.status = { $in: ['pending', 'approved', 'rejected'] };
     if (actor.role === 'mf_field_staff') f.proposedBy = actor.id;
-    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+    else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   }
   if (stageName === 'promise') {
     if (actor.role === 'mf_field_staff') f.userId = actor.id;
-    else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+    else if (!hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
   }
   if (stageName === 'notice') Object.assign(f, { recipientIds: actor.id }, notExpiredFilter());
   if (stageName === 'place') f.status = 'active';
-  if (stageName === 'note' && !hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
-  if (stageName === 'loan') f.branchId = hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds };
+  if (stageName === 'note' && !hasAllBranches(actor.role)) Object.assign(f, { branchId: { $in: actor.branchIds } }, samityLimit(actor));
+  if (stageName === 'loan') Object.assign(f, { branchId: hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds } }, hasAllBranches(actor.role) ? {} : samityLimit(actor));
   const ids = (await model.find(f, { _id: 1 }).sort({ _id: 1 }).limit(PAGE + 1).lean()).map((r) => String(r._id));
   const page = ids.slice(0, PAGE);
   const loaded = await loadEntity(actor, stageName, page, canNid);

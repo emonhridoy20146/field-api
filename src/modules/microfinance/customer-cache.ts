@@ -1,7 +1,7 @@
 import { ctx } from '../../core/context/index.js';
 import { payStateOf } from './domain/loan.js';
 import type { MfDoc } from './db.js';
-import { MfCustomer, MfLoan, MfPromise } from './models.js';
+import { MfCustomer, MfLoan, MfPromise, MfSamity } from './models.js';
 import { loanView, today } from './loan-view.js';
 import { fanoutUpsert } from './feed.js';
 
@@ -32,15 +32,16 @@ export async function refreshCustomer(customerId: string): Promise<void> {
     ? { state: cycleState[last.status as string] ?? 'none', promiseId: String(last._id), promisedDate: last.promisedDate, promisedAmountPoisha: last.promisedAmountPoisha }
     : { state: 'none' };
   if (c.status !== 'closed') c.status = active.length ? 'active' : 'inactive';
-  c.searchText = searchText(c.toObject(), loans.flatMap((l) => [l.loanNo as string, ...(l.bookLoanNo ? [l.bookLoanNo as string] : [])]));
+  const samityCode = c.samityId ? ((await MfSamity().findById(c.samityId, { code: 1 }).lean())?.code as string | undefined) : undefined;
+  c.searchText = searchText(c.toObject(), loans.flatMap((l) => [l.loanNo as string, ...(l.bookLoanNo ? [l.bookLoanNo as string] : [])]), samityCode);
   c.updatedAt = ctx().clock.now();
   await c.save();
   await fanoutUpsert('customer', customerId, c.branchId);
   for (const l of loans) await fanoutUpsert('loan', String(l._id), l.branchId as string);
 }
 
-export function searchText(c: MfDoc, loanNos: string[]): string {
+export function searchText(c: MfDoc, loanNos: string[], samityCode?: string): string {
   const phones = [c.phone, ...(c.phones ?? []).map((p: MfDoc) => p.number)].filter(Boolean).map((p: string) => p.replace('+88', ''));
-  return [c.name?.bn, c.name?.en, c.fatherName, c.motherName, ...phones, c.memberNo, c.nidLast4, c.code, ...loanNos].filter(Boolean).join(' ').toLowerCase();
+  return [c.name?.bn, c.name?.en, c.fatherName, c.motherName, ...phones, c.memberNo, c.nidLast4, c.code, samityCode, ...loanNos].filter(Boolean).join(' ').toLowerCase();
 }
 

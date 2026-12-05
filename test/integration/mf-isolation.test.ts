@@ -68,6 +68,7 @@ describe('MF identity and isolation (NFR-MF-SEC-002)', () => {
     const a = await client(t.app, hwTok).get(MF('/auth/me'));
     expect(a.status).toBe(401);
     expect(a.body.code).toBe('TOKEN_AUDIENCE_MISMATCH');
+    expect((await client(t.app, hwTok).get(MF('/samities'))).body.code).toBe('TOKEN_AUDIENCE_MISMATCH');
     for (const path of ['/auth/me', '/branches', '/customers']) {
       const b = await client(t.app, saTok).get(path);
       expect(b.status).toBe(401);

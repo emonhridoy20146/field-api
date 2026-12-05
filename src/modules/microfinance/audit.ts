@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
 import { canonicalJson } from '../../core/idempotency/index.js';
-import { MfAuditRow, MfBranch, MfCounter, MfCustomer, MfLoan, MfUser } from './models.js';
+import { MfAuditRow, MfBranch, MfCounter, MfCustomer, MfLoan, MfSamity, MfUser } from './models.js';
 import { SharedPlace } from './shared-places.js';
 
 export interface AuditInput {
@@ -46,15 +46,16 @@ export async function verifyMfChain(): Promise<number | null> {
 export async function describeAudit(rows: { actorId?: string | null; entity?: string | null; entityId?: string | null }[]) {
   const ids = (k: string) => [...new Set(rows.filter((r) => r.entity === k && r.entityId).map((r) => String(r.entityId)))];
   const actorIds = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x && x !== 'system'))];
-  const [users, customers, loans, branches, places] = await Promise.all([
+  const [users, customers, loans, branches, places, samities] = await Promise.all([
     MfUser().find({ _id: { $in: [...new Set([...actorIds, ...ids('user')])] } }, { name: 1, role: 1, employeeCode: 1 }).lean(),
     MfCustomer().find({ _id: { $in: ids('customer') } }, { name: 1, code: 1, memberNo: 1 }).lean(),
     MfLoan().find({ _id: { $in: ids('loan') } }, { loanNo: 1 }).lean(),
     MfBranch().find({ _id: { $in: ids('branch') } }, { name: 1, code: 1 }).lean(),
     SharedPlace().find({ _id: { $in: ids('place') } }, { name: 1 }).lean(),
+    MfSamity().find({ _id: { $in: ids('samity') } }, { name: 1, code: 1 }).lean(),
   ]);
   const by = <T extends { _id: unknown }>(l: T[]) => new Map(l.map((x) => [String(x._id), x]));
-  const U = by(users), C = by(customers), L = by(loans), B = by(branches), P = by(places);
+  const U = by(users), C = by(customers), L = by(loans), B = by(branches), P = by(places), S = by(samities);
   const actor = (id?: string | null) => {
     if (!id) return undefined;
     if (id === 'system') return { id, name: { bn: 'সিস্টেম', en: 'System' }, role: 'system' };
@@ -67,6 +68,7 @@ export async function describeAudit(rows: { actorId?: string | null; entity?: st
     if (kind === 'loan') { const l = L.get(id) as { loanNo?: string } | undefined; return l?.loanNo ? { bn: l.loanNo, en: l.loanNo } : undefined; }
     if (kind === 'user') { const u = U.get(id) as { name?: { bn?: string; en?: string }; employeeCode?: string } | undefined; return u ? { bn: `${u.name?.bn ?? ''}${u.employeeCode ? ` · ${u.employeeCode}` : ''}`, en: `${u.name?.en || u.name?.bn || ''}${u.employeeCode ? ` · ${u.employeeCode}` : ''}` } : undefined; }
     if (kind === 'branch') { const b = B.get(id) as { name?: { bn?: string; en?: string }; code?: string } | undefined; return b ? { bn: b.name?.bn || b.code, en: b.name?.en || b.name?.bn || b.code } : undefined; }
+    if (kind === 'samity') { const s = S.get(id) as { name?: { bn?: string; en?: string }; code?: string } | undefined; return s ? { bn: `${s.name?.bn ?? ''}${s.code ? ` · ${s.code}` : ''}`, en: `${s.name?.en || s.name?.bn || ''}${s.code ? ` · ${s.code}` : ''}` } : undefined; }
     if (kind === 'place') { const p = P.get(id) as { name?: string } | undefined; return p?.name ? { bn: p.name, en: p.name } : undefined; }
     return undefined;
   };

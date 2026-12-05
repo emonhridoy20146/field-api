@@ -6,6 +6,7 @@ import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { effectiveFor, hasAllBranches } from './rbac.js';
 import { fanoutDelete, fanoutUpsert } from './feed.js';
+import { normaliseUserSamities, pruneSamities, reemitUserScope } from './samities.js';
 import { MfBranch, MfCounter, MfDevice, MfHoliday, MfJobRow, MfOverride, MfSession, MfShift, MfUser } from './models.js';
 
 const id = (d: Record<string, any>) => String(d._id); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -15,7 +16,7 @@ const SA_ONLY: readonly MfRole[] = ['mf_super_admin', 'mf_area_manager', 'mf_bra
 
 // ---------- users
 const userDto = (u: Record<string, any>) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
-  id: id(u), name: nm(u.name), phone: u.phone, ...(u.username ? { username: u.username } : {}), role: u.role, branchIds: u.branchIds ?? [], employeeCode: u.employeeCode ?? '', active: !!u.active,
+  id: id(u), name: nm(u.name), phone: u.phone, ...(u.username ? { username: u.username } : {}), role: u.role, branchIds: u.branchIds ?? [], samityIds: u.samityIds ?? [], employeeCode: u.employeeCode ?? '', active: !!u.active,
   linkedFosUserId: u.linkedFosUserId ?? null, lastLoginAt: u.lastLoginAt ?? null,
   // null = follows the branch (default shift / weekly off days)
   shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null,
@@ -63,19 +64,20 @@ async function assertShiftAndDays(shiftId?: string | null, days?: string[] | nul
   }
   if (Array.isArray(days) && days.some((d) => !WEEK.includes(d))) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'weeklyOffDays', message: 'sun … sat' }] });
 }
-export async function createUser(a: MfActor, b: { name: { bn: string; en?: string }; phone: string; username?: string; role: MfRole; branchIds: string[]; employeeCode: string; shiftId?: string | null; weeklyOffDays?: string[] | null }) {
+export async function createUser(a: MfActor, b: { name: { bn: string; en?: string }; phone: string; username?: string; role: MfRole; branchIds: string[]; samityIds?: string[]; employeeCode: string; shiftId?: string | null; weeklyOffDays?: string[] | null }) {
   mayManage(a, b.role);
   await assertShiftAndDays(b.shiftId, b.weeklyOffDays);
   await assertBranches(a, b.branchIds);
+  const samityIds = await normaliseUserSamities(b.role, b.branchIds, b.samityIds);
   const phone = normalizeBdPhone(b.phone);
   if (!phone) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
   const U = MfUser();
   if (await U.exists({ phone })) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'already used' }] });
   const pw = temporaryPassword();
   const now = ctx().clock.now();
-  const u = await U.create({ name: b.name, phone, username: b.username?.toLowerCase(), role: b.role, branchIds: b.branchIds, employeeCode: b.employeeCode, shiftId: b.shiftId ?? null, weeklyOffDays: b.weeklyOffDays ?? null, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true, createdAt: now, updatedAt: now });
+  const u = await U.create({ name: b.name, phone, username: b.username?.toLowerCase(), role: b.role, branchIds: b.branchIds, samityIds, employeeCode: b.employeeCode, shiftId: b.shiftId ?? null, weeklyOffDays: b.weeklyOffDays ?? null, passwordHash: await hashPassword(pw), mustChangePassword: true, active: true, createdAt: now, updatedAt: now });
   await MfBranch().updateMany({ _id: { $in: b.branchIds } }, { $set: { codeLocked: true } });
-  await recordAudit({ actorId: a.id, action: 'mf.user.created', entity: 'user', entityId: id(u), after: { role: b.role, branchIds: b.branchIds } });
+  await recordAudit({ actorId: a.id, action: 'mf.user.created', entity: 'user', entityId: id(u), after: { role: b.role, branchIds: b.branchIds, samityIds } });
   for (const br of b.branchIds) await fanoutUpsert('staff', id(u), br);
   return { user: userDto(u.toObject()), temporaryPassword: pw };
 }
@@ -89,8 +91,12 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   if (b.role && b.role !== u.role && u.role === 'mf_super_admin' && (await lastSuperAdmin(uid))) throw new AppError('BUSINESS_RULE', { reason: 'LAST_SUPER_ADMIN' });
   if (b.branchIds) await assertBranches(a, b.branchIds);
   await assertShiftAndDays(b.shiftId, b.weeklyOffDays);
-  const before = { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null };
+  const before = { role: u.role, branchIds: u.branchIds, samityIds: (u.samityIds ?? []) as string[], linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null };
   for (const k of ['name', 'username', 'role', 'branchIds', 'employeeCode', 'linkedFosUserId', 'shiftId', 'weeklyOffDays'] as const) if (b[k] !== undefined) (u as any)[k] = k === 'username' ? String(b[k]).toLowerCase() : b[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
+  // samity limit (FR-MF-230): validated against the new branches; branches taken away drop their samities; all-branch roles carry none
+  if (b.samityIds !== undefined) u.samityIds = await normaliseUserSamities(u.role as string, (u.branchIds ?? []) as string[], b.samityIds);
+  else if (b.branchIds !== undefined || b.role !== undefined) u.samityIds = hasAllBranches(u.role as MfRole) ? [] : await pruneSamities((u.branchIds ?? []) as string[], before.samityIds);
+  const samityChanged = JSON.stringify([...before.samityIds].sort()) !== JSON.stringify([...((u.samityIds ?? []) as string[])].sort());
   if (b.phone && b.phone !== u.phone) { // an unchanged phone is kept as it is (the linked owner has a placeholder, not a mobile number)
     const p = normalizeBdPhone(b.phone);
     if (!p) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'phone', message: 'invalid BD mobile number' }] });
@@ -99,7 +105,8 @@ export async function patchUser(a: MfActor, uid: string, b: Record<string, any>,
   u.version = (u.version ?? 1) + 1;
   u.updatedAt = ctx().clock.now();
   await u.save();
-  await recordAudit({ actorId: a.id, action: b.linkedFosUserId !== undefined ? 'mf.user.linked' : 'mf.user.updated', entity: 'user', entityId: uid, before, after: { role: u.role, branchIds: u.branchIds, linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null } });
+  await recordAudit({ actorId: a.id, action: b.linkedFosUserId !== undefined ? 'mf.user.linked' : 'mf.user.updated', entity: 'user', entityId: uid, before, after: { role: u.role, branchIds: u.branchIds, samityIds: u.samityIds ?? [], linkedFosUserId: u.linkedFosUserId, shiftId: u.shiftId ?? null, weeklyOffDays: Array.isArray(u.weeklyOffDays) ? u.weeklyOffDays : null } });
+  if (samityChanged) await reemitUserScope({ id: uid, role: u.role as string, branchIds: (u.branchIds ?? []) as string[], samityIds: (u.samityIds ?? []) as string[] }, { branchIds: (before.branchIds ?? []) as string[], samityIds: before.samityIds });
   for (const br of new Set([...(before.branchIds ?? []), ...(u.branchIds ?? [])] as string[])) await fanoutUpsert('staff', uid, br);
   return userDto(u.toObject());
 }

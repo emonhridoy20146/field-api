@@ -14,6 +14,8 @@ import { insertLoan, validateLoanInput, type LoanCreate } from './loans.js';
 import { iso as isoOf, loanDto, today } from './loan-view.js';
 import { refreshCustomer } from './customer-cache.js';
 import { fanoutDelete } from './feed.js';
+import { assertMemberSamity, branchHasActiveSamity, propagateCustomerSamity, samityRefs, type samityRef } from './samities.js';
+import { isSamityRestricted, samityLimit } from './samity-scope.js';
 export { refreshCustomer };
 
 const bad = (path: string, message: string) => new AppError('VALIDATION_FAILED', { fields: [{ path, message }] });
@@ -27,7 +29,7 @@ const pepper = () => createHash('sha256').update(`mf-nid|${ctx().config.MF_DB_NA
 // ---------- scope
 export async function scopeFilter(actor: MfActor): Promise<Record<string, unknown>> {
   if (hasAllBranches(actor.role)) return {};
-  const f: Record<string, unknown> = { branchId: { $in: actor.branchIds } };
+  const f: Record<string, unknown> = { branchId: { $in: actor.branchIds }, ...samityLimit(actor) };
   if (actor.role === 'mf_field_staff' && (await settingValue<string>('mf.customers.staffVisibility', actor.branchIds[0] ?? null)) === 'assigned') f.assigneeId = actor.id;
   return f;
 }
@@ -38,10 +40,11 @@ async function scopedCustomer(actor: MfActor, id: string): Promise<MfDoc> {
 }
 
 // ---------- DTOs
-async function listItem(c: MfDoc) {
+async function listItem(c: MfDoc, samities?: Map<string, ReturnType<typeof samityRef>>) {
   const branch = await MfBranch().findById(c.branchId).lean();
+  const samity = c.samityId ? (samities ?? (await samityRefs([c.samityId]))).get(c.samityId) ?? null : null;
   return {
-    id: String(c._id), code: c.code, ...(c.memberNo ? { memberNo: c.memberNo } : {}), branch: { id: c.branchId, code: branch?.code ?? '', name: nm(branch?.name) },
+    id: String(c._id), code: c.code, samityId: c.samityId ?? null, samity, ...(c.memberNo ? { memberNo: c.memberNo } : {}), branch: { id: c.branchId, code: branch?.code ?? '', name: nm(branch?.name) },
     name: nm(c.name), fatherName: c.fatherName ?? '', phone: c.phone, nidLast4: c.nidLast4 ?? null,
     location: c.locationStatus === 'ok' && c.location?.coordinates?.length === 2 ? { status: 'ok', point: { lat: c.location.coordinates[1], lng: c.location.coordinates[0] } } : { status: 'missing' },
     status: c.status, payState: c.payState as PayState,
@@ -83,6 +86,7 @@ async function auditNidView(actor: MfActor, customerId: string) {
 // ---------- create
 export interface CustomerCreate {
   branchId: string;
+  samityId?: string | null;
   name: { bn: string; en?: string };
   fatherName?: string;
   motherName?: string;
@@ -104,7 +108,7 @@ export async function checkDuplicates(actor: MfActor, b: { nid?: string; phone?:
   }
   const phones = [b.phone, b.guarantorPhone].map((p) => (p ? normalizeMobile(p) : null)).filter((p): p is string => !!p);
   const matches = phones.length ? await MfCustomer().find({ $or: [{ phone: { $in: phones } }, { 'phones.number': { $in: phones } }], ...(excludeId ? { _id: { $ne: excludeId } } : {}), ...(await scopeFilter(actor)) }).limit(10).lean() : [];
-  return { nidTaken, phoneMatches: await Promise.all(matches.map(listItem)) };
+  return { nidTaken, phoneMatches: await Promise.all(matches.map((m) => listItem(m))) };
 }
 
 export async function createCustomer(actor: MfActor, b: CustomerCreate, key: string) {
@@ -112,6 +116,11 @@ export async function createCustomer(actor: MfActor, b: CustomerCreate, key: str
     if (!hasAllBranches(actor.role) && !actor.branchIds.includes(b.branchId)) throw new AppError('FORBIDDEN', { reason: 'BRANCH_OUT_OF_SCOPE' });
     const branch = await MfBranch().findById(b.branchId).lean();
     if (!branch || !branch.active) throw bad('branchId', 'unknown or inactive branch');
+    // samity (FR-MF-230): of this branch, active, inside the actor's samity limit; required by setting (when the branch has one) and always for a samity-limited actor, who could not see a member without one
+    let samity: MfDoc | null = null;
+    if (b.samityId) samity = await assertMemberSamity(actor, b.samityId, b.branchId);
+    else if (isSamityRestricted(actor)) throw bad('samityId', 'required for a user limited to some samities');
+    else if ((await settingValue<boolean>('mf.customers.samityRequired', null)) === true && (await branchHasActiveSamity(b.branchId))) throw bad('samityId', 'required');
     const phone = normalizeMobile(b.phone);
     if (!phone) throw bad('phone', 'invalid BD mobile number');
     const gPhone = b.guarantor?.phone ? normalizeMobile(b.guarantor.phone) : '';
@@ -134,7 +143,7 @@ export async function createCustomer(actor: MfActor, b: CustomerCreate, key: str
     const seq = await MfCounter().findOneAndUpdate({ _id: `cust:${b.branchId}` }, { $inc: { value: 1 } }, { upsert: true, new: true });
     const now = ctx().clock.now();
     const c = await MfCustomer().create({
-      branchId: b.branchId, code: `${branch.code}-${String(seq!.value).padStart(6, '0')}`, memberNo: b.memberNo, name: b.name, fatherName: b.fatherName ?? '', motherName: b.motherName ?? '', phone, phones: [],
+      branchId: b.branchId, samityId: samity ? String(samity._id) : null, code: `${branch.code}-${String(seq!.value).padStart(6, '0')}`, memberNo: b.memberNo, name: b.name, fatherName: b.fatherName ?? '', motherName: b.motherName ?? '', phone, phones: [],
       address: { ...b.address, line: b.address?.line ?? '' }, ...(nid ? { nid, nidLast4: nidLast4(nid), nidHash: hash } : {}), guarantor: { name: b.guarantor?.name ?? '', phone: gPhone || '', address: b.guarantor?.address ?? '', ...(b.guarantor?.relation ? { relation: b.guarantor.relation } : {}) }, locationStatus: 'missing', assigneeId: b.assigneeId ?? null,
       status: 'active', note: b.note, createdBy: actor.id, createdAt: now, updatedAt: now, version: 1,
     });
@@ -145,7 +154,7 @@ export async function createCustomer(actor: MfActor, b: CustomerCreate, key: str
       throw e;
     }
     await refreshCustomer(String(c._id));
-    await recordAudit({ actorId: actor.id, action: 'mf.customer.created', entity: 'customer', entityId: String(c._id), after: { code: c.code, branchId: b.branchId } });
+    await recordAudit({ actorId: actor.id, action: 'mf.customer.created', entity: 'customer', entityId: String(c._id), after: { code: c.code, branchId: b.branchId, ...(samity ? { samity: { code: samity.code, name: nm(samity.name) } } : {}) } });
     const body = await customerDetail(actor, (await MfCustomer().findById(c._id))!.toObject(), false);
     return { statusCode: 201, body: { ...body, warnings: warnings.length ? [{ code: 'PHONE_IN_USE', customers: warnings }] : [] }, entityId: String(c._id) };
   }, MfIdempotency() as unknown as typeof IdempotencyModel);
@@ -175,6 +184,12 @@ export async function listCustomers(actor: MfActor, q: Record<string, string | u
   if (yes(q.maturedUnpaid)) f['totals.maturedUnpaid'] = true;
   if (yes(q.noLocation)) f.locationStatus = { $ne: 'ok' };
   if (q.assigneeId) f.assigneeId = q.assigneeId;
+  if (q.samityId) {
+    // several samities, comma separated; `none` = members without a samity. A samity-limited user keeps only their own.
+    const want = q.samityId.split(',').map((s) => s.trim()).filter(Boolean);
+    const ids = isSamityRestricted(actor) ? want.filter((s) => actor.samityIds!.includes(s)) : want.filter((s) => s !== 'none');
+    f.samityId = { $in: [...ids, ...(want.includes('none') && !isSamityRestricted(actor) ? [null] : [])] };
+  }
   if (q.q) {
     const latin = q.q.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).toLowerCase().trim();
     // a number written with spaces or dashes ("০১৭০০ ০০০০১১") is one term; words are matched one by one
@@ -189,8 +204,9 @@ export async function listCustomers(actor: MfActor, q: Record<string, string | u
   else if (q.cursor) f._id = { $gt: q.cursor };
   const rows = await C.find(f).sort(sort).skip(skip).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
+  const samities = await samityRefs(page.map((c) => c.samityId as string | null));
   const more = rows.length > limit;
-  const out: Record<string, unknown> = { items: await Promise.all(page.map(listItem)), nextCursor: more ? (offsetMode ? String(skip + limit) : String(page[page.length - 1]!._id)) : null };
+  const out: Record<string, unknown> = { items: await Promise.all(page.map(async (c) => listItem(c, samities))), nextCursor: more ? (offsetMode ? String(skip + limit) : String(page[page.length - 1]!._id)) : null };
   if (yes(q.includeTotal)) {
     const agg = await C.aggregate([{ $match: f }, { $group: { _id: null, customers: { $sum: 1 }, outstandingPoisha: { $sum: '$totals.outstandingPoisha' }, arrearsPoisha: { $sum: '$totals.arrearsPoisha' } } }]);
     const a = agg[0] ?? { customers: 0, outstandingPoisha: 0, arrearsPoisha: 0 };
@@ -243,6 +259,15 @@ export async function patchCustomer(actor: MfActor, id: string, b: Record<string
       set('address', { ...(b.address ?? {}), line: b.address?.line ?? '' });
     } else set(k, b[k]);
   }
+  let samityMove: { before: string | null; after: string | null } | null = null;
+  if (b.samityId !== undefined && (c.samityId ?? null) !== (b.samityId ?? null)) {
+    if (b.samityId) await assertMemberSamity(actor, b.samityId, c.branchId);
+    else if (isSamityRestricted(actor)) throw bad('samityId', 'a user limited to some samities cannot take a member out of all samities');
+    else if ((await settingValue<boolean>('mf.customers.samityRequired', null)) === true && (await branchHasActiveSamity(c.branchId))) throw bad('samityId', 'required');
+    samityMove = { before: c.samityId ?? null, after: b.samityId ?? null };
+    changes.push({ field: 'samityId', before: samityMove.before, after: samityMove.after });
+    c.samityId = samityMove.after;
+  }
   if (b.nid !== undefined) {
     const n = normalizeNid(b.nid);
     if (!n) throw bad('nid', 'must be 10, 13 or 17 digits');
@@ -260,8 +285,15 @@ export async function patchCustomer(actor: MfActor, id: string, b: Record<string
   await MfCustomerHistory().insertMany(changes.map((x) => ({ customerId: id, ...x, reason: b.reason ?? null, by: actor.id, at: now })));
   c.version = (c.version ?? 1) + 1;
   await c.save();
+  let samityAudit: { before?: unknown; after?: unknown } = {};
+  if (samityMove) {
+    await propagateCustomerSamity(id, c.branchId, samityMove.after);
+    const refs = await samityRefs([samityMove.before, samityMove.after]);
+    const show = (sid: string | null) => (sid ? { samity: refs.get(sid) ? { code: refs.get(sid)!.code, name: refs.get(sid)!.name } : { id: sid } } : { samity: null });
+    samityAudit = { before: show(samityMove.before), after: show(samityMove.after) };
+  }
   await refreshCustomer(id);
-  await recordAudit({ actorId: actor.id, action: 'mf.customer.updated', entity: 'customer', entityId: id, meta: { fields: changes.map((x) => x.field), reason: b.reason ?? null } });
+  await recordAudit({ actorId: actor.id, action: 'mf.customer.updated', entity: 'customer', entityId: id, ...samityAudit, meta: { fields: changes.map((x) => x.field), reason: b.reason ?? null } });
   return customerDetail(actor, (await MfCustomer().findById(id))!.toObject(), false);
 }
 
@@ -304,12 +336,16 @@ export async function transferCustomer(actor: MfActor, id: string, b: { toBranch
   const from = c.branchId;
   c.branchId = b.toBranchId;
   c.assigneeId = null;
+  const oldSamity = c.samityId ?? null;
+  c.samityId = null; // a samity belongs to one branch
   c.version = (c.version ?? 1) + 1;
   await c.save();
   await MfLoan().updateMany({ customerId: id }, { $set: { branchId: b.toBranchId } });
+  if (oldSamity) await propagateCustomerSamity(id, b.toBranchId, null);
   await fanoutDelete('customer', id, from);
   for (const l of await MfLoan().find({ customerId: id }, { _id: 1 }).lean()) await fanoutDelete('loan', String(l._id), from);
   await MfCustomerHistory().create({ customerId: id, field: 'branchId', before: from, after: b.toBranchId, reason: b.reason, by: actor.id, at: ctx().clock.now() });
+  if (oldSamity) await MfCustomerHistory().create({ customerId: id, field: 'samityId', before: oldSamity, after: null, reason: b.reason, by: actor.id, at: ctx().clock.now() });
   await recordAudit({ actorId: actor.id, action: 'mf.customer.transferred', entity: 'customer', entityId: id, before: { branchId: from }, after: { branchId: b.toBranchId }, meta: { reason: b.reason } });
   return customerDetail(actor, (await MfCustomer().findById(id))!.toObject(), false);
 }
