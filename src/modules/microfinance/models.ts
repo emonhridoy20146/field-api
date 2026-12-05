@@ -217,17 +217,3 @@ export const MfPushToken = () =>
 
 export const MfExportJob = () =>
   mfModel('MfExportJob', new Schema({ kind: String, params: Schema.Types.Mixed, status: String, key: String, rows: Number, requestedBy: String, createdAt: Date }, opts('mf_export_jobs')));
-
-/** A text marker on the map (shops, mosques, markets …), shared by every MF user; not customer data. Own collection `mf_places`. */
-export const MfPlace = () =>
-  mfModel(
-    'MfPlace',
-    new Schema(
-      {
-        clientId: { type: String, default: null }, name: { type: String, required: true }, note: { type: String, default: null }, icon: { type: String, required: true },
-        point: { type: { type: String, enum: ['Point'] }, coordinates: [Number] }, branchId: { type: String, default: null }, status: { type: String, default: 'active' },
-        createdBy: String, updatedBy: String, createdAt: Date, updatedAt: Date, deletedAt: Date, version: { type: Number, default: 1 },
-      },
-      opts('mf_places'),
-    ),
-  );

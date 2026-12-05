@@ -365,6 +365,7 @@ export async function setLocation(actor: MfActor, id: string, p: { lat: number; 
   await c.save();
   await MfCustomerHistory().create({ customerId: id, field: 'location', before, after: p, reason: reason ?? null, by: actor.id, at: ctx().clock.now() });
   await recordAudit({ actorId: actor.id, action: p ? 'mf.customer.pin_set' : 'mf.customer.pin_deleted', entity: 'customer', entityId: id, before, after: p, meta: { reason: reason ?? null } });
+  await refreshCustomer(id); // the phones learn of the new pin on their feed
   return { location: p };
 }
 

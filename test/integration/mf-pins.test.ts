@@ -114,6 +114,14 @@ describe('MF-5c: pin proposals and contact attempts', () => {
     expect([r.body.applied, r.body.direct]).toEqual([true, true]);
   });
 
+  it('the pin reaches the phones: the customer is on the change feed after a pin is set', async () => {
+    const before = (await bm.get(MF('/sync/pull?cursor=0&limit=500'))).body.nextCursor;
+    const r = await bm.post(MF(`/customers/${cust}/pin-proposals`), pin(22.81, 90.41));
+    expect(r.body.applied).toBe(true);
+    const feed = await bm.get(MF(`/sync/pull?cursor=${before ?? 0}&limit=500`));
+    expect(feed.body.changes.some((c: { entity: string; id: string }) => c.entity === 'customer' && c.id === cust)).toBe(true);
+  });
+
   it('sync push: a pin proposal and a contact attempt (the number is never sent or stored)', async () => {
     const pb = pin(22.5, 90.2);
     const ca = randomUUID();
