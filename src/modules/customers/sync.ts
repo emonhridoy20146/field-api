@@ -3,7 +3,7 @@ import type { SyncMutationDef } from '../../core/module/types.js';
 import { parse } from '../../core/http/index.js';
 import * as s from './service.js';
 import * as sa from './secondary-address.js';
-import { addPhonesBody, addressReason, addressText, proposalBody } from './routes.js';
+import { addPhonesBody, editPhoneBody, addressReason, addressText, proposalBody } from './routes.js';
 
 /** 1.65.0 (FR-CUS-025): `customer_secondary_address` payload, the REST bodies plus customerId and `action`. */
 const secondaryAddressPayload = z.discriminatedUnion('action', [
@@ -31,6 +31,16 @@ export const syncMutations: SyncMutationDef[] = [
       const customerId = parse(z.object({ customerId: z.string().max(64) }), payload).customerId;
       const r = await s.addPhones(user, customerId, parse(addPhonesBody, payload).phones, m.meta);
       return { entityId: customerId, replayed: r.added.length === 0 };
+    },
+  },
+  {
+    // 1.70.0 (FR-CUS-016): change a number added in the field, also offline. A repeat changes nothing.
+    entity: 'customer_phone_edit',
+    permission: 'customer.phone.manage',
+    apply: async (user, payload, m) => {
+      const p = parse(z.object({ customerId: z.string().max(64), oldNumber: z.string().max(30), newNumber: editPhoneBody.shape.newNumber }), payload);
+      const r = await s.editPhone(user, p.customerId, p.oldNumber, p.newNumber, m.meta);
+      return { entityId: p.customerId, replayed: !r.changed };
     },
   },
   {

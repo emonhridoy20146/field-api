@@ -1,11 +1,14 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.69.0
+  version: 1.70.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.70.0 (additive; FR-CUS-016, owner request 2026-12-05): PATCH /customers/{id}/phones/{number} changes a number that was
+    added in FOS (atomic, audited `customer.phone.edited`, idempotent); an ERP number is never changed (422 PHONE_FROM_ERP).
+    Sync mutation `customer_phone_edit` { customerId, oldNumber, newNumber } does the same for offline phones.
     1.68.0 (additive; FR-MF-186, Ashar Alo): POST /mf/notices/{id}/ack (self) acknowledges a notice addressed to the
     caller; idempotent. `MfNotice.acked` then reads true.
     1.65.0 (additive; FR-CUS-025, ADR-081, owner request 2026-12-03): a customer's secondary address. One text address
@@ -1023,6 +1026,31 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
   /customers/{id}/phones/{number}:
+    patch:
+      tags: [customers]
+      operationId: editCustomerPhone
+      description: |
+        1.70.0 (FR-CUS-016): replace a number that was added in FOS by another one, in one atomic step (label and who added
+        it stay). `{number}` is the old number, any accepted spelling; `newNumber` is checked like an added number (400 when
+        invalid). An ERP number is never changed: 422 BUSINESS_RULE `PHONE_FROM_ERP`. A `newNumber` the customer already has:
+        422 `PHONE_DUPLICATE`. Idempotent: when the old number is gone and the new one is there, answers `changed: false`.
+        `idempotencyKey` is the client's UUID (the sync mutation id). Audited as `customer.phone.edited` (last four digits only).
+        Permission `customer.phone.manage`; out of scope → 404. Offline phones use the sync mutation `customer_phone_edit`.
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: number, in: path, required: true, schema: { type: string }, description: 'The old mobile number, any accepted spelling' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditPhoneRequest' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/EditPhoneResult' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { description: 'BUSINESS_RULE PHONE_FROM_ERP or PHONE_DUPLICATE', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
     delete:
       tags: [customers]
       operationId: removeCustomerPhone
@@ -9342,6 +9370,21 @@ components:
               reason: { type: string, enum: [duplicate, limit], description: 'duplicate = the customer already has it; limit = five added numbers already' }
         phones: { type: array, items: { type: string } }
         phoneDetails: { type: array, items: { $ref: '#/components/schemas/PhoneDetail' } }
+    EditPhoneRequest:
+      type: object
+      description: Added in 1.70.0
+      required: [newNumber, idempotencyKey]
+      properties:
+        newNumber: { type: string, maxLength: 30, example: '01811000007' }
+        idempotencyKey: { type: string, format: uuid }
+    EditPhoneResult:
+      type: object
+      description: Added in 1.70.0
+      required: [changed, phones, phoneDetails]
+      properties:
+        changed: { type: boolean, description: 'false on a repeat (nothing changed)' }
+        phones: { type: array, items: { type: string } }
+        phoneDetails: { type: array, items: { $ref: '#/components/schemas/PhoneDetail' } }
     RemovePhoneResult:
       type: object
       description: Added in 1.23.0
@@ -9822,7 +9865,7 @@ components:
       required: [mutationId, entity, op, payload]
       properties:
         mutationId: { type: string, format: uuid }
-        entity: { type: string, enum: [visit, collection, note, promise, promise_cancel, deposit, attendance_event, tag, location_proposal, visit_checkout, handover_decision, cash_closing, contact_attempt, broadcast_ack, task_resolve_request, attendance_selfie, customer_phone, collection_withdraw, collection_edit, place, place_edit, place_move_request, prospect, request, request_comment, customer_secondary_address], description: 'customer_secondary_address (1.65.0, FR-CUS-025) payload { customerId, clientId, action: set|edit|remove, text? (set, edit), reason? (edit, remove; 5–500) }; needs customer.address.request and module.customers; see the payload description. request (1.48.0) payload RequestCreate (same as POST /requests; needs request.create and module.requests; idempotent by clientId). request_comment (1.48.0) payload RequestComment plus `requestId` (server id) or `requestClientId` (the clientId of a request sent before; send it after that request, dependsOn); needs module.requests; idempotent by the comment clientId. prospect (1.45.0) payload ProspectCreate (same as POST /prospects; needs prospect.create and module.prospects; idempotent by clientId). promise (1.45.0) may carry followUpOf. place, place_edit, place_move_request (1.38.0): see the payload description. collection_withdraw (1.32.0) payload { collectionId | clientId, reason? }: same as POST /collections/{id}/withdraw; needs collection.withdraw; send it after the collection (dependsOn). collection_edit (1.32.0) payload { collectionId | clientId, amountPoisha?, note?, payerName? }: same as PATCH /collections/{id}; needs collection.edit; a repeat with the same values is a replay. customer_phone (1.23.0) payload { customerId, phones: [{ number, label? }] }: same body as POST /customers/{id}/phones; needs permission customer.phone.manage; a repeat adds nothing. attendance_selfie (1.21.0) payload { eventClientId, selfieMediaId }: adds the photo to an attendance event that was sent before its photo uploaded; send it after that event (dependsOn). 1.57.0: attendance_event may carry `selfiePending: true` (photo taken, uploading); the attendance_selfie clears it.' }
+        entity: { type: string, enum: [visit, collection, note, promise, promise_cancel, deposit, attendance_event, tag, location_proposal, visit_checkout, handover_decision, cash_closing, contact_attempt, broadcast_ack, task_resolve_request, attendance_selfie, customer_phone, customer_phone_edit, collection_withdraw, collection_edit, place, place_edit, place_move_request, prospect, request, request_comment, customer_secondary_address], description: 'customer_secondary_address (1.65.0, FR-CUS-025) payload { customerId, clientId, action: set|edit|remove, text? (set, edit), reason? (edit, remove; 5–500) }; needs customer.address.request and module.customers; see the payload description. request (1.48.0) payload RequestCreate (same as POST /requests; needs request.create and module.requests; idempotent by clientId). request_comment (1.48.0) payload RequestComment plus `requestId` (server id) or `requestClientId` (the clientId of a request sent before; send it after that request, dependsOn); needs module.requests; idempotent by the comment clientId. prospect (1.45.0) payload ProspectCreate (same as POST /prospects; needs prospect.create and module.prospects; idempotent by clientId). promise (1.45.0) may carry followUpOf. place, place_edit, place_move_request (1.38.0): see the payload description. collection_withdraw (1.32.0) payload { collectionId | clientId, reason? }: same as POST /collections/{id}/withdraw; needs collection.withdraw; send it after the collection (dependsOn). collection_edit (1.32.0) payload { collectionId | clientId, amountPoisha?, note?, payerName? }: same as PATCH /collections/{id}; needs collection.edit; a repeat with the same values is a replay. customer_phone_edit (1.70.0) payload { customerId, oldNumber, newNumber }: same as PATCH /customers/{id}/phones/{oldNumber}; needs customer.phone.manage; a repeat changes nothing. customer_phone (1.23.0) payload { customerId, phones: [{ number, label? }] }: same body as POST /customers/{id}/phones; needs permission customer.phone.manage; a repeat adds nothing. attendance_selfie (1.21.0) payload { eventClientId, selfieMediaId }: adds the photo to an attendance event that was sent before its photo uploaded; send it after that event (dependsOn). 1.57.0: attendance_event may carry `selfiePending: true` (photo taken, uploading); the attendance_selfie clears it.' }
         op: { type: string, enum: [create, update] }
         payload:
           type: object

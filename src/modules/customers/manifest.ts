@@ -24,6 +24,7 @@ export const manifest: ModuleManifest = {
     { action: 'customer.location.approved', entity: 'customer', group: 'customers', label: { en: 'Customer pin approved', bn: 'কাস্টমার পিন অনুমোদন' } },
     { action: 'customer.location.rejected', entity: 'customer', group: 'customers', label: { en: 'Customer pin rejected', bn: 'কাস্টমার পিন বাতিল' } },
     { action: 'customer.phone.added', entity: 'customer', group: 'customers', label: { en: 'Customer phone added', bn: 'কাস্টমারের ফোন যোগ' } },
+    { action: 'customer.phone.edited', entity: 'customer', group: 'customers', label: { en: 'Customer phone changed', bn: 'কাস্টমারের ফোন বদল' } },
     { action: 'customer.phone.removed', entity: 'customer', group: 'customers', label: { en: 'Customer phone removed', bn: 'কাস্টমারের ফোন মুছে ফেলা' } },
     // 1.65.0 (FR-CUS-025, ADR-081): the secondary address.
     { action: 'customer.address.added', entity: 'customer', group: 'customers', label: { en: 'Second address added by staff', bn: 'স্টাফ দ্বিতীয় ঠিকানা যোগ করেছেন' } },

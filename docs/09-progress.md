@@ -66,7 +66,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | The office sees who voided/edited a collection; activity lines for withdraw, edit, deleted deposit (contract 1.33.0) | FR-COL-017, FR-ACT-001 | ✅ 2026-11-22 |
 | Staff withdraw or correct their own cash collection until deposited; admin deletes a deposit; depositor notified; audited (contract 1.32.0) | FR-COL-016, FR-CASH-009 | ✅ API + admin-web; staff-app follows |
 | Staff see who did what across the branch: names on visits, promises, collections, pins; branch fan-out and snapshot (contract 1.31.0) | FR-ACT-002 | ✅ API; staff-app follows |
-| Extra phone numbers: add several at once, ERP / added marker, kept in FOS (ADR-042, contract 1.23.0) | FR-CUS-016 | ✅ API; screens in admin-web and staff-app follow |
+| Extra phone numbers: add several at once, ERP / added marker, kept in FOS (ADR-042, contract 1.23.0) | FR-CUS-016 | ✅ API; screens in admin-web and staff-app follow; change a number: `PATCH /customers/{id}/phones/{number}` + sync `customer_phone_edit` ✅ 1.70.0 |
 | This month on a customer (visited, paid, pending, promises) and invoice counts per row and per list (contract 1.24.0) | FR-CUS-017, FR-CUS-018 | ✅ API; screens in admin-web and staff-app follow |
 | Devices binding/remote logout | FR-AUTH-006..008 | ✅ API |
 | Login lock per account, not per office NAT; known device passes an IP lock; clear 423/403 bodies; idempotent device approve; `likelyReinstall` hint (contract 1.47.0, owner report 2026-11-24) | FR-AUTH-005, FR-AUTH-007 | ✅ API (ADR-064); staff-app and admin-web messages/badge follow |

@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — change a field-added phone number (contract 1.70.0, FR-CUS-016, owner request 2026-12-05)
+- `PATCH /customers/{id}/phones/{number}` body `{ newNumber, idempotencyKey }` replaces a number that was added in FOS, in one atomic update (label and who added it stay). Same validation, permission (`customer.phone.manage`) and scope as add. An ERP number: 422 `PHONE_FROM_ERP` (nothing is written to the ERP); a number the customer already has: 422 `PHONE_DUPLICATE`; unknown old number: 404; a repeat answers `changed: false`. Audited as `customer.phone.edited` (last four digits only).
+- Sync mutation `customer_phone_edit` `{ customerId, oldNumber, newNumber }` for offline phones; idempotent by mutation id.
+- Tests: `test/integration/customers.test.ts` (happy path, repeat, 400, 401, 403, 404, 422 ERP, 422 duplicate, sync mutation, OpenAPI conformance).
 ### Added — Howlader super admin is automatically an MF super admin (A10, FR-MF-021, owner decision 2026-12-05)
 - `POST /mf/auth/exchange`: a Howlader super admin who opens Microfinance gets a linked `mf_super_admin` account on first use (no password; audited `mf.auth.super_admin_linked`). Before this the first call returned 404 NOT_LINKED and nobody could create MF branches or staff. A linked account that was deactivated on purpose is not recreated. Other Howlader roles still get 404 NOT_LINKED. Only the `microfinance` module changed.
 - Tests: `test/integration/mf-first-owner.test.ts`; the exchange case in `mf-isolation.test.ts` now expects the automatic link.
