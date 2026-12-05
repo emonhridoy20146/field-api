@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.71.0
+  version: 1.72.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -11686,6 +11686,19 @@ components:
           - string
           - 'null'
           format: date-time
+        shiftId:
+          type:
+          - string
+          - 'null'
+          description: The person's own shift (`/mf/shifts`); null follows the branch's default shift
+        weeklyOffDays:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            enum: [sun, mon, tue, wed, thu, fri, sat]
+          description: The person's own weekly off days (empty = works every day); null follows the branch
         device:
           type: object
           properties:
@@ -11721,6 +11734,19 @@ components:
             type: string
         employeeCode:
           type: string
+        shiftId:
+          type:
+          - string
+          - 'null'
+          description: The person's own shift (`/mf/shifts`); null follows the branch's default shift
+        weeklyOffDays:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            enum: [sun, mon, tue, wed, thu, fri, sat]
+          description: The person's own weekly off days (empty = works every day); null follows the branch
       required:
       - name
       - phone
@@ -11744,6 +11770,19 @@ components:
             type: string
         employeeCode:
           type: string
+        shiftId:
+          type:
+          - string
+          - 'null'
+          description: The person's own shift (`/mf/shifts`); null follows the branch's default shift
+        weeklyOffDays:
+          type:
+          - array
+          - 'null'
+          items:
+            type: string
+            enum: [sun, mon, tue, wed, thu, fri, sat]
+          description: The person's own weekly off days (empty = works every day); null follows the branch
         linkedFosUserId:
           type:
           - string

@@ -106,6 +106,28 @@ describe('MF-6a: attendance', () => {
     expect(by('2026-11-15').status).toBe('present');
   });
 
+  it('a person can have their own shift and weekly off days; blank follows the branch', async () => {
+    const shift = (await sa.post(MF('/shifts'), { name: { bn: 'সকালের শিফট' }, startTime: '07:00', endTime: '15:00', graceMin: 10, breakMin: 45 })).body;
+    expect(shift.id).toBeTruthy();
+    const staff = (await sa.get(MF('/users?q=FSA'))).body.items[0];
+    expect([staff.shiftId, staff.weeklyOffDays]).toEqual([null, null]); // follows the branch
+    // an unknown shift or a bad day name is refused
+    expect((await sa.patch(MF(`/users/${staff.id}`), { shiftId: '64b000000000000000000000' })).status).toBe(400);
+    expect((await sa.patch(MF(`/users/${staff.id}`), { weeklyOffDays: ['funday'] })).status).toBe(400);
+    const set = await sa.patch(MF(`/users/${staff.id}`), { shiftId: shift.id, weeklyOffDays: ['sat', 'sun'] });
+    expect(set.status).toBe(200);
+    expect([set.body.shiftId, set.body.weeklyOffDays]).toEqual([shift.id, ['sat', 'sun']]);
+    // 2026-11-13 is a Friday: not off for this person any more; 2026-11-14 (Saturday) is
+    const m = (await fsA.get(MF('/attendance/me/month?month=2026-11'))).body.items as { date: string; status: string }[];
+    expect(m.find((x) => x.date === '2026-11-14')!.status).toBe('off');
+    expect(m.find((x) => x.date === '2026-11-13')!.status).not.toBe('off');
+    // the work-in at 10:00 is now late by 170 minutes of the 07:00 shift (grace 10)
+    expect((await fsA.get(MF('/attendance/me/month?month=2026-11'))).body.items.find((x: { date: string }) => x.date === '2026-11-10').lateMin).toBe(170);
+    // blank again = the branch
+    const back = await sa.patch(MF(`/users/${staff.id}`), { shiftId: null, weeklyOffDays: null });
+    expect([back.body.shiftId, back.body.weeklyOffDays]).toEqual([null, null]);
+  });
+
   it('a manager overrides a day and corrects an event with a reason; the staff sees the override', async () => {
     expect((await bm.put(MF('/attendance/days/' + (await userId()) + '/2026-11-12/override'), { status: 'present', reason: 'x' })).status).toBe(400);
     const o = await bm.put(MF('/attendance/days/' + (await userId()) + '/2026-11-12/override'), { status: 'present', reason: 'visited by the manager' });

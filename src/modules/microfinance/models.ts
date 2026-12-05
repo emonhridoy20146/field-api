@@ -12,7 +12,7 @@ export const MfUser = () =>
       {
         name: text, phone: { type: String, required: true }, username: String, role: { type: String, required: true },
         branchIds: [String], employeeCode: String, passwordHash: String, mustChangePassword: { type: Boolean, default: true },
-        active: { type: Boolean, default: true }, linkedFosUserId: { type: String, default: null }, locale: { type: String, default: 'bn' },
+        active: { type: Boolean, default: true }, linkedFosUserId: { type: String, default: null }, shiftId: { type: String, default: null }, weeklyOffDays: { type: Schema.Types.Mixed, default: null }, locale: { type: String, default: 'bn' },
         failedLogins: { type: Number, default: 0 }, lockedUntil: { type: Date, default: null }, lastLoginAt: Date,
         createdAt: Date, updatedAt: Date, version: { type: Number, default: 1 },
       },
