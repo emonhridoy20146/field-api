@@ -96,6 +96,13 @@ export async function edit(actor: MfActor, id: string, b: { name?: string; note?
   return placeDto(p.toObject());
 }
 
+/** A phone edits its own place before the create came back: resolve it by the clientId (= the create's mutationId). */
+export async function idByClientId(actor: MfActor, clientId: string): Promise<string> {
+  const p = clientId ? await MfPlace().findOne({ createdBy: actor.id, clientId, status: 'active' }).lean() : null;
+  if (!p) throw new AppError('NOT_FOUND');
+  return String(p._id);
+}
+
 export async function remove(actor: MfActor, id: string, reason?: string) {
   const p = await MfPlace().findOne({ _id: id, status: 'active' });
   if (!p) throw new AppError('NOT_FOUND');

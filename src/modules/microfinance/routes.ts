@@ -336,7 +336,12 @@ export function mfRoutes(app: FastifyInstance) {
   });
   SY.registerMutation('place_edit', {
     permission: 'mf.place.create',
-    apply: async (actor, m) => { const p = await PL.edit(actor, String(m.payload.placeId ?? ''), parse(placeZ.partial().omit({ clientId: true }), { ...m.payload, placeId: undefined })); return { entityId: p.id }; },
+    apply: async (actor, m) => {
+      const { placeId, placeClientId, ...rest } = m.payload as Record<string, unknown>;
+      const id = placeId ? String(placeId) : await PL.idByClientId(actor, String(placeClientId ?? ''));
+      const p = await PL.edit(actor, id, parse(placeZ.partial().omit({ clientId: true }), rest));
+      return { entityId: p.id };
+    },
   });
 
   // ---- promises (flag mf.module.promises; MF-5)
