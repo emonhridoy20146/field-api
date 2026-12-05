@@ -120,7 +120,10 @@ describe('MF-6a: attendance', () => {
   it('leave: request, manager approves, the day counts as leave; withdraw only while pending', async () => {
     const l = (await fsA.post(MF('/leave-requests'), { from: '2026-11-18', to: '2026-11-19', reason: 'family' })).body;
     expect(l.status).toBe('pending');
-    expect((await bm.post(MF(`/leave-requests/${l.id}/decision`), { decision: 'approve' })).body.status).toBe('approved');
+    expect(typeof l.createdAt).toBe('string'); // the phone lists leave with the time it asked
+    const decided = (await bm.post(MF(`/leave-requests/${l.id}/decision`), { decision: 'approve' })).body;
+    expect(decided.status).toBe('approved');
+    expect(typeof decided.decidedAt).toBe('string');
     const m = (await fsA.get(MF('/attendance/me/month?month=2026-11'))).body.items as { date: string; status: string }[];
     expect(m.find((x) => x.date === '2026-11-18')!.status).toBe('leave');
     expect((await fsA.post(MF(`/leave-requests/${l.id}/cancel`), {})).status).toBe(422);
