@@ -49,9 +49,10 @@ Defaults: SA = super_admin, AM = area_manager (1.48.0), BM = branch_manager, FS 
 | `customer.view` | View customers in scope (list, detail, plan, schedule, payments) | ● | ● | ● | ● | ● | customers |
 | `customer.export` | Export customer lists | ● | ● | ● | ○ | ○ | customers |
 | `customer.phone.manage` | Add or remove extra phone numbers of a customer (1.23.0; kept in FOS, never sent to the ERP) | ● | ● | ● | ● | ○ | customers |
+| `customer.phone.change` | Change or remove an extra phone number directly; everyone else asks through a request (1.71.0, owner request 2026-12-05) | ● | ○ | ○ | ○ | ○ | customers |
 | `customer.address.request` | Add a customer's second address once; ask to change or remove it with a reason (1.65.0, FR-CUS-025) | ● | ● | ● | ● | ○ | customers |
 | `customer.address.approve` | Approve or reject second-address change requests (1.65.0) | ● | ● | ● | ○ | ○ | customers |
-| `customer.address.manage` | Add, change or remove a customer's second address directly, reason required to change or remove (1.65.0) | ● | ● | ● | ○ | ○ | customers |
+| `customer.address.manage` | Add, change or remove a customer's second address directly, reason required to change or remove (1.65.0; super admin only since 1.71.0) | ● | ○ | ○ | ○ | ○ | customers |
 | `customer.location.propose` | Propose a corrected pin | ● | ● | ● | ● | ○ | customers |
 | `customer.location.approve` | Approve/reject pin corrections; set a pin on the map (1.11.0); delete a pin (1.17.0) | ● | ● | ● | ○ | ○ | customers |
 | `tag.view` | See bad-customer suggestion, tag and history | ● | ● | ● | ● | ● | tags |

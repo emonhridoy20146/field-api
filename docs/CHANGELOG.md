@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — only the super admin edits or removes the second phone and second address directly (owner request 2026-12-05; FR-CUS-016, FR-CUS-025; no contract change)
+- New permission `customer.phone.change` (super admin only) now guards `PATCH` / `DELETE /customers/{id}/phones/{number}` and the sync mutation `customer_phone_edit`; adding numbers stays `customer.phone.manage`. `customer.address.manage` (direct `PUT` / `DELETE` of the second address) is now super admin only by default; staff and managers keep `customer.address.request` and ask with a reason. Roles saved by the owner in admin keep their own choice.
+- Tests: `test/integration/customers.test.ts` (phone edit and remove: super admin 200, branch manager and field staff 403).
 ### Added — change a field-added phone number (contract 1.70.0, FR-CUS-016, owner request 2026-12-05)
 - `PATCH /customers/{id}/phones/{number}` body `{ newNumber, idempotencyKey }` replaces a number that was added in FOS, in one atomic update (label and who added it stay). Same validation, permission (`customer.phone.manage`) and scope as add. An ERP number: 422 `PHONE_FROM_ERP` (nothing is written to the ERP); a number the customer already has: 422 `PHONE_DUPLICATE`; unknown old number: 404; a repeat answers `changed: false`. Audited as `customer.phone.edited` (last four digits only).
 - Sync mutation `customer_phone_edit` `{ customerId, oldNumber, newNumber }` for offline phones; idempotent by mutation id.

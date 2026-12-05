@@ -36,7 +36,7 @@ export const syncMutations: SyncMutationDef[] = [
   {
     // 1.70.0 (FR-CUS-016): change a number added in the field, also offline. A repeat changes nothing.
     entity: 'customer_phone_edit',
-    permission: 'customer.phone.manage',
+    permission: 'customer.phone.change',
     apply: async (user, payload, m) => {
       const p = parse(z.object({ customerId: z.string().max(64), oldNumber: z.string().max(30), newNumber: editPhoneBody.shape.newNumber }), payload);
       const r = await s.editPhone(user, p.customerId, p.oldNumber, p.newNumber, m.meta);

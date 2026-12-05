@@ -547,7 +547,7 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
   });
 
   it('removes an added number, not an ERP one; idempotent', async () => {
-    const bm = await as(t, '01700000002');
+    const bm = await as(t, '01700000001');
     const id = ids['100246']!;
     const erp = await erpNumberOf(bm, id);
     const r = await bm.delete(`/customers/${id}/phones/01912000003`);
@@ -564,7 +564,7 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
   });
 
   it('offline phones add numbers with the sync mutation customer_phone', async () => {
-    const fs = await as(t, '01700000003');
+    const fs = await as(t, '01700000001');
     const id = ids['100245']!;
     const mutation = { mutationId: randomUUID(), entity: 'customer_phone', op: 'create', payload: { customerId: id, phones: [{ number: '01612000001', label: 'shop' }] } };
     const r = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
@@ -576,7 +576,7 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
   });
 
   it('changes an added number in place (contract 1.70.0); ERP number 422, duplicate 422, bad number 400, repeat is a no-op', async () => {
-    const fs = await as(t, '01700000003');
+    const fs = await as(t, '01700000001');
     const id = ids['100245']!;
     const erp = await erpNumberOf(fs, id);
     await fs.post(`/customers/${id}/phones`, { phones: [{ number: '01713000001', label: 'son' }] });
@@ -604,7 +604,7 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
   });
 
   it('offline phones change a number with the sync mutation customer_phone_edit', async () => {
-    const fs = await as(t, '01700000003');
+    const fs = await as(t, '01700000001');
     const id = ids['100245']!;
     const mutation = { mutationId: randomUUID(), entity: 'customer_phone_edit', op: 'create', payload: { customerId: id, oldNumber: '01713000002', newNumber: '01713000005' } };
     const r = await fs.post('/sync/push', { deviceId: 'dev-01700000003', mutations: [mutation] });
@@ -620,9 +620,13 @@ describe('extra phone numbers (FR-CUS-016, contract 1.23.0)', () => {
     const body = { newNumber: '01713000009', idempotencyKey: randomUUID() };
     const vw = await as(t, '01700000006');
     expect((await vw.patch(`/customers/${ids['100245']}/phones/01713000005`, body)).status).toBe(403);
-    const fs = await as(t, '01700000003');
-    expect((await fs.patch(`/customers/${ids['100247']}/phones/01713000005`, body)).status).toBe(404);
-    expect((await fs.patch(`/customers/${ids['200301']}/phones/01713000005`, body)).status).toBe(404);
+    const fs = await as(t, '01700000001');
+    expect((await fs.patch('/customers/not-an-id/phones/01713000005', body)).status).toBe(404);
+    for (const phone of ['01700000002', '01700000003']) {
+      const other = await as(t, phone); // branch manager, field staff: ask through a request instead
+      expect((await other.patch(`/customers/${ids['100245']}/phones/01713000005`, body)).status).toBe(403);
+      expect((await other.delete(`/customers/${ids['100245']}/phones/01713000005`)).status).toBe(403);
+    }
     expect((await t.app.inject({ method: 'PATCH', url: `/api/v1/customers/${ids['100245']}/phones/01713000005`, payload: body })).statusCode).toBe(401);
   });
 

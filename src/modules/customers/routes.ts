@@ -149,10 +149,10 @@ export const customerRoutes = defineRoutes((r) => {
     s.addPhones(requireUser(req), idOf(req), parse(addPhonesBody, req.body).phones, requestMeta(req)),
   );
   // 1.70.0 (FR-CUS-016): replace a number added in FOS.
-  r.patch('/customers/:id/phones/:number', { access: perm('customer.phone.manage') }, async (req) =>
+  r.patch('/customers/:id/phones/:number', { access: perm('customer.phone.change') }, async (req) =>
     s.editPhone(requireUser(req), idOf(req), (req.params as { number: string }).number, parse(editPhoneBody, req.body).newNumber, requestMeta(req)),
   );
-  r.delete('/customers/:id/phones/:number', { access: perm('customer.phone.manage') }, async (req) =>
+  r.delete('/customers/:id/phones/:number', { access: perm('customer.phone.change') }, async (req) =>
     s.removePhone(requireUser(req), idOf(req), (req.params as { number: string }).number, requestMeta(req)),
   );
   // 1.65.0 (FR-CUS-025, ADR-081): the secondary address. Static `/customers/address-requests` wins over `/customers/:id`.
