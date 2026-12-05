@@ -160,15 +160,16 @@ export async function exchange(bearer: string | undefined) {
   const claims = await verifyAccessToken(bearer.slice(7), c.clock.now(), 'fos');
   const fos = await c.ports.loadAuthUser?.(claims);
   if (!fos) throw new AppError('UNAUTHENTICATED');
+  // Every Howlader super admin is automatically an MF super admin (owner decision 2026-12-05): linked, no password, created on first use.
+  // A linked account that was deactivated on purpose stays deactivated (no new one is made).
   let u = await MfUser().findOne({ linkedFosUserId: claims.sub, active: true });
-  // First owner: while no MF super admin exists, a Howlader super admin who opens Microfinance becomes the first one (linked, no password).
-  if (!u && fos.role === 'super_admin' && !(await MfUser().exists({ role: 'mf_super_admin', active: true }))) {
+  if (!u && fos.role === 'super_admin' && !(await MfUser().exists({ linkedFosUserId: claims.sub }))) {
     const now = c.clock.now();
     u = await MfUser().create({
       name: { bn: fos.name.bn ?? fos.name.en ?? 'মালিক', en: fos.name.en ?? fos.name.bn ?? 'Owner' }, phone: `linked-${claims.sub}`, role: 'mf_super_admin', branchIds: [],
       employeeCode: fos.employeeCode || 'MF-OWNER', mustChangePassword: false, active: true, linkedFosUserId: claims.sub, createdAt: now, updatedAt: now,
     });
-    await recordAudit({ actorId: String(u._id), action: 'mf.auth.first_owner', entity: 'user', entityId: String(u._id), meta: { fosUserId: claims.sub } });
+    await recordAudit({ actorId: String(u._id), action: 'mf.auth.super_admin_linked', entity: 'user', entityId: String(u._id), meta: { fosUserId: claims.sub } });
   }
   const linkable = (await settingValue<string[]>('mf.auth.linkableRoles', null)) ?? [];
   if (!u || !linkable.includes(u.role as string)) throw new AppError('NOT_LINKED');
