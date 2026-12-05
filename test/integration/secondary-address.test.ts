@@ -203,35 +203,35 @@ describe('office direct change (customer.address.manage)', () => {
     const pending = await fs1.post(`/customers/${id}/secondary-address/requests`, { clientId: randomUUID(), kind: 'edit', text: 'Bazar Road 12', reason: 'House number added' });
     expect(pending.status).toBe(201);
     const requestId = pending.body.request.id as string;
-    const noReason = await bm.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A' });
+    const noReason = await sa.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A' });
     expect(noReason.status).toBe(422);
     expect(noReason.body.details.rule).toBe('REASON_REQUIRED');
-    const r = await bm.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A', reason: 'Confirmed with the customer' });
+    const r = await sa.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A', reason: 'Confirmed with the customer' });
     expect(r.status).toBe(200);
     expectConforms('PUT', '/customers/{id}/secondary-address', 200, r.body);
-    expect(r.body).toMatchObject({ outcome: 'applied', secondaryAddress: { text: 'Bazar Road 12/A', source: 'office', updatedBy: { id: s.bm.id }, addedBy: { id: s.fs1.id } }, secondaryAddressPending: null, request: { mode: 'direct', status: 'applied', kind: 'edit' } });
+    expect(r.body).toMatchObject({ outcome: 'applied', secondaryAddress: { text: 'Bazar Road 12/A', source: 'office', updatedBy: { id: s.sa.id }, addedBy: { id: s.fs1.id } }, secondaryAddressPending: null, request: { mode: 'direct', status: 'applied', kind: 'edit' } });
     const h = (await fs1.get(`/customers/${id}/secondary-address/history`)).body.items;
-    expect(h.find((x: { id: string }) => x.id === requestId)).toMatchObject({ status: 'superseded', decidedBy: { id: s.bm.id } });
+    expect(h.find((x: { id: string }) => x.id === requestId)).toMatchObject({ status: 'superseded', decidedBy: { id: s.sa.id } });
     const note = (await fs1.get('/notifications')).body.items.find((n: { data: { requestId: string } }) => n.data?.requestId === requestId);
     expect(note.data.decision).toBe('superseded');
     expect(events.some((e) => e.name === 'customer.address_request.decided' && e.payload.requestId === requestId && e.payload.decision === 'superseded')).toBe(true);
     // same text again changes nothing
-    expect((await bm.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A' })).body.outcome).toBe('unchanged');
+    expect((await sa.put(`/customers/${id}/secondary-address`, { text: 'Bazar Road 12/A' })).body.outcome).toBe('unchanged');
   });
 
   it('an office user\'s request from the app applies at once; DELETE needs a reason and is idempotent', async () => {
     const id = ids['100247']!;
-    const add = await bm.put(`/customers/${id}/secondary-address`, { text: 'College Road' });
-    expect(add.body).toMatchObject({ outcome: 'applied', secondaryAddress: { text: 'College Road', source: 'office', addedBy: { id: s.bm.id } } });
-    const fromApp = await bm.post(`/customers/${id}/secondary-address/requests`, { clientId: randomUUID(), kind: 'edit', text: 'College Road 3', reason: 'Exact number now known' });
+    const add = await sa.put(`/customers/${id}/secondary-address`, { text: 'College Road' });
+    expect(add.body).toMatchObject({ outcome: 'applied', secondaryAddress: { text: 'College Road', source: 'office', addedBy: { id: s.sa.id } } });
+    const fromApp = await sa.post(`/customers/${id}/secondary-address/requests`, { clientId: randomUUID(), kind: 'edit', text: 'College Road 3', reason: 'Exact number now known' });
     expect(fromApp.status).toBe(201);
     expect(fromApp.body).toMatchObject({ outcome: 'applied', secondaryAddress: { text: 'College Road 3', source: 'office' }, secondaryAddressPending: null });
-    expect((await bm.delete(`/customers/${id}/secondary-address`)).status).toBe(400);
-    const del = await bm.delete(`/customers/${id}/secondary-address?reason=${encodeURIComponent('Wrong customer')}`);
+    expect((await sa.delete(`/customers/${id}/secondary-address`)).status).toBe(400);
+    const del = await sa.delete(`/customers/${id}/secondary-address?reason=${encodeURIComponent('Wrong customer')}`);
     expect(del.status).toBe(200);
     expectConforms('DELETE', '/customers/{id}/secondary-address', 200, del.body);
     expect(del.body).toMatchObject({ outcome: 'applied', secondaryAddress: null, request: { kind: 'remove', mode: 'direct' } });
-    expect((await bm.delete(`/customers/${id}/secondary-address?reason=${encodeURIComponent('Wrong customer')}`)).body.outcome).toBe('unchanged');
+    expect((await sa.delete(`/customers/${id}/secondary-address?reason=${encodeURIComponent('Wrong customer')}`)).body.outcome).toBe('unchanged');
     expect(JSON.stringify((await sa.get(`/audit?entity=customer&entityId=${id}`)).body)).toContain('customer.address.removed');
     // after removal, staff may add once again
     expect((await fs2.post(`/customers/${id}/secondary-address`, { clientId: randomUUID(), text: 'Hospital Road' })).body.outcome).toBe('added');
@@ -268,7 +268,8 @@ describe('permissions and scope', () => {
     expect(reqB.status).toBe(201);
     expect((await bm.get('/customers/address-requests')).body.items.some((x: { id: string }) => x.id === reqB.body.request.id)).toBe(false);
     expect((await bm.post(`/customers/address-requests/${reqB.body.request.id}/approve`, {})).status).toBe(404);
-    expect((await bm.put(`/customers/${b}/secondary-address`, { text: 'X', reason: 'Wrong address' })).status).toBe(404);
+    expect((await bm.put(`/customers/${b}/secondary-address`, { text: 'X', reason: 'Wrong address' })).status).toBe(403); // direct change is super admin only (1.71.0)
+    expect((await bm.delete(`/customers/${b}/secondary-address?reason=Wrong+address`)).status).toBe(403);
     expect((await bm.post('/customers/address-requests/not-an-id/reject', { reason: 'whatever reason' })).status).toBe(404);
     // the super admin sees every branch
     expect((await sa.get(`/customers/address-requests?branchId=${s.branchB}`)).body.items.map((x: { id: string }) => x.id)).toContain(reqB.body.request.id);
