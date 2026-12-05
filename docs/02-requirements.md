@@ -519,6 +519,9 @@ Lifted from "reserved" by owner decision 2026-12-03 (ADR-MF-015); mirrors the as
 | `mf.visit.view` | View visits in scope | ● | ● | ● | ● | ● |
 | `mf.note.create` | Add notes on a customer | ● | ● | ● | ● | ○ |
 | `mf.note.view` | View notes in scope | ● | ● | ● | ● | ● |
+| `mf.place.view` | See places (shop, mosque, market) on the map | ● | ● | ● | ● | ● |
+| `mf.place.create` | Add a place and edit your own | ● | ● | ● | ● | ○ |
+| `mf.place.manage` | Edit, move or remove any place | ● | ● | ● | ○ | ○ |
 | `mf.promise.create` | Record / cancel / follow up a promise-to-pay | ● | ● | ● | ● | ○ |
 | `mf.promise.view` | View promises in scope | ● | ● | ● | ● | ● |
 | `mf.attendance.record` | Own work-in/out and breaks | ○ | ○ | ○ | ● | ○ |

@@ -5,6 +5,8 @@ import type { MfActor } from './auth.js';
 import { noticeDto } from './notifications.js';
 import { MfBranch, MfChange, MfCollection, MfCounter, MfCustomer, MfNote, MfNotice, MfPinProposal, MfPromise, MfVisit, MfDevice, MfHoliday, MfIdempotency, MfLoan, MfShift, MfUser } from './models.js';
 import { meOf } from './auth.js';
+import * as PL from './places.js';
+import { MfPlace } from './models.js';
 import { customerDetail, scopeFilter } from './customers.js';
 import { loanDto } from './loan-view.js';
 import { collectionDto } from './collections.js';
@@ -17,7 +19,7 @@ import { permissionSet, hasAllBranches } from './rbac.js';
 export { recordMfChange, fanoutUpsert, fanoutDelete } from './feed.js';
 
 const PAGE = 500;
-const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note', 'promise', 'pin_proposal', 'notice'] as const;
+const ENTITIES = ['branch', 'staff', 'shift', 'holiday', 'customer', 'loan', 'collection', 'visit', 'note', 'promise', 'pin_proposal', 'notice', 'place'] as const;
 type Entity = (typeof ENTITIES)[number];
 const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : d);
 const nm = (n?: { bn?: string | null; en?: string | null } | null) => ({ bn: n?.bn ?? '', ...(n?.en ? { en: n.en } : {}) });
@@ -52,6 +54,8 @@ async function loadEntity(actor: MfActor, entity: string, ids: string[], canNid:
     for (const p of await MfPinProposal().find({ _id: { $in: ids } }).lean()) if (p.proposedBy === actor.id || (actor.role !== 'mf_field_staff' && inScope(p.branchId as string))) out.set(String(p._id), await pinDto(p));
   } else if (entity === 'notice') {
     for (const n of await MfNotice().find({ _id: { $in: ids }, recipientIds: actor.id }).lean()) out.set(String(n._id), noticeDto(n, actor.id));
+  } else if (entity === 'place') {
+    for (const [id, d] of await PL.syncLoad(ids)) out.set(id, d);
   } else if (entity === 'attendance_day') {
     // id = `${userId}:${date}`: my own day, or a day of someone in my scope
     for (const id of ids) {
@@ -79,7 +83,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
   const si = ENTITIES.indexOf(stageName);
   if (si < 0) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid' }] });
   const scope = await scopeFilter(actor);
-  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice() }[stageName] as unknown as ReturnType<typeof MfBranch>;
+  const model = { branch: MfBranch(), staff: MfUser(), shift: MfShift(), holiday: MfHoliday(), customer: MfCustomer(), loan: MfLoan(), collection: MfCollection(), visit: MfVisit(), note: MfNote(), promise: MfPromise(), pin_proposal: MfPinProposal(), notice: MfNotice(), place: MfPlace() }[stageName] as unknown as ReturnType<typeof MfBranch>;
   const f: Record<string, unknown> = last ? { _id: { $gt: last } } : {};
   if (stageName === 'staff') f.branchIds = { $in: actor.branchIds };
   if (stageName === 'customer') Object.assign(f, scope);
@@ -105,6 +109,7 @@ export async function bootstrap(actor: MfActor, cursor: string | undefined, canN
     else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
   }
   if (stageName === 'notice') f.recipientIds = actor.id;
+  if (stageName === 'place') f.status = 'active';
   if (stageName === 'note' && !hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
   if (stageName === 'loan') f.branchId = hasAllBranches(actor.role) ? { $exists: true } : { $in: actor.branchIds };
   const ids = (await model.find(f, { _id: 1 }).sort({ _id: 1 }).limit(PAGE + 1).lean()).map((r) => String(r._id));

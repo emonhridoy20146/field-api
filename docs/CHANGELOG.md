@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — places for Ashar Alo (contract 1.71.0, A20, FR-MF-043)
+- `GET/POST /mf/places`, `PATCH/DELETE /mf/places/{id}` (new keys `mf.place.view`, `mf.place.create`, `mf.place.manage`): a text marker on the map (shop, market, mosque, school, bank, hospital, bus stop, office, landmark). Every MF user sees every place; the places Howlader staff set are listed too, read only (`source: howlader`, owner decision 2026-12-05); a place added here stays in Ashar Alo (`mf_places`). Staff edit their own (not the spot), a manager edits, moves or removes any.
+- Sync: entity `place` in the snapshot and feed (every branch), mutations `place` and `place_edit` (offline). Only the `microfinance` module changed. Test: `test/integration/mf-places.test.ts`.
+
 ### Added — staff live board fields and a day history (A21, FR-MF-170, FR-MF-171)
 - `GET /mf/location/latest` now also carries what the live board needs: `branchCode`, `recordedAt`, `freshness` (fresh ≤ 5 min, stale ≤ 30 min, lost), `mock`, `activity`, `onBreak`, `todayVisits`, `todayCollectedPoisha` (the earlier fields stay).
 - New `GET /mf/location/history?userId&date` (`mf.location.history.view`): the day's track thinned for the map, stops of 5 minutes or more inside 40 m (with the member there when within 60 m), silent gaps, `segments` (moving and silent spans for the time bar), `events` (the day's visits and collections with where they were made) and a summary (distance, moving and stopped minutes). Only the `microfinance` module changed. Test: `test/integration/mf-location.test.ts`.
