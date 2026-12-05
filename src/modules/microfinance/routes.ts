@@ -10,6 +10,7 @@ import * as A from './auth.js';
 import * as M from './admin.js';
 import * as S from './settings.js';
 import { MfAuditRow } from './models.js';
+import { describeAudit } from './audit.js';
 import * as CU from './customers.js';
 import * as LO from './loans.js';
 import * as SY from './sync.js';
@@ -458,7 +459,9 @@ export function mfRoutes(app: FastifyInstance) {
     if (f.cursor) filter.seq = { $lt: Number(f.cursor) };
     const lim = limitZ(req);
     const rows = await MfAuditRow().find(filter).sort({ seq: -1 }).limit(lim + 1).lean();
-    const items = rows.slice(0, lim).map((r) => ({ id: String(r._id), at: r.at, actor: r.actorId ? { id: r.actorId } : undefined, action: r.action, entity: r.entity, entityId: r.entityId ?? undefined, before: r.before ?? undefined, after: r.after ?? undefined }));
+    const page = rows.slice(0, lim);
+    const who = await describeAudit(page as { actorId?: string | null; entity?: string | null; entityId?: string | null }[]);
+    const items = page.map((r) => ({ id: String(r._id), at: r.at, actor: who.actor(r.actorId), action: r.action, entity: r.entity, entityId: r.entityId ?? undefined, entityName: who.entityName(r.entity, r.entityId), before: r.before ?? undefined, after: r.after ?? undefined }));
     return { items, nextCursor: rows.length > lim ? String(rows[lim - 1]!.seq) : null };
   });
 }

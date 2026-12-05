@@ -5,6 +5,8 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 ## [Unreleased]
 ### Added — a person's own shift and weekly off days (contract 1.72.0, FR-MF-161)
 - `MfUser` carries `shiftId` and `weeklyOffDays` (create and patch; null follows the branch). Attendance now really uses them: own shift, else the branch's default shift, else the settings default; weekly off days likewise. Before, the shifts and the branch's days that the admin could set were never read by the attendance rules (only the settings default was). An unknown or switched-off shift and a bad day name are `VALIDATION_FAILED`.
+### Changed — names in the Microfinance audit list (FR-MF-190)
+- `GET /mf/audit` now returns `actor` as `{ id, name, role, employeeCode }` and `entityName` (the member, loan, user, branch or place the entry is about), so the admin page shows people and things by name instead of MongoDB ids. Additive; ids stay.
 
 ### Added — branch on each row of `GET /mf/tracking/status` (FR-MF-173)
 - Each row now carries `branchId` (the person's home branch) so the admin tracking board can filter by branch.
