@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo report exports (roadmap A9j, FR-MF-206; no contract change)
+- `POST /mf/exports` (kinds `portfolio`, `collections`, `staff-performance`; `mf.report.export`) builds a UTF-8 CSV (with BOM, for Bangla in Excel) from the same report functions as the screens, stores it and answers `{ id, status: done, url, rows }`; `GET /mf/exports/{id}` (own jobs only) gives a fresh signed link. Audited. No phone numbers or NIDs are exported. Not yet: XLSX/PDF, customer export.
 ### Added — Ashar Alo push token and media retention (roadmap A9i, FR-MF-018, FR-MF-185; no contract change)
 - `POST /mf/devices/push-token` (one FCM token per user and device, updated in place; the token is never logged). `GET /mf/media/retention-preview?month=` and `POST /mf/media/purge` (`mf.media.delete`, super admin only): a month is purgeable only when older than `mf.media.retentionMonths` (422 WITHIN_RETENTION otherwise), the purge needs the typed text `DELETE YYYY-MM`, deletes the stored files, marks rows `purged` and is audited. Not yet: FCM sends, exports, imports.
 ### Added — Ashar Alo notices on the phone (roadmap A9h, FR-MF-186; no contract change)
