@@ -5,6 +5,10 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 ## [Unreleased]
 ### Changed — partial cash deposits (contract 1.69.0, FR-CASH-010, owner decision 2026-12-05)
 - `POST /cash/deposits` takes any whole amount up to the cash in hand (over it: 422 `DEPOSIT_EXCEEDS_ON_HAND`; `DEPOSIT_MUST_BE_ALL` is no longer raised; 0 with cash in hand: 400). Cash is covered oldest-first: a collection goes into the deposit (and to the ERP) only when the amount covers what is still in hand of it; one covered in part stays in hand with its rest (the deposit stores `partialPoisha`, which the in-hand derivation takes off the oldest unlinked cash) and cannot be edited or withdrawn (`COVERED_BY_DEPOSIT`). Non-cash collections always go with any deposit. Additive; no field removed.
+### Added — customer phone numbers through sync (A9n, FR-MF-045; the `customer_phone` entity is already in the contract)
+- The mutation `customer_phone` (`{ customerId, phones: [{ number, label? }] }`) adds extra numbers with the same rules as `POST /mf/customers/{id}/phones` (`mf.customer.phone.manage`, at most five, duplicates ignored, audited). The phone sends it offline; before this the server answered "unknown entity" and the number stayed waiting.
+### Changed — leave requests carry their times (A9m; no contract change)
+- Every leave request answers `createdAt` and, once decided, `decidedAt` and `decisionReason` (additive). The phone lists leave with the time it asked and needs `createdAt`; without it the list could not be read.
 ### Changed — my month report (A9l, FR-MF-205; no contract change)
 - `GET /mf/reports/me?month=` now also answers visits, promises kept, present days and late days next to receipts, money collected and promises made (the staff self-view in the app).
 ### Added — Ashar Alo inbox producers (roadmap A9k, FR-MF-208; no contract change)

@@ -300,6 +300,16 @@ export function mfRoutes(app: FastifyInstance) {
       return { entityId: String(r.visit._id), data: { flags: r.visit.flags } };
     },
   });
+  // The phone adds extra numbers offline (FR-MF-045): the same rules as POST /mf/customers/:id/phones.
+  SY.registerMutation('customer_phone', {
+    permission: 'mf.customer.phone.manage', flag: 'mf.module.customers',
+    apply: async (actor, m) => {
+      const phones = Array.isArray(m.payload.phones) ? (m.payload.phones as Record<string, unknown>[]) : [];
+      const customerId = String(m.payload.customerId ?? '');
+      await CU.addPhones(actor, customerId, phones.map((p) => ({ number: String(p.number ?? ''), label: String(p.label ?? 'other').slice(0, 20), of: p.of === 'guarantor' ? 'guarantor' : 'customer' })));
+      return { entityId: customerId };
+    },
+  });
   SY.registerMutation('visit_checkout', {
     permission: 'mf.visit.record', flag: 'mf.module.visits',
     apply: async (actor, m) => { const v = await VI.checkoutVisit(actor, String(m.payload.visitClientId ?? m.payload.visitId ?? ''), typeof m.payload.checkOutAt === 'string' ? m.payload.checkOutAt : undefined); return { entityId: v.id }; },
