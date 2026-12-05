@@ -7,6 +7,14 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 - `GET/POST /mf/places`, `PATCH/DELETE /mf/places/{id}` (new keys `mf.place.view`, `mf.place.create`, `mf.place.manage`): a text marker on the map (shop, market, mosque, school, bank, hospital, bus stop, office, landmark). Every MF user sees every place; the places Howlader staff set are listed too, read only (`source: howlader`, owner decision 2026-12-05); a place added here stays in Ashar Alo (`mf_places`). Staff edit their own (not the spot), a manager edits, moves or removes any.
 - Sync: entity `place` in the snapshot and feed (every branch), mutations `place` and `place_edit` (offline). Only the `microfinance` module changed. Test: `test/integration/mf-places.test.ts`.
 
+### Added — staff live board fields and a day history (A21, FR-MF-170, FR-MF-171)
+- `GET /mf/location/latest` now also carries what the live board needs: `branchCode`, `recordedAt`, `freshness` (fresh ≤ 5 min, stale ≤ 30 min, lost), `mock`, `activity`, `onBreak`, `todayVisits`, `todayCollectedPoisha` (the earlier fields stay).
+- New `GET /mf/location/history?userId&date` (`mf.location.history.view`): the day's track thinned for the map, stops of 5 minutes or more inside 40 m (with the member there when within 60 m), silent gaps, `segments` (moving and silent spans for the time bar), `events` (the day's visits and collections with where they were made) and a summary (distance, moving and stopped minutes). Only the `microfinance` module changed. Test: `test/integration/mf-location.test.ts`.
+
+### Fixed — editing the linked owner, and attendance only for field staff (A10/A16, FR-MF-022, FR-MF-160)
+- `PATCH /mf/users/:id`: a phone that is unchanged is kept without being validated again. The linked owner has a placeholder instead of a mobile number, so giving them every branch in Microfinance → Users answered 400 `VALIDATION_FAILED`.
+- `GET /mf/attendance/days` lists active field staff only (`mf_field_staff`); a super admin or a manager no longer appears. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`, `mf-attendance.test.ts`.
+- `POST /mf/users/:id/deactivate` refuses a super admin (422 `SUPER_ADMIN_NOT_DEACTIVATED`, or `LAST_SUPER_ADMIN`) and refuses deactivating yourself (`CANNOT_DEACTIVATE_SELF`); change the role first. Test: `mf-isolation.test.ts`.
 ### Fixed — branch list for a super admin / area manager (A10, FR-MF-022)
 - `GET /mf/auth/me` (and the login and exchange answers) listed only the branches in the user's own `branchIds`, so the linked owner (who has none) saw an empty branch list in the new-customer form. A super admin or area manager now gets every active branch, with a home branch. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`.
 

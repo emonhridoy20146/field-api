@@ -6809,6 +6809,34 @@ paths:
           $ref: '#/components/responses/Problem'
         '403':
           $ref: '#/components/responses/Problem'
+  /mf/location/history:
+    get:
+      tags:
+      - mf-location
+      operationId: mfLocationHistory
+      summary: A staff day on the map
+      description: 'Permission: `mf.location.history.view`. The day''s track (thinned for the map), the stops of 5 minutes or more (with the member there when one is within 60 m), the silent gaps and a summary (distance, moving and stopped minutes). Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      parameters:
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: date
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
   /mf/tracking/status:
     get:
       tags:

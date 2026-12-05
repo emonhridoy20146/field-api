@@ -51,6 +51,16 @@ describe('first MF owner', () => {
     const users = await client(t.app, ex.json().accessToken).get(MF('/users'));
     expect(users.body.items.filter((u: { role: string }) => u.role === 'mf_super_admin').length).toBeGreaterThanOrEqual(2);
   });
+  it('the linked owner can be edited and given every branch: the unchanged placeholder phone is not re-validated', async () => {
+    const seeded = await seedMfStaging('Mf-Test-Pass-1');
+    const ex = await exchange(hwTok);
+    const me = client(t.app, ex.json().accessToken);
+    const mine = (await me.get(MF('/users'))).body.items.find((u: { phone: string }) => /^linked-/.test(u.phone));
+    expect(mine).toBeTruthy();
+    const r = await me.patch(MF(`/users/${mine.id}`), { name: mine.name, phone: mine.phone, role: 'mf_super_admin', branchIds: seeded.branches, employeeCode: mine.employeeCode });
+    expect(r.status).toBe(200);
+    expect(r.body.branchIds.sort()).toEqual([...seeded.branches].sort());
+  });
   it('the linked owner has no branch list of their own but /auth/me still lists every branch (the customer form needs it)', async () => {
     const seeded = await seedMfStaging('Mf-Test-Pass-1');
     const ex = await exchange(hwTok);

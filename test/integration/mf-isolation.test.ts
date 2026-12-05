@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { client, createTestApp, login, PASSWORD, seedBasics, type Seeded, type TestApp } from '../helpers/app.js';
 import { mfConn, seedMfStaging, verifyMfChain } from '../../src/modules/microfinance/index.js';
+import { MfUser } from '../../src/modules/microfinance/models.js';
 import { setFlagSystem } from '../../src/modules/flags/index.js';
 
 let t: TestApp;
@@ -83,8 +84,9 @@ describe('MF identity and isolation (NFR-MF-SEC-002)', () => {
     expect(ex.statusCode).toBe(200);
     expect(ex.json().user.role).toBe('mf_super_admin');
     expect(ex.headers['set-cookie']).toMatch(/mf_rt=/);
-    // the automatic account is switched off again so the "last super admin" test below still starts with one
-    await client(t.app, saTok).post(MF(`/users/${ex.json().user.id}/deactivate`));
+    // a super admin is never switched off from the Users page; the test switches the automatic account off in the database
+    expect((await client(t.app, saTok).post(MF(`/users/${ex.json().user.id}/deactivate`))).status).toBe(422);
+    await MfUser().updateOne({ _id: ex.json().user.id }, { $set: { active: false } });
     // an MF token cannot be exchanged (it is not a Howlader token)
     const bad = await t.app.inject({ method: 'POST', url: MF('/auth/exchange'), headers: { authorization: `Bearer ${saTok}` }, payload: {} });
     expect(bad.statusCode).toBe(401);
