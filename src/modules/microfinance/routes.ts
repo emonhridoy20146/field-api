@@ -24,6 +24,7 @@ import * as RP from './reports.js';
 import * as NT from './notifications.js';
 import * as SE from './search.js';
 import * as IB from './inbox.js';
+import * as EX from './exports.js';
 import { compareVersions, parseClientHeader } from '../../core/http/index.js';
 
 const MASTER_FLAG = 'module.microfinance';
@@ -378,6 +379,8 @@ export function mfRoutes(app: FastifyInstance) {
   add('POST', '/mf/devices/push-token', 'self', async (req, reply, a) => { await NT.registerPushToken(a, parse(z.object({ deviceId: z.string().min(3).max(100), fcmToken: z.string().min(10).max(4096) }), req.body)); reply.code(204); });
   add('GET', '/mf/media/retention-preview', perm('mf.media.delete'), async (req, _r, _a) => MD.retentionPreview(String(q(req).month ?? '')));
   add('POST', '/mf/media/purge', perm('mf.media.delete'), async (req, _r, a) => MD.purgeMonth(a, parse(z.object({ month: z.string(), confirm: z.string() }), req.body)));
+  add('POST', '/mf/exports', 'self', async (req, reply, a) => { reply.code(201); return EX.create(a, parse(z.object({ kind: z.string(), params: z.record(z.string()).optional() }), req.body)); });
+  add('GET', '/mf/exports/:id', 'self', async (req, _r, a) => EX.get(a, id(req)));
   add('GET', '/mf/search', 'self', async (req, _r, a) => SE.search(a, q(req)));
   add('GET', '/mf/dashboard/overview', perm('mf.report.view'), async (req, _r, a) => RP.overview(a, q(req)));
   add('GET', '/mf/reports/portfolio', perm('mf.report.view'), async (req, _r, a) => ({ ...(await RP.portfolio(a, q(req))), ageing: (await RP.ageing(a, q(req))).rows }));

@@ -214,3 +214,6 @@ export const MfInboxItem = () =>
 
 export const MfPushToken = () =>
   mfModel('MfPushToken', new Schema({ userId: String, deviceId: String, fcmToken: String, updatedAt: Date }, opts('mf_push_tokens')));
+
+export const MfExportJob = () =>
+  mfModel('MfExportJob', new Schema({ kind: String, params: Schema.Types.Mixed, status: String, key: String, rows: Number, requestedBy: String, createdAt: Date }, opts('mf_export_jobs')));
