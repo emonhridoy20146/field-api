@@ -45,9 +45,10 @@ export const distanceM = (a: { lat: number; lng: number }, b: { lat: number; lng
   return 2 * R * Math.asin(Math.sqrt(x));
 };
 
-export async function collectionDto(c: MfDoc) {
-  const users = await MfUser().find({ _id: { $in: [c.collectorId, c.void?.by, c.resolution?.by].filter(Boolean) } }).lean();
-  const ref = (id: string) => { const u = users.find((x) => String(x._id) === id); return { id, name: nm(u?.name), employeeCode: u?.employeeCode ?? '' }; };
+/** `pre` lets a list load the collectors once for all its rows instead of once per row. */
+export async function collectionDto(c: MfDoc, pre?: Map<string, { name?: { bn?: string | null; en?: string | null } | null; employeeCode?: string | null }>) {
+  const users = pre ? null : await MfUser().find({ _id: { $in: [c.collectorId, c.void?.by, c.resolution?.by].filter(Boolean) } }).lean();
+  const ref = (id: string) => { const u = pre ? pre.get(id) : users!.find((x) => String(x._id) === id); return { id, name: nm(u?.name), employeeCode: u?.employeeCode ?? '' }; };
   return {
     id: String(c._id), clientId: c.clientId, customerId: c.customerId, loanId: c.loanId ?? '', branchId: c.branchId, collector: ref(c.collectorId),
     amountPoisha: c.amountPoisha, method: c.method, receiptNo: c.receiptNo, recordedAt: iso(c.recordedAt), deviceTime: iso(c.deviceTime), receivedAt: iso(c.receivedAt),
@@ -177,12 +178,24 @@ export async function listCollections(actor: MfActor, q: Record<string, string |
   for (const k of ['method', 'status', 'customerId', 'loanId'] as const) if (q[k]) f[k] = q[k];
   if (q.flag) f.flags = q.flag;
   if (q.from || q.to) f.businessDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) };
+  // q: customer name / member code, or receipt number (case-insensitive, literal text, never a user regex)
+  const text = (q.q ?? '').trim().slice(0, 100);
+  if (text) {
+    const rx = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const custs = await MfCustomer().find({ ...(hasAllBranches(actor.role) ? {} : { branchId: { $in: actor.branchIds } }), $or: [{ 'name.bn': rx }, { 'name.en': rx }, { code: rx }, { memberNo: rx }] }, { _id: 1 }).limit(1000).lean();
+    f.$or = [{ customerId: { $in: custs.map((c) => String(c._id)) } }, { receiptNo: rx }, { physicalReceiptNo: rx }];
+  }
   const rows = await MfCollection().find({ ...f, ...(q.cursor ? { _id: { $lt: q.cursor } } : {}) }).sort({ _id: -1 }).limit(limit + 1).lean();
   const page = rows.slice(0, limit);
+  // one batch for the customers and one for the people on the page
+  const custRows = await MfCustomer().find({ _id: { $in: [...new Set(page.map((c) => c.customerId as string))] } }, { name: 1, code: 1 }).lean();
+  const custById = new Map(custRows.map((c) => [String(c._id), c]));
+  const userRows = await MfUser().find({ _id: { $in: [...new Set(page.flatMap((c) => [c.collectorId, c.void?.by, c.resolution?.by]).filter(Boolean))] } }).lean();
+  const userById = new Map(userRows.map((u) => [String(u._id), u as { name?: { bn?: string | null; en?: string | null } | null; employeeCode?: string | null }]));
   const all = await MfCollection().find({ ...f, counted: true }, { amountPoisha: 1, method: 1, collectorId: 1 }).lean();
   const byMethod: Record<string, number> = {}, byCollector: Record<string, number> = {};
   for (const r of all) { byMethod[r.method as string] = (byMethod[r.method as string] ?? 0) + (r.amountPoisha as number); byCollector[r.collectorId as string] = (byCollector[r.collectorId as string] ?? 0) + (r.amountPoisha as number); }
-  return { items: await Promise.all(page.map((c) => collectionDto(c))), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null, totals: { countedPoisha: all.reduce((s, r) => s + (r.amountPoisha as number), 0), byMethod, byCollector } };
+  return { items: await Promise.all(page.map(async (c) => ({ ...(await collectionDto(c, userById)), customer: { id: c.customerId as string, name: nm(custById.get(c.customerId as string)?.name), code: custById.get(c.customerId as string)?.code ?? '' } }))), nextCursor: rows.length > limit ? String(page[page.length - 1]!._id) : null, totals: { countedPoisha: all.reduce((s, r) => s + (r.amountPoisha as number), 0), byMethod, byCollector } };
 }
 
 export async function listConflicts(actor: MfActor, limit: number, cursor?: string) {

@@ -147,6 +147,10 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/rbac/permissions', perm('mf.rbac.view'), async () => M.permissionCatalog());
   add('GET', '/mf/rbac/users/:id/effective', perm('mf.rbac.view'), async (req, _r, a) => M.effectiveOf(a, id(req)));
   const ovZ = z.object({ role: z.enum(MF_ROLES).optional(), key: z.string().min(1), effect: z.enum(['allow', 'deny', 'inherit']), reason: z.string().min(3).max(500) });
+  add('GET', '/mf/rbac/overrides/branch', perm('mf.rbac.view'), async (req, _r, a) => M.listBranchOverrides(a, q(req).branchId));
+  const bulkZ = z.object({ reason: z.string().min(3).max(500), items: z.array(z.object({ role: z.enum(MF_ROLES).optional(), key: z.string().min(1), effect: z.enum(['allow', 'deny', 'inherit']) })).min(1).max(200) });
+  add('PUT', '/mf/rbac/overrides/branch/:id/bulk', perm('mf.rbac.manage'), async (req, _r, a) => M.setOverridesBulk(a, 'branch', id(req), parse(bulkZ, req.body)));
+  add('PUT', '/mf/rbac/overrides/user/:id/bulk', perm('mf.rbac.manage'), async (req, _r, a) => M.setOverridesBulk(a, 'user', id(req), parse(bulkZ, req.body)));
   add('PUT', '/mf/rbac/overrides/branch/:id', perm('mf.rbac.manage'), async (req, reply, a) => { await M.setOverride(a, 'branch', id(req), parse(ovZ, req.body)); reply.code(204); });
   add('PUT', '/mf/rbac/overrides/user/:id', perm('mf.rbac.manage'), async (req, reply, a) => { await M.setOverride(a, 'user', id(req), parse(ovZ, req.body)); reply.code(204); });
 
@@ -406,8 +410,8 @@ export function mfRoutes(app: FastifyInstance) {
   // ---- attendance and leave (flag mf.module.attendance; MF-6)
   add('GET', '/mf/notifications', 'self', async (req, _r, a) => NT.list(a, q(req)));
   add('POST', '/mf/notifications/read', 'self', async (req, reply, a) => { await NT.markRead(a, parse(z.object({ ids: z.array(z.string()).max(200).optional(), all: z.boolean().optional() }), req.body)); reply.code(204); });
-  add('GET', '/mf/notices', 'self', async (_req, _r, a) => NT.mine(a));
-  add('POST', '/mf/notices', perm('mf.notice.broadcast'), async (req, reply, a) => { reply.code(201); return NT.create(a, parse(z.object({ title: z.object({ bn: z.string().max(200), en: z.string().max(200).optional() }), body: z.object({ bn: z.string().max(4000), en: z.string().max(4000).optional() }), branchIds: z.array(z.string()).optional(), roles: z.array(z.string()).optional(), requireAck: z.boolean().optional() }), req.body)); });
+  add('GET', '/mf/notices', 'self', async (req, _r, a) => NT.mine(a, await A.can(req, 'mf.notice.broadcast')));
+  add('POST', '/mf/notices', perm('mf.notice.broadcast'), async (req, reply, a) => { reply.code(201); return NT.create(a, parse(z.object({ title: z.object({ bn: z.string().max(200), en: z.string().max(200).optional() }), body: z.object({ bn: z.string().max(4000), en: z.string().max(4000).optional() }), branchIds: z.array(z.string()).optional(), roles: z.array(z.string()).optional(), userIds: z.array(z.string()).max(500).optional(), requireAck: z.boolean().optional(), priority: z.enum(NT.NOTICE_PRIORITIES).optional(), expiresAt: z.string().max(40).optional() }), req.body)); });
   add('POST', '/mf/notices/:id/ack', 'self', async (req, _r, a) => NT.ack(a, id(req)));
   add('GET', '/mf/notices/:id/recipients', perm('mf.notice.broadcast'), async (req, _r, a) => NT.recipients(a, id(req)));
   const INB = { subFlag: 'mf.module.inbox' };

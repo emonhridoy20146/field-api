@@ -136,17 +136,76 @@ export async function effectiveOf(a: MfActor, uid: string) {
   if (!u) throw new AppError('NOT_FOUND');
   return { items: await effectiveFor({ id: id(u), role: u.role as MfRole, branchIds: (u.branchIds ?? []) as string[] }) };
 }
-export async function setOverride(a: MfActor, scope: 'branch' | 'user', scopeId: string, b: { role?: string; key: string; effect: 'allow' | 'deny' | 'inherit'; reason: string }) {
+/** Keys that keep the system manageable: the super admin role can never lose them (never denied for it, by any override). */
+export const PROTECTED_SA_KEYS = ['mf.rbac.view', 'mf.rbac.manage', 'mf.user.manage', 'mf.branch.manage', 'mf.settings.manage', 'mf.flag.manage'] as const;
+const SELF_LOCKOUT_KEYS = ['mf.rbac.view', 'mf.rbac.manage'];
+type OverrideIn = { role?: string; key: string; effect: 'allow' | 'deny' | 'inherit' };
+const refuse = (reason: string, key: string, detail: string) => new AppError('BUSINESS_RULE', { reason, key, detail });
+
+/** Validation only (no writes), so a bulk call can check every item before it applies any. */
+async function checkOverride(a: MfActor, scope: 'branch' | 'user', scopeId: string, b: OverrideIn, target: { role?: MfRole } | null, index?: number) {
+  const at = (path: string) => (index === undefined ? path : `items[${index}].${path}`);
   const def = MF_PERMISSIONS.find((p) => p.key === b.key);
-  if (!def) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'key', message: 'unknown permission' }] });
-  if (b.role && !(MF_ROLES as readonly string[]).includes(b.role)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'role', message: 'unknown role' }] });
-  if (b.effect === 'allow' && b.role && def.neverFor.includes(b.role as MfRole)) throw new AppError('BUSINESS_RULE', { reason: 'NEVER_FOR_ROLE' });
-  if (scope === 'branch' ? !(await MfBranch().exists({ _id: scopeId })) : !(await MfUser().exists({ _id: scopeId }))) throw new AppError('NOT_FOUND');
+  if (!def) throw new AppError('VALIDATION_FAILED', { fields: [{ path: at('key'), message: 'unknown permission' }] });
+  if (b.role && !(MF_ROLES as readonly string[]).includes(b.role)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: at('role'), message: 'unknown role' }] });
+  if (b.effect === 'allow') {
+    // a `neverFor` key is never granted: not to the named role, and not to a person who has that role
+    if (b.role && def.neverFor.includes(b.role as MfRole)) throw refuse('NEVER_FOR_ROLE', b.key, `${b.key} can never be granted to ${b.role}`);
+    if (scope === 'user' && target?.role && def.neverFor.includes(target.role)) throw refuse('NEVER_FOR_ROLE', b.key, `${b.key} can never be granted to ${target.role}`);
+  }
+  if (b.effect === 'deny') {
+    const protectedKey = (PROTECTED_SA_KEYS as readonly string[]).includes(b.key);
+    // a branch override with no role also hits the super admins of that branch
+    if (protectedKey && scope === 'branch' && (!b.role || b.role === 'mf_super_admin')) throw refuse('PROTECTED_PERMISSION', b.key, `${b.key} cannot be removed from the super admin role`);
+    if (protectedKey && scope === 'user' && target?.role === 'mf_super_admin') throw refuse('PROTECTED_PERMISSION', b.key, `${b.key} cannot be removed from the super admin role`);
+    if (scope === 'user' && scopeId === a.id && SELF_LOCKOUT_KEYS.includes(b.key)) throw refuse('SELF_LOCKOUT', b.key, 'you cannot deny yourself access to roles and permissions');
+  }
+}
+async function overrideTarget(scope: 'branch' | 'user', scopeId: string): Promise<{ role?: MfRole } | null> {
+  if (!/^[a-f0-9]{24}$/i.test(scopeId)) throw new AppError('NOT_FOUND');
+  if (scope === 'branch') { if (!(await MfBranch().exists({ _id: scopeId }))) throw new AppError('NOT_FOUND'); return null; }
+  const u = await MfUser().findById(scopeId, { role: 1 }).lean();
+  if (!u) throw new AppError('NOT_FOUND');
+  return { role: u.role as MfRole };
+}
+async function applyOverride(a: MfActor, scope: 'branch' | 'user', scopeId: string, b: OverrideIn, reason: string) {
   const key = { scope, scopeId, role: b.role ?? null, key: b.key };
   const before = (await MfOverride().findOne(key).lean())?.effect ?? 'inherit';
   if (b.effect === 'inherit') await MfOverride().deleteOne(key);
-  else await MfOverride().updateOne(key, { $set: { effect: b.effect, reason: b.reason, updatedAt: ctx().clock.now(), updatedBy: a.id } }, { upsert: true });
-  await recordAudit({ actorId: a.id, action: 'mf.rbac.override', entity: scope, entityId: scopeId, before: { effect: before }, after: { key: b.key, effect: b.effect, role: b.role ?? null }, meta: { reason: b.reason } });
+  else await MfOverride().updateOne(key, { $set: { effect: b.effect, reason, updatedAt: ctx().clock.now(), updatedBy: a.id } }, { upsert: true });
+  await recordAudit({ actorId: a.id, action: 'mf.rbac.override', entity: scope, entityId: scopeId, before: { effect: before }, after: { key: b.key, effect: b.effect, role: b.role ?? null }, meta: { reason } });
+}
+export async function setOverride(a: MfActor, scope: 'branch' | 'user', scopeId: string, b: OverrideIn & { reason: string }) {
+  const target = await overrideTarget(scope, scopeId);
+  await checkOverride(a, scope, scopeId, b, target);
+  await applyOverride(a, scope, scopeId, b, b.reason);
+}
+/** All-or-nothing: every item is validated first (nothing is written when one fails); then applied, audited once per key. */
+export async function setOverridesBulk(a: MfActor, scope: 'branch' | 'user', scopeId: string, b: { reason: string; items: OverrideIn[] }) {
+  const target = await overrideTarget(scope, scopeId);
+  const seen = new Set<string>();
+  for (const [i, it] of b.items.entries()) {
+    const k = `${it.role ?? ''}|${it.key}`;
+    if (seen.has(k)) throw new AppError('VALIDATION_FAILED', { fields: [{ path: `items[${i}].key`, message: 'duplicate key for this role' }] });
+    seen.add(k);
+    await checkOverride(a, scope, scopeId, it, target, i);
+  }
+  for (const it of b.items) await applyOverride(a, scope, scopeId, it, b.reason);
+  return { applied: b.items.length };
+}
+/** The branch-level overrides (all branches in scope, or one), with who set them and when. */
+export async function listBranchOverrides(a: MfActor, branchId?: string) {
+  if (branchId && !hasAllBranches(a.role) && !a.branchIds.includes(branchId)) throw new AppError('NOT_FOUND');
+  const f = { scope: 'branch', ...(branchId ? { scopeId: branchId } : hasAllBranches(a.role) ? {} : { scopeId: { $in: a.branchIds } }) };
+  const rows = await MfOverride().find(f).sort({ scopeId: 1, key: 1 }).lean();
+  const users = await MfUser().find({ _id: { $in: [...new Set(rows.map((r) => r.updatedBy as string).filter(Boolean))] } }, { name: 1 }).lean();
+  const nameOf = new Map(users.map((u) => [String(u._id), nm(u.name as { bn?: string; en?: string })]));
+  return {
+    items: rows.map((r) => ({
+      branchId: r.scopeId as string, role: (r.role as string | null) ?? null, key: r.key as string, effect: r.effect as 'allow' | 'deny', reason: (r.reason as string | undefined) ?? '',
+      updatedBy: r.updatedBy ? { id: r.updatedBy as string, name: nameOf.get(r.updatedBy as string) ?? null } : null, updatedAt: r.updatedAt ? (r.updatedAt as Date).toISOString() : null,
+    })),
+  };
 }
 
 // ---------- branches

@@ -197,3 +197,109 @@ describe('MF admin: branches, multi-branch users, scope, RBAC', () => {
     void s;
   });
 });
+
+describe('A27: permission overrides list, bulk and protected rules', () => {
+  let sa: ReturnType<typeof client>;
+  let branchA = '';
+  let saId = '';
+  let viewerId = '';
+  let amId = '';
+  const audits = async () => mfConn().collection('mf_audit_logs').countDocuments({ action: 'mf.rbac.override' });
+  beforeAll(async () => {
+    sa = client(t.app, saTok);
+    branchA = (await sa.get(MF('/branches'))).body.items[0].id;
+    const users = (await sa.get(MF('/users?limit=100'))).body.items as { id: string; role: string }[];
+    saId = users.find((u) => u.role === 'mf_super_admin')!.id;
+    viewerId = users.find((u) => u.role === 'mf_viewer')!.id;
+    const amR = await sa.post(MF('/users'), { name: { bn: 'এএম' }, phone: '01700000355', role: 'mf_area_manager', branchIds: [branchA], employeeCode: 'AMX' });
+    if (amR.status !== 201) throw new Error(JSON.stringify(amR.body));
+    amId = amR.body.user.id;
+  });
+
+  it('lists branch overrides with key, effect, reason, who and when; a single-key PUT still works', async () => {
+    expect((await sa.put(MF(`/rbac/overrides/branch/${branchA}`), { role: 'mf_field_staff', key: 'mf.note.create', effect: 'deny', reason: 'no notes here' })).status).toBe(204);
+    const all = (await sa.get(MF('/rbac/overrides/branch'))).body.items as Record<string, unknown>[];
+    const row = all.find((r) => r.key === 'mf.note.create')!;
+    expect(row).toMatchObject({ branchId: branchA, role: 'mf_field_staff', effect: 'deny', reason: 'no notes here' });
+    expect((row.updatedBy as { id: string }).id).toBe(saId);
+    expect(typeof (row.updatedBy as { name: { bn: string } }).name.bn).toBe('string');
+    expect(typeof row.updatedAt).toBe('string');
+    expect(((await sa.get(MF(`/rbac/overrides/branch?branchId=${branchA}`))).body.items as unknown[]).length).toBeGreaterThan(0);
+    // 'inherit' removes it from the list
+    await sa.put(MF(`/rbac/overrides/branch/${branchA}`), { role: 'mf_field_staff', key: 'mf.note.create', effect: 'inherit', reason: 'back to default' });
+    expect(((await sa.get(MF('/rbac/overrides/branch'))).body.items as { key: string }[]).some((r) => r.key === 'mf.note.create')).toBe(false);
+  });
+
+  it('bulk applies several keys with one reason, audited once per key', async () => {
+    const before = await audits();
+    const r = await sa.put(MF(`/rbac/overrides/branch/${branchA}/bulk`), { reason: 'branch policy', items: [
+      { role: 'mf_field_staff', key: 'mf.note.create', effect: 'deny' },
+      { role: 'mf_field_staff', key: 'mf.visit.record', effect: 'deny' },
+      { role: 'mf_viewer', key: 'mf.report.export', effect: 'allow' },
+    ] });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ applied: 3 });
+    expect(await audits()).toBe(before + 3);
+    const rows = (await sa.get(MF(`/rbac/overrides/branch?branchId=${branchA}`))).body.items as { key: string; reason: string }[];
+    expect(rows.filter((x) => ['mf.note.create', 'mf.visit.record', 'mf.report.export'].includes(x.key)).every((x) => x.reason === 'branch policy')).toBe(true);
+    const u = await sa.put(MF(`/rbac/overrides/user/${viewerId}/bulk`), { reason: 'user policy', items: [{ key: 'mf.report.export', effect: 'allow' }, { key: 'mf.audit.view', effect: 'deny' }] });
+    expect(u.body).toEqual({ applied: 2 });
+  });
+
+  it('bulk is all-or-nothing: one bad item (unknown key, protected, duplicate, never-for) writes nothing', async () => {
+    const before = await audits();
+    const count = async () => ((await sa.get(MF(`/rbac/overrides/branch?branchId=${branchA}`))).body.items as unknown[]).length;
+    const n0 = await count();
+    const good = { role: 'mf_field_staff', key: 'mf.place.create', effect: 'deny' };
+    const cases: [unknown, number][] = [
+      [{ key: 'mf.nope', effect: 'deny' }, 400],
+      [{ role: 'mf_super_admin', key: 'mf.rbac.manage', effect: 'deny' }, 422],
+      [{ key: 'mf.flag.manage', effect: 'deny' }, 422],
+      [good, 400], // duplicate of the first good item
+      [{ role: 'mf_area_manager', key: 'mf.user.manage', effect: 'allow' }, 422],
+    ];
+    for (const [bad, status] of cases) {
+      const r = await sa.put(MF(`/rbac/overrides/branch/${branchA}/bulk`), { reason: 'all or nothing', items: [good, bad] });
+      expect(r.status).toBe(status);
+    }
+    expect((await sa.put(MF(`/rbac/overrides/branch/${branchA}/bulk`), { reason: 'x', items: [] })).status).toBe(400);
+    expect((await sa.put(MF('/rbac/overrides/branch/000000000000000000000000/bulk'), { reason: 'nobody', items: [good] })).status).toBe(404);
+    expect(await count()).toBe(n0);
+    expect(await audits()).toBe(before);
+  });
+
+  it('protected rules: super admin keeps the manage keys; nobody denies themselves rbac; neverFor is never granted', async () => {
+    const reasonOf = (r: { body: { details?: { reason?: string } } }) => r.body.details?.reason;
+    for (const key of ['mf.rbac.view', 'mf.rbac.manage', 'mf.user.manage', 'mf.branch.manage', 'mf.settings.manage', 'mf.flag.manage']) {
+      const r = await sa.put(MF(`/rbac/overrides/branch/${branchA}`), { role: 'mf_super_admin', key, effect: 'deny', reason: 'try to lock out' });
+      expect(r.status).toBe(422);
+      expect(r.body.code).toBe('BUSINESS_RULE');
+      expect(reasonOf(r)).toBe('PROTECTED_PERMISSION');
+    }
+    // a branch override without a role would hit the super admins too
+    expect(reasonOf(await sa.put(MF(`/rbac/overrides/branch/${branchA}`), { key: 'mf.rbac.manage', effect: 'deny', reason: 'all roles' }))).toBe('PROTECTED_PERMISSION');
+    // limiting it to another role is fine
+    expect((await sa.put(MF(`/rbac/overrides/branch/${branchA}`), { role: 'mf_branch_manager', key: 'mf.rbac.view', effect: 'deny', reason: 'managers do not see it' })).status).toBe(204);
+    // user level: a super admin keeps the keys; nobody denies themselves rbac
+    expect(reasonOf(await sa.put(MF(`/rbac/overrides/user/${saId}`), { key: 'mf.user.manage', effect: 'deny', reason: 'self' }))).toBe('PROTECTED_PERMISSION');
+    const self = await sa.put(MF(`/rbac/overrides/user/${saId}`), { key: 'mf.rbac.view', effect: 'deny', reason: 'self' });
+    expect(self.status).toBe(422);
+    expect(['PROTECTED_PERMISSION', 'SELF_LOCKOUT']).toContain(reasonOf(self));
+    // neverFor, by role and by the person's own role
+    expect(reasonOf(await sa.put(MF(`/rbac/overrides/user/${amId}`), { role: 'mf_area_manager', key: 'mf.rbac.manage', effect: 'allow', reason: 'try' }))).toBe('NEVER_FOR_ROLE');
+    expect(reasonOf(await sa.put(MF(`/rbac/overrides/user/${amId}`), { key: 'mf.rbac.manage', effect: 'allow', reason: 'try' }))).toBe('NEVER_FOR_ROLE');
+    // the super admin still has every protected key
+    const eff = (await sa.get(MF(`/rbac/users/${saId}/effective`))).body.items as { key: string; allowed: boolean }[];
+    expect(['mf.rbac.view', 'mf.rbac.manage', 'mf.user.manage', 'mf.branch.manage', 'mf.settings.manage', 'mf.flag.manage'].every((k) => eff.find((e) => e.key === k)!.allowed)).toBe(true);
+  });
+
+  it('SELF_LOCKOUT: nobody can deny themselves mf.rbac.view or mf.rbac.manage, whatever their role', async () => {
+    const { setOverride } = await import('../../src/modules/microfinance/admin.js');
+    const me = { id: viewerId, role: 'mf_viewer', branchIds: [] } as never;
+    for (const key of ['mf.rbac.view', 'mf.rbac.manage']) {
+      await expect(setOverride(me, 'user', viewerId, { key, effect: 'deny', reason: 'self' })).rejects.toMatchObject({ code: 'BUSINESS_RULE', details: { reason: 'SELF_LOCKOUT' } });
+    }
+    // denying someone else is allowed
+    expect((await sa.put(MF(`/rbac/overrides/user/${viewerId}`), { key: 'mf.rbac.view', effect: 'deny', reason: 'someone else may be denied' })).status).toBe(204);
+  });
+});
