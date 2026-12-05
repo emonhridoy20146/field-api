@@ -106,7 +106,9 @@ export async function setActive(a: MfActor, uid: string, active: boolean, reason
   const u = await MfUser().findOne({ _id: uid, ...scopeFilter(a) });
   if (!u) throw new AppError('NOT_FOUND');
   mayManage(a, u.role as string);
-  if (!active && u.role === 'mf_super_admin' && (await lastSuperAdmin(uid))) throw new AppError('BUSINESS_RULE', { reason: 'LAST_SUPER_ADMIN' });
+  if (!active && uid === a.id) throw new AppError('BUSINESS_RULE', { reason: 'CANNOT_DEACTIVATE_SELF' });
+  // A super admin is never switched off from the Users page (owner decision 2026-12-05): change the role first.
+  if (!active && u.role === 'mf_super_admin') throw new AppError('BUSINESS_RULE', { reason: (await lastSuperAdmin(uid)) ? 'LAST_SUPER_ADMIN' : 'SUPER_ADMIN_NOT_DEACTIVATED' });
   u.active = active;
   await u.save();
   if (!active) await MfSession().updateMany({ userId: uid, revokedAt: null }, { $set: { revokedAt: ctx().clock.now() } });

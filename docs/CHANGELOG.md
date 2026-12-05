@@ -6,6 +6,7 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 ### Fixed — editing the linked owner, and attendance only for field staff (A10/A16, FR-MF-022, FR-MF-160)
 - `PATCH /mf/users/:id`: a phone that is unchanged is kept without being validated again. The linked owner has a placeholder instead of a mobile number, so giving them every branch in Microfinance → Users answered 400 `VALIDATION_FAILED`.
 - `GET /mf/attendance/days` lists active field staff only (`mf_field_staff`); a super admin or a manager no longer appears. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`, `mf-attendance.test.ts`.
+- `POST /mf/users/:id/deactivate` refuses a super admin (422 `SUPER_ADMIN_NOT_DEACTIVATED`, or `LAST_SUPER_ADMIN`) and refuses deactivating yourself (`CANNOT_DEACTIVATE_SELF`); change the role first. Test: `mf-isolation.test.ts`.
 
 ### Changed — only the super admin edits or removes the second phone and second address directly (owner request 2026-12-05; FR-CUS-016, FR-CUS-025; no contract change)
 - New permission `customer.phone.change` (super admin only) now guards `PATCH` / `DELETE /customers/{id}/phones/{number}` and the sync mutation `customer_phone_edit`; adding numbers stays `customer.phone.manage`. `customer.address.manage` (direct `PUT` / `DELETE` of the second address) is now super admin only by default; staff and managers keep `customer.address.request` and ask with a reason. Roles saved by the owner in admin keep their own choice.
