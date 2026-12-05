@@ -287,6 +287,7 @@ export function mfRoutes(app: FastifyInstance) {
   const visitZ = z.object({ clientId: z.string().min(8), customerId: z.string(), outcome: z.string().max(40).optional(), note: z.string().max(1000).optional(), checkInAt: z.string().optional(), checkOutAt: z.string().optional(), geo: geoZ.optional() });
   const noteZ = z.object({ clientId: z.string().min(8), category: z.string().min(1).max(40), text: z.string().min(1).max(1000) });
   add('POST', '/mf/visits', perm('mf.visit.record'), async (req, reply, a) => { const r = await VI.recordVisit(a, parse(visitZ, req.body)); reply.code(r.replayed ? 200 : 201); return VI.visitDto(r.visit); }, VIS);
+  add('GET', '/mf/visits/summary', perm('mf.visit.view'), async (req, _r, a) => VI.visitsSummary(a, q(req)), VIS);
   add('GET', '/mf/visits', perm('mf.visit.view'), async (req, _r, a) => VI.listVisits(a, q(req), limitZ(req)), VIS);
   add('GET', '/mf/visits/:id', perm('mf.visit.view'), async (req, _r, a) => VI.getVisit(a, id(req)), VIS);
   add('POST', '/mf/visits/:id/checkout', perm('mf.visit.record'), async (req, _r, a) => VI.checkoutVisit(a, id(req), parse(z.object({ checkOutAt: z.string().optional() }).passthrough(), req.body ?? {}).checkOutAt), VIS);
@@ -436,7 +437,7 @@ export function mfRoutes(app: FastifyInstance) {
   add('GET', '/mf/attendance/days', perm('mf.attendance.view'), async (req, _r, a) => AT.days(a, { ...q(req), from: q(req).from, to: q(req).to }), ATT);
   add('POST', '/mf/attendance/corrections', perm('mf.attendance.manage'), async (req, reply, a) => { reply.code(201); return AT.correct(a, parse(z.object({ userId: z.string(), date: dateZ(), reason: z.string().max(500), type: z.string().optional(), at: z.string().optional() }), req.body)); }, ATT);
   add('PUT', '/mf/attendance/days/:userId/:date/override', perm('mf.attendance.manage'), async (req, _r, a) => { const p = req.params as { userId: string; date: string }; return AT.override(a, p.userId, p.date, parse(z.object({ status: z.string(), reason: z.string().max(500) }), req.body)); }, ATT);
-  add('GET', '/mf/leave-requests', { anyOf: ['mf.leave.request', 'mf.attendance.manage'] }, async (_req, _r, a) => AT.listLeave(a), ATT);
+  add('GET', '/mf/leave-requests', { anyOf: ['mf.leave.request', 'mf.attendance.manage'] }, async (req, _r, a) => AT.listLeave(a, q(req)), ATT);
   add('POST', '/mf/leave-requests', perm('mf.leave.request'), async (req, reply, a) => { reply.code(201); return AT.createLeave(a, parse(z.object({ clientId: z.string().optional(), from: dateZ(), to: dateZ(), reason: z.string().max(500).optional() }), req.body)); }, ATT);
   add('POST', '/mf/leave-requests/:id/decision', perm('mf.attendance.manage'), async (req, _r, a) => AT.decideLeave(a, id(req), parse(z.object({ decision: z.enum(['approve', 'reject']), reason: z.string().max(500).optional() }), req.body)), ATT);
   add('POST', '/mf/leave-requests/:id/cancel', perm('mf.leave.request'), async (req, _r, a) => AT.cancelLeave(a, id(req)), ATT);

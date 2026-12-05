@@ -99,6 +99,12 @@ describe('MF-5c: pin proposals and contact attempts', () => {
     const second = (await fsA.post(MF(`/customers/${cust}/pin-proposals`), pin(22.72, 90.37))).body;
     const queue = (await bm.get(MF('/pin-proposals?status=pending'))).body.items as { id: string }[];
     expect(queue.map((x) => x.id)).toEqual([second.proposal.id]);
+    // the queue names the member and carries the chip counts (1.73.0)
+    const q = (await bm.get(MF('/pin-proposals?status=pending'))).body;
+    expect(q.items[0].customer.name.bn).toBeTruthy();
+    expect(q.items[0].branch.code).toBeTruthy();
+    expect(q.counts.pending).toBe(1);
+    expect(q.counts.superseded).toBeGreaterThanOrEqual(1);
     expect((await fsA.get(MF('/pin-proposals?status=pending'))).status).toBe(403);
     expect((await bm.post(MF(`/pin-proposals/${second.proposal.id}/decision`), { decision: 'reject' })).status).toBe(400);
     const ok = await bm.post(MF(`/pin-proposals/${second.proposal.id}/decision`), { decision: 'approve' });

@@ -5849,6 +5849,53 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /mf/visits/summary:
+    get:
+      tags:
+      - mf-field
+      operationId: mfVisitsSummary
+      summary: Visit counts per outcome
+      description: 'Added in 1.73.0. Permission: `mf.visit.view`. Counts for the same filters as the list (from/to, branchId, userId, customerId, flag) except outcome: total, per outcome, staff, members, flagged, far from pin, no location.'
+      parameters:
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
+      - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - name: flag
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                  byOutcome:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                  staff:
+                    type: integer
+                  members:
+                    type: integer
+                  flagged:
+                    type: integer
+                  farFromPin:
+                    type: integer
+                  noLocation:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
   /mf/visits:
     get:
       tags:
@@ -5868,10 +5915,16 @@ paths:
         in: query
         schema:
           type: string
+        description: 'One outcome or several separated by commas (several added in 1.73.0).'
       - name: customerId
         in: query
         schema:
           type: string
+      - name: flag
+        in: query
+        schema:
+          type: string
+        description: 'Added in 1.73.0: only visits with this flag (far_from_pin, no_location, mock_location, ...).'
       - $ref: '#/components/parameters/Cursor'
       - $ref: '#/components/parameters/Limit'
       responses:
@@ -6273,6 +6326,11 @@ paths:
         schema:
           type: string
       - $ref: '#/components/parameters/BranchId'
+      - name: userId
+        in: query
+        schema:
+          type: string
+        description: 'Added in 1.73.0: who proposed.'
       responses:
         '200':
           description: OK
@@ -6285,6 +6343,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MfPinProposal'
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                    description: 'Added in 1.73.0: proposals per status (pending, approved, rejected, superseded) for the other filters, for the status chips.'
                 required:
                 - items
         '401':
@@ -6662,7 +6725,19 @@ paths:
       - mf-attendance
       operationId: mfLeaveRequests
       summary: List leave requests
-      description: 'Permission: `mf.leave.request / mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH.'
+      description: 'Permission: `mf.leave.request / mf.attendance.manage`. Gated by `module.microfinance` (403 FEATURE_DISABLED when off). MF token required (`aud: mf`); a Howlader token answers 401 TOKEN_AUDIENCE_MISMATCH. Since 1.73.0 the office can filter (status, userId, branchId, from/to = leave touching the range) and gets `counts` per status.'
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+      - name: userId
+        in: query
+        schema:
+          type: string
+      - $ref: '#/components/parameters/BranchId'
+      - $ref: '#/components/parameters/FromDate'
+      - $ref: '#/components/parameters/ToDate'
       responses:
         '200':
           description: OK
@@ -6675,6 +6750,10 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MfLeaveRequest'
+                  counts:
+                    type: object
+                    additionalProperties:
+                      type: integer
                 required:
                 - items
         '401':
@@ -12668,6 +12747,10 @@ components:
           type: string
         user:
           $ref: '#/components/schemas/MfUserRef'
+        customer:
+          $ref: '#/components/schemas/MfMemberRef'
+        branch:
+          $ref: '#/components/schemas/MfBranchRef'
         checkInAt:
           type: string
           format: date-time
@@ -12938,6 +13021,18 @@ components:
       - loanId
       - promisedDate
       - promisedAmountPoisha
+    MfMemberRef:
+      type: object
+      description: 'Added in 1.73.0: the member by name and code, for office lists.'
+      properties:
+        id:
+          type: string
+        name:
+          $ref: '#/components/schemas/MfName'
+        code:
+          type: string
+        village:
+          type: string
     MfPinProposal:
       type: object
       properties:
@@ -12945,6 +13040,10 @@ components:
           type: string
         customerId:
           type: string
+        customer:
+          $ref: '#/components/schemas/MfMemberRef'
+        branch:
+          $ref: '#/components/schemas/MfBranchRef'
         status:
           type: string
           enum:
@@ -13174,6 +13273,34 @@ components:
           - rejected
           - cancelled
         reason:
+          type: string
+        days:
+          type: integer
+          description: 'Added in 1.73.0: calendar days asked, both ends included.'
+        user:
+          $ref: '#/components/schemas/MfUserRef'
+        branch:
+          type: object
+          properties:
+            id:
+              type: string
+            code:
+              type: string
+        approvedDaysThisYear:
+          type: integer
+          description: 'Added in 1.73.0: days of approved leave of this person in the current Dhaka year.'
+        annualDays:
+          type:
+          - integer
+          - 'null'
+          description: 'Added in 1.73.0: yearly allowance from setting mf.leave.annualDays; absent when none is set.'
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+        decisionReason:
           type: string
       required:
       - id

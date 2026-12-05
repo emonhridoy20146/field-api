@@ -8,7 +8,7 @@ import { distanceM } from './collections.js';
 import { setLocation } from './customers.js';
 import { recordMfChange, fanoutUpsert } from './feed.js';
 import { iso } from './loan-view.js';
-import { MfContactAttempt, MfCustomer, MfPinProposal, MfUser } from './models.js';
+import { MfBranch, MfContactAttempt, MfCustomer, MfPinProposal, MfUser } from './models.js';
 import { hasAllBranches, permissionSet } from './rbac.js';
 import { settingValue } from './settings.js';
 
@@ -24,9 +24,14 @@ const ref = async (id?: string | null) => {
 
 export interface PinIn { clientId: string; method: 'gps' | 'map'; lat: number; lng: number; mock: boolean; accuracyM?: number; note?: string; photoMediaId?: string }
 
-export async function pinDto(p: MfDoc) {
+export async function pinDto(p: MfDoc, names?: { customer?: MfDoc | null; branch?: MfDoc | null }) {
+  const c = names ? names.customer : await MfCustomer().findById(p.customerId, { name: 1, code: 1, address: 1 }).lean();
+  const b = names ? names.branch : p.branchId ? await MfBranch().findById(p.branchId, { code: 1, name: 1 }).lean() : null;
   return {
-    id: String(p._id), customerId: p.customerId, status: p.status, point: { lat: p.lat, lng: p.lng }, method: p.method, mock: !!p.mock,
+    id: String(p._id), customerId: p.customerId,
+    // 1.73.0: who and where, so the approval queue reads without opening the member
+    customer: { id: p.customerId as string, name: nm(c?.name), code: (c?.code as string | undefined) ?? '', ...(c?.address?.village ? { village: c.address.village as string } : {}) },
+    ...(b ? { branch: { id: String(b._id), code: b.code as string, name: nm(b.name) } } : {}), status: p.status, point: { lat: p.lat, lng: p.lng }, method: p.method, mock: !!p.mock,
     ...(p.accuracyM != null ? { accuracyM: p.accuracyM } : {}), createdAt: iso(p.createdAt), currentPoint: p.currentLat != null ? { lat: p.currentLat, lng: p.currentLng } : null,
     ...(p.distanceM != null ? { distanceM: p.distanceM } : {}), ...(p.proposedBy ? { proposedBy: await ref(p.proposedBy) } : {}), ...(p.decidedBy ? { decidedBy: await ref(p.decidedBy), decidedAt: iso(p.decidedAt) } : {}), ...(p.reason ? { reason: p.reason } : {}),
   };
@@ -83,14 +88,25 @@ export async function decidePin(actor: MfActor, id: string, b: { decision: 'appr
   return pinDto(p);
 }
 
-export async function listPins(actor: MfActor, q: { status?: string; branchId?: string }, mine = false) {
+export async function listPins(actor: MfActor, q: { status?: string; branchId?: string; userId?: string; q?: string }, mine = false) {
   const f: Record<string, unknown> = {};
   if (mine) f.proposedBy = actor.id;
   else if (!hasAllBranches(actor.role)) f.branchId = { $in: actor.branchIds };
+  if (q.branchId) f.branchId = mine || hasAllBranches(actor.role) || actor.branchIds.includes(q.branchId) ? q.branchId : { $in: [] };
+  if (q.userId && !mine) f.proposedBy = q.userId;
+  // counts per status for the chips, before the status filter
+  const g = await MfPinProposal().aggregate([{ $match: f }, { $group: { _id: '$status', n: { $sum: 1 } } }]);
+  const counts: Record<string, number> = { pending: 0, approved: 0, rejected: 0, superseded: 0 };
+  for (const r of g) counts[r._id as string] = r.n as number;
   if (q.status) f.status = q.status;
-  if (q.branchId) f.branchId = q.branchId;
   const rows = await MfPinProposal().find(f).sort({ _id: -1 }).limit(200).lean();
-  return { items: await Promise.all(rows.map((p) => pinDto(p))) };
+  const [custs, branches] = await Promise.all([
+    MfCustomer().find({ _id: { $in: [...new Set(rows.map((r) => r.customerId as string))] } }, { name: 1, code: 1, address: 1 }).lean(),
+    MfBranch().find({ _id: { $in: [...new Set(rows.map((r) => r.branchId as string).filter(Boolean))] } }, { code: 1, name: 1 }).lean(),
+  ]);
+  const C = new Map(custs.map((c) => [String(c._id), c]));
+  const B = new Map(branches.map((x) => [String(x._id), x]));
+  return { items: await Promise.all(rows.map((p) => pinDto(p, { customer: C.get(p.customerId as string) ?? null, branch: B.get(p.branchId as string) ?? null }))), counts };
 }
 
 // ---------- contact attempts (sync only; the number is never stored)

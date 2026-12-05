@@ -105,6 +105,7 @@ export const MF_SETTINGS: MfSettingDef[] = [
   { key: 'mf.promises.graceDays', type: 'int', default: 0 },
   { key: 'mf.promises.followUpAlertDays', type: 'int', default: 2, branchOverridable: true },
   { key: 'mf.promises.reminderTime', type: 'string', default: '09:00', exposeToApp: true },
+  { key: 'mf.leave.annualDays', type: 'int', default: 0 },
   { key: 'mf.attendance.defaultShift', type: 'json', default: { start: '09:00', end: '17:00', weeklyOff: ['fri'], lateGraceMin: 15, breakLimitMin: 60 }, branchOverridable: true, exposeToApp: true },
   { key: 'mf.attendance.selfieEvents', type: 'list', default: ['work_in', 'work_out'], exposeToApp: true },
   { key: 'mf.attendance.autoCloseAfterMin', type: 'int', default: 180 },
