@@ -49,3 +49,8 @@ export async function snooze(a: MfActor, id: string, until: string) {
   n.status = 'snoozed'; n.snoozedUntil = at; await n.save();
   return dto(n.toObject());
 }
+
+/** The producer's problem is gone: close its open item (no person needed). */
+export async function resolveByKey(dedupeKey: string) {
+  await MfInboxItem().updateMany({ dedupeKey, status: { $in: ['open', 'snoozed'] } }, { $set: { status: 'resolved', resolvedBy: 'system', resolvedAt: ctx().clock.now() } });
+}

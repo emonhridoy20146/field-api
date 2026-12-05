@@ -4,6 +4,7 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { businessDate } from '../../core/time/index.js';
 import { recordAudit } from './audit.js';
+import { raise, resolveByKey } from './inbox.js';
 import { authenticate, roleOf, type MfActor } from './auth.js';
 import { iso } from './loan-view.js';
 import { MfAttEvent, MfLocPoint, MfSession, MfTrackBeat, MfTrackIncident, MfTrackState, MfTrackToken, MfUser } from './models.js';
@@ -171,8 +172,9 @@ export async function watchdog(): Promise<number> {
         const u = await MfUser().findById(it.userId).lean();
         await MfTrackIncident().create({ userId: it.userId, branchId: (u?.branchIds ?? [])[0], kind, date, openedAt: now });
         await recordAudit({ actorId: 'system', action: `mf.tracking.${kind}`, entity: 'user', entityId: it.userId, after: { date } });
+        await raise({ type: `mf.tracking.${kind}`, severity: 'warning', title: `Tracking ${kind === 'gps_off' ? 'GPS off' : 'signal lost'}`, link: '/mf/live', branchId: (u?.branchIds ?? [])[0], dedupeKey: `track:${it.userId}:${kind}:${date}` });
         opened += 1;
-      } else if (!has && open) { open.resolvedAt = now; await open.save(); }
+      } else if (!has && open) { open.resolvedAt = now; await open.save(); await resolveByKey(`track:${it.userId}:${kind}:${date}`); }
     }
   }
   return opened;
