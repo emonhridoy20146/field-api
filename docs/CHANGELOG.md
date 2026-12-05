@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Howlader super admin is automatically an MF super admin (A10, FR-MF-021, owner decision 2026-12-05)
+- `POST /mf/auth/exchange`: a Howlader super admin who opens Microfinance gets a linked `mf_super_admin` account on first use (no password; audited `mf.auth.super_admin_linked`). Before this the first call returned 404 NOT_LINKED and nobody could create MF branches or staff. A linked account that was deactivated on purpose is not recreated. Other Howlader roles still get 404 NOT_LINKED. Only the `microfinance` module changed.
+- Tests: `test/integration/mf-first-owner.test.ts`; the exchange case in `mf-isolation.test.ts` now expects the automatic link.
+
 ### Changed — partial cash deposits (contract 1.69.0, FR-CASH-010, owner decision 2026-12-05)
 - `POST /cash/deposits` takes any whole amount up to the cash in hand (over it: 422 `DEPOSIT_EXCEEDS_ON_HAND`; `DEPOSIT_MUST_BE_ALL` is no longer raised; 0 with cash in hand: 400). Cash is covered oldest-first: a collection goes into the deposit (and to the ERP) only when the amount covers what is still in hand of it; one covered in part stays in hand with its rest (the deposit stores `partialPoisha`, which the in-hand derivation takes off the oldest unlinked cash) and cannot be edited or withdrawn (`COVERED_BY_DEPOSIT`). Non-cash collections always go with any deposit. Additive; no field removed.
 ### Fixed — deposits refused for managers who collect cash (owner report 2026-12-05; FR-CASH-010, FR-SYNC-001; no contract change)
