@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — place edit before the create synced (FR-MF-043)
+- Sync mutation `place_edit` also accepts `placeClientId` (the create's mutation id) so a phone can edit a place it just made offline; unknown id is `NOT_FOUND`.
+
 ### Added — places for Ashar Alo (contract 1.71.0, A20, FR-MF-043)
 - `GET/POST /mf/places`, `PATCH/DELETE /mf/places/{id}` (new keys `mf.place.view`, `mf.place.create`, `mf.place.manage`): a text marker on the map (shop, market, mosque, school, bank, hospital, bus stop, office, landmark). Every MF user sees every place; the places Howlader staff set are listed too, read only (`source: howlader`, owner decision 2026-12-05); a place added here stays in Ashar Alo (`mf_places`). Staff edit their own (not the spot), a manager edits, moves or removes any.
 - Sync: entity `place` in the snapshot and feed (every branch), mutations `place` and `place_edit` (offline). Only the `microfinance` module changed. Test: `test/integration/mf-places.test.ts`.
