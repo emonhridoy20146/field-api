@@ -3,7 +3,7 @@ import { ctx } from '../../core/context/index.js';
 import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
 import { recordMfChange } from './feed.js';
-import { MfNotice, MfNotification, MfUser } from './models.js';
+import { MfNotice, MfNotification, MfPushToken, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
 
 /**
@@ -84,4 +84,10 @@ export async function ack(actor: MfActor, id: string) {
     await recordMfChange({ entity: 'notice', entityId: String(n._id), op: 'upsert', userIds: [actor.id] });
   }
   return noticeDto(n.toObject(), actor.id);
+}
+
+/** FR-MF-185: the phone registers its FCM token; one row per user and device. The token is never logged or put in a notification. */
+export async function registerPushToken(actor: MfActor, b: { deviceId: string; fcmToken: string }) {
+  if (!b.deviceId || !b.fcmToken) throw bad('fcmToken', 'deviceId and fcmToken are required');
+  await MfPushToken().updateOne({ userId: actor.id, deviceId: b.deviceId }, { $set: { fcmToken: b.fcmToken, updatedAt: ctx().clock.now() } }, { upsert: true });
 }
