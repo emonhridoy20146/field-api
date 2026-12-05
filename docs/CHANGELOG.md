@@ -7,6 +7,14 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 - The sync envelope (`/sync/pull`, `/sync/bootstrap`) now carries `cash` for anyone who holds `cash.deposit.record` (with `module.cash` on), not only the `field_staff` role. An area/branch manager or super admin who collected cash used to have 0 "in hand" on the phone, so the phone's deposit amount never matched the server and the deposit was refused (`DEPOSIT_MUST_BE_ALL`). Also removes a role-name check from business logic (CLAUDE.md §2.6).
 - Test: `test/integration/sync.test.ts` (a branch manager's pull has `cash`; a viewer's does not).
 
+### Added — customer phone numbers through sync (A9n, FR-MF-045; the `customer_phone` entity is already in the contract)
+- The mutation `customer_phone` (`{ customerId, phones: [{ number, label? }] }`) adds extra numbers with the same rules as `POST /mf/customers/{id}/phones` (`mf.customer.phone.manage`, at most five, duplicates ignored, audited). The phone sends it offline; before this the server answered "unknown entity" and the number stayed waiting.
+### Changed — leave requests carry their times (A9m; no contract change)
+- Every leave request answers `createdAt` and, once decided, `decidedAt` and `decisionReason` (additive). The phone lists leave with the time it asked and needs `createdAt`; without it the list could not be read.
+### Changed — my month report (A9l, FR-MF-205; no contract change)
+- `GET /mf/reports/me?month=` now also answers visits, promises kept, present days and late days next to receipts, money collected and promises made (the staff self-view in the app).
+### Added — Ashar Alo inbox producers (roadmap A9k, FR-MF-208; no contract change)
+- The tracking watchdog raises an inbox item for each new `gps_off` / `tracking_lost` incident (one per user, kind and day) and closes it when the issue clears; the nightly promise evaluation raises one for each broken promise. Not yet: loan balance mismatch, failed sync.
 ### Added — Ashar Alo report exports (roadmap A9j, FR-MF-206; no contract change)
 - `POST /mf/exports` (kinds `portfolio`, `collections`, `staff-performance`; `mf.report.export`) builds a UTF-8 CSV (with BOM, for Bangla in Excel) from the same report functions as the screens, stores it and answers `{ id, status: done, url, rows }`; `GET /mf/exports/{id}` (own jobs only) gives a fresh signed link. Audited. No phone numbers or NIDs are exported. Not yet: XLSX/PDF, customer export.
 ### Added — Ashar Alo push token and media retention (roadmap A9i, FR-MF-018, FR-MF-185; no contract change)

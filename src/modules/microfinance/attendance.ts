@@ -208,7 +208,11 @@ export async function autoClose(): Promise<number> {
 }
 
 // ---------- leave (FR-MF-165)
-const leaveDto = (l: MfDoc) => ({ id: String(l._id), userId: l.userId, from: l.from, to: l.to, status: l.status, ...(l.reason ? { reason: l.reason } : {}) });
+const leaveDto = (l: MfDoc) => ({
+  id: String(l._id), userId: l.userId, from: l.from, to: l.to, status: l.status, ...(l.reason ? { reason: l.reason } : {}),
+  // additive: the phone shows when it asked and what the manager answered
+  createdAt: iso(l.createdAt), ...(l.decidedAt ? { decidedAt: iso(l.decidedAt) } : {}), ...(l.decisionReason ? { decisionReason: l.decisionReason } : {}),
+});
 export async function createLeave(actor: MfActor, b: { clientId?: string; from: string; to: string; reason?: string }) {
   if (b.to < b.from) throw bad('to', 'not before the start');
   if (b.clientId) { const ex = await MfLeave().findOne({ clientId: b.clientId, userId: actor.id }); if (ex) return leaveDto(ex); }

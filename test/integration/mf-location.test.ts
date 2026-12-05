@@ -122,6 +122,7 @@ describe('MF-6b: location', () => {
     const { watchdog } = await import('../../src/modules/microfinance/location.js');
     expect(await watchdog()).toBe(2);
     expect(await watchdog()).toBe(0);
+    expect(await mfConn().collection('mf_inbox').countDocuments({ type: { $in: ['mf.tracking.gps_off', 'mf.tracking.tracking_lost'] }, status: 'open' })).toBe(2);
     const uid = (await fsA.get(MF('/auth/me'))).body.id as string;
     const route = (await bm.get(MF(`/location/route?userId=${uid}&date=2026-11-16`))).body;
     expect(route.points).toHaveLength(2);
