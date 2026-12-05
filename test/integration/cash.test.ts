@@ -56,9 +56,8 @@ describe('deposits (FR-CASH-003, 1.35.0 FR-CASH-010)', () => {
     await dispatchOutbox();
     expect(t.erp.postCalls).toBe(0); // three collections, all still in hand
     const b = { clientId: randomUUID(), amountPoisha: 850_000, destination: 'branch_cashier', depositedAt: '2026-11-15T09:00:00Z' };
-    const part = await fs.post('/cash/deposits', { ...b, clientId: randomUUID(), amountPoisha: 500_000 }, { 'idempotency-key': randomUUID() });
-    expect(part.status).toBe(422);
-    expect(part.body.details).toMatchObject({ rule: 'DEPOSIT_MUST_BE_ALL', onHandPoisha: 850_000 });
+    const zero = await fs.post('/cash/deposits', { ...b, clientId: randomUUID(), amountPoisha: 0 }, { 'idempotency-key': randomUUID() });
+    expect(zero.status).toBe(400);
     expect((await fs.post('/cash/deposits', { ...b, clientId: randomUUID(), destination: 'bank' }, { 'idempotency-key': randomUUID() })).body.details.rule).toBe('SLIP_REQUIRED');
     expect((await fs.post('/cash/deposits', { ...b, clientId: randomUUID(), amountPoisha: 9_000_000 }, { 'idempotency-key': randomUUID() })).body.details.rule).toBe('DEPOSIT_EXCEEDS_ON_HAND');
     const key = randomUUID();
@@ -186,6 +185,33 @@ describe('which collections a deposit covered; the promise behind each line (FR-
     await dispatchOutbox();
     expect((await fs2.get(`/collections/${b.body.id}`)).body).toMatchObject({ status: 'posted', depositId: next.body.id });
     expect((await fs2.get('/cash/me')).body.onHandPoisha).toBe(0);
+  });
+
+  it('a partial deposit (1.69.0) takes the oldest collections whole; the one it only covers in part stays in hand', async () => {
+    const fs = await as(t, '01700000004');
+    const plan = ((await (await as(t, '01700000003')).get('/cash/me/collections')).body.items as { erpPlanId: string }[])[0]!.erpPlanId;
+    const mk = (amountPoisha: number, n: number, at: string) =>
+      fs.post('/collections', { clientId: randomUUID(), customerId: cust, erpPlanId: plan, amountPoisha, method: 'cash', receiptNo: `BRL01-FS015-261115-080${n}`, recordedAt: at, geo: { lat: 22.7, lng: 90.36, accuracyM: 10 } }, { 'idempotency-key': randomUUID() });
+    const [a, b, c] = [await mk(300_000, 1, '2026-11-15T01:00:00Z'), await mk(200_000, 2, '2026-11-15T01:10:00Z'), await mk(400_000, 3, '2026-11-15T01:20:00Z')];
+    expect([a.status, b.status, c.status]).toEqual([201, 201, 201]);
+    const dep = (amountPoisha: number) => fs.post('/cash/deposits', { clientId: randomUUID(), amountPoisha, destination: 'manager', depositedAt: '2026-11-15T10:00:00Z' }, { 'idempotency-key': randomUUID() });
+    expect((await dep(900_001)).body.details.rule).toBe('DEPOSIT_EXCEEDS_ON_HAND');
+    const first = await dep(600_000); // 5,000 BDT whole for a and b, 1,000 BDT of c's 4,000
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ amountPoisha: 600_000, collectionCount: 2 });
+    expect((await fs.get('/cash/me')).body.onHandPoisha).toBe(300_000);
+    expect((await fs.get(`/collections/${a.body.id}`)).body.depositId).toBe(first.body.id);
+    expect((await fs.get(`/collections/${c.body.id}`)).body.depositId).toBeNull();
+    expect(((await fs.get('/cash/me/collections')).body.items as { inHandPoisha: number }[]).map((i) => i.inHandPoisha)).toEqual([300_000]);
+    // c is partly covered: no edit, no withdraw
+    expect((await fs.patch(`/collections/${c.body.id}`, { amountPoisha: 350_000 })).body.details?.reason).toBe('COVERED_BY_DEPOSIT');
+    expect((await fs.post(`/collections/${c.body.id}/withdraw`, {})).body.details.reason).toBe('COVERED_BY_DEPOSIT');
+    // the next deposit covers the rest and takes c
+    const second = await dep(300_000);
+    expect(second.status).toBe(201);
+    expect(second.body.collectionCount).toBe(1);
+    expect((await fs.get(`/collections/${c.body.id}`)).body.depositId).toBe(second.body.id);
+    expect((await fs.get('/cash/me')).body.onHandPoisha).toBe(0);
   });
 
   it('each line names the promise it was collected against, on time or not; no promise → null', async () => {

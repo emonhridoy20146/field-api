@@ -19,6 +19,8 @@ const depositSchema = new Schema(
     nonCashCount: { type: Number, default: undefined },
     // 1.35.0: what older (pre-1.35.0) deposits had already paid of the collections this one took
     legacyAbsorbedPoisha: { type: Number, default: undefined },
+    // 1.69.0: cash this (partial) deposit paid on the oldest collection it did not take whole
+    partialPoisha: { type: Number, default: undefined },
     verifiedBy: { type: String, default: null },
     verifiedAt: { type: Date, default: null },
     rejectReason: { type: String, default: null },
