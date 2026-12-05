@@ -74,18 +74,17 @@ describe('MF identity and isolation (NFR-MF-SEC-002)', () => {
     }
   });
 
-  it('exchange: linked Howlader admin gets an MF session; an unlinked one gets 404 NOT_LINKED', async () => {
-    const hwMe = await client(t.app, hwTok).get('/auth/me');
-    const saId = (await client(t.app, saTok).get(MF('/users'))).body.items.find((u: { role: string }) => u.role === 'mf_super_admin').id;
-    const noLink = await t.app.inject({ method: 'POST', url: MF('/auth/exchange'), headers: { authorization: `Bearer ${hwTok}` }, payload: {} });
+  it('exchange: a Howlader super admin becomes an MF super admin on first use; another Howlader user gets 404 NOT_LINKED', async () => {
+    const mgrTok = (await login(t.app, '01700000002')).accessToken; // a Howlader user who is not a super admin
+    const noLink = await t.app.inject({ method: 'POST', url: MF('/auth/exchange'), headers: { authorization: `Bearer ${mgrTok}` }, payload: {} });
     expect(noLink.statusCode).toBe(404);
     expect(noLink.json().code).toBe('NOT_LINKED');
-    const link = await client(t.app, saTok).patch(MF(`/users/${saId}`), { linkedFosUserId: hwMe.body.user?.id ?? hwMe.body.id });
-    expect(link.status).toBe(200);
     const ex = await t.app.inject({ method: 'POST', url: MF('/auth/exchange'), headers: { authorization: `Bearer ${hwTok}` }, payload: {} });
     expect(ex.statusCode).toBe(200);
     expect(ex.json().user.role).toBe('mf_super_admin');
     expect(ex.headers['set-cookie']).toMatch(/mf_rt=/);
+    // the automatic account is switched off again so the "last super admin" test below still starts with one
+    await client(t.app, saTok).post(MF(`/users/${ex.json().user.id}/deactivate`));
     // an MF token cannot be exchanged (it is not a Howlader token)
     const bad = await t.app.inject({ method: 'POST', url: MF('/auth/exchange'), headers: { authorization: `Bearer ${saTok}` }, payload: {} });
     expect(bad.statusCode).toBe(401);
