@@ -142,6 +142,8 @@ describe('MF-6b: location', () => {
     expect(h.stops).toHaveLength(1);
     expect(h.stops[0].dwellMin).toBe(10);
     expect(h.summary.stopsCount).toBe(1);
+    expect(h.segments.length).toBeGreaterThan(0);
+    expect(Array.isArray(h.events)).toBe(true);
     expect(h.summary.distanceKm).toBeGreaterThan(0.9);
     expect(h.summary.distanceKm).toBeLessThan(1.1);
     const items = (await bm.get(MF('/location/latest'))).body.items as Record<string, unknown>[];

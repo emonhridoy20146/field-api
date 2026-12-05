@@ -5,7 +5,7 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 ## [Unreleased]
 ### Added — staff live board fields and a day history (A21, FR-MF-170, FR-MF-171)
 - `GET /mf/location/latest` now also carries what the live board needs: `branchCode`, `recordedAt`, `freshness` (fresh ≤ 5 min, stale ≤ 30 min, lost), `mock`, `activity`, `onBreak`, `todayVisits`, `todayCollectedPoisha` (the earlier fields stay).
-- New `GET /mf/location/history?userId&date` (`mf.location.history.view`): the day's track thinned for the map, stops of 5 minutes or more inside 40 m (with the member there when within 60 m), silent gaps and a summary (distance, moving and stopped minutes). Only the `microfinance` module changed. Test: `test/integration/mf-location.test.ts`.
+- New `GET /mf/location/history?userId&date` (`mf.location.history.view`): the day's track thinned for the map, stops of 5 minutes or more inside 40 m (with the member there when within 60 m), silent gaps, `segments` (moving and silent spans for the time bar), `events` (the day's visits and collections with where they were made) and a summary (distance, moving and stopped minutes). Only the `microfinance` module changed. Test: `test/integration/mf-location.test.ts`.
 
 ### Fixed — editing the linked owner, and attendance only for field staff (A10/A16, FR-MF-022, FR-MF-160)
 - `PATCH /mf/users/:id`: a phone that is unchanged is kept without being validated again. The linked owner has a placeholder instead of a mobile number, so giving them every branch in Microfinance → Users answered 400 `VALIDATION_FAILED`.

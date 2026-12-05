@@ -178,11 +178,28 @@ export async function history(actor: MfActor, q: { userId?: string; date?: strin
   }
   const g = await gaps(actor, q);
   const track = pts.filter((_, k) => k % Math.max(1, Math.ceil(pts.length / 800)) === 0 || k === pts.length - 1).map((p) => ({ t: p.t.toISOString(), lat: p.lat, lng: p.lng }));
+  // the day as moving spans and silent gaps, for the time bar
+  const segments: { from: string; to: string; kind: 'moving' | 'gap' }[] = [];
+  const limitMs = ((await settingValue<number>('mf.tracking.silentAlertMin', actor.branchIds[0] ?? null)) ?? 15) * 60_000;
+  for (let k = 1; k < pts.length; k++) {
+    const kind = pts[k]!.t.getTime() - pts[k - 1]!.t.getTime() > limitMs ? 'gap' : 'moving';
+    const last = segments[segments.length - 1];
+    if (last && last.kind === kind) last.to = pts[k]!.t.toISOString();
+    else segments.push({ from: pts[k - 1]!.t.toISOString(), to: pts[k]!.t.toISOString(), kind });
+  }
+  // visits and collections of the day, with where they were made
+  const dayFilter = { businessDate: r.date };
+  const [visits, cols] = await Promise.all([MfVisit().find({ userId: r.userId, ...dayFilter }).lean(), MfCollection().find({ collectorId: r.userId, ...dayFilter, status: { $ne: 'void' } }).lean()]);
+  const names = new Map((await MfCustomer().find({ _id: { $in: [...visits, ...cols].map((x) => x.customerId as string) } }, { name: 1 }).lean()).map((c) => [String(c._id), (c.name as { bn?: string } | undefined)?.bn ?? '']));
+  const events = [
+    ...visits.map((v) => ({ kind: 'visit', at: iso(v.checkInAt), summary: { bn: `ভিজিট: ${names.get(v.customerId as string) ?? ''}`, en: `Visit: ${names.get(v.customerId as string) ?? ''}` }, data: { customerId: v.customerId, lat: v.geo?.lat ?? null, lng: v.geo?.lng ?? null } })),
+    ...cols.map((c) => ({ kind: 'collection', at: iso(c.recordedAt), summary: { bn: `আদায়: ${names.get(c.customerId as string) ?? ''}`, en: `Collection: ${names.get(c.customerId as string) ?? ''}` }, data: { customerId: c.customerId, lat: c.geo?.lat ?? null, lng: c.geo?.lng ?? null, amountPoisha: c.amountPoisha, method: c.method, receiptNo: c.receiptNo } })),
+  ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const stoppedMin = stops.reduce((s, x) => s + x.dwellMin, 0);
   const firstT = pts[0]?.t.getTime(), lastT = pts[pts.length - 1]?.t.getTime();
   const totalMin = firstT && lastT ? Math.round((lastT - firstT) / 60_000) : 0;
   return {
-    userId: r.userId, date: r.date, track, stops, gaps: g.gaps,
+    userId: r.userId, date: r.date, track, stops, gaps: g.gaps, segments, events,
     summary: { distanceKm: Math.round(distanceM / 100) / 10, movingMin: Math.max(0, totalMin - stoppedMin), stoppedMin, stopsCount: stops.length, customerStops: stops.filter((x) => x.customerId).length, gapsMin: g.gaps.reduce((s, x) => s + x.minutes, 0), mockPoints: 0 },
   };
 }
