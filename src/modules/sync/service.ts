@@ -71,10 +71,13 @@ async function touchState(user: AuthUser, set: Record<string, unknown>, meta?: {
 /** Things every sync response carries so the app converges without extra calls (FR-SYNC-001/004). */
 async function envelope(user: AuthUser) {
   const flags = await flagsFor(user);
-  const cash = user.role === 'field_staff' && flags['module.cash'] ? await cashPositionOf(user.id).catch(() => undefined) : undefined;
+  const perms = await effectivePermissions(user);
+  // Owner report 2026-12-05 (deposits refused): anyone who may record a deposit gets their cash position, not only
+  // the field_staff role. Without it an area or branch manager who collected cash had 0 "in hand" on the phone, so
+  // the deposit amount never matched the server and was refused (DEPOSIT_MUST_BE_ALL).
+  const cash = perms.has('cash.deposit.record') && flags['module.cash'] ? await cashPositionOf(user.id).catch(() => undefined) : undefined;
   // FR-COL-015: the Today card works offline from this; progress is counted on the device.
   const target = user.role === 'field_staff' && flags['module.targets'] ? await myTarget(user).catch(() => undefined) : undefined;
-  const perms = await effectivePermissions(user);
   return {
     permissions: { version: await permissionsVersion(), keys: [...perms].sort() },
     flags,

@@ -5,6 +5,10 @@ All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.
 ## [Unreleased]
 ### Changed — partial cash deposits (contract 1.69.0, FR-CASH-010, owner decision 2026-12-05)
 - `POST /cash/deposits` takes any whole amount up to the cash in hand (over it: 422 `DEPOSIT_EXCEEDS_ON_HAND`; `DEPOSIT_MUST_BE_ALL` is no longer raised; 0 with cash in hand: 400). Cash is covered oldest-first: a collection goes into the deposit (and to the ERP) only when the amount covers what is still in hand of it; one covered in part stays in hand with its rest (the deposit stores `partialPoisha`, which the in-hand derivation takes off the oldest unlinked cash) and cannot be edited or withdrawn (`COVERED_BY_DEPOSIT`). Non-cash collections always go with any deposit. Additive; no field removed.
+### Fixed — deposits refused for managers who collect cash (owner report 2026-12-05; FR-CASH-010, FR-SYNC-001; no contract change)
+- The sync envelope (`/sync/pull`, `/sync/bootstrap`) now carries `cash` for anyone who holds `cash.deposit.record` (with `module.cash` on), not only the `field_staff` role. An area/branch manager or super admin who collected cash used to have 0 "in hand" on the phone, so the phone's deposit amount never matched the server and the deposit was refused (`DEPOSIT_MUST_BE_ALL`). Also removes a role-name check from business logic (CLAUDE.md §2.6).
+- Test: `test/integration/sync.test.ts` (a branch manager's pull has `cash`; a viewer's does not).
+
 ### Added — customer phone numbers through sync (A9n, FR-MF-045; the `customer_phone` entity is already in the contract)
 - The mutation `customer_phone` (`{ customerId, phones: [{ number, label? }] }`) adds extra numbers with the same rules as `POST /mf/customers/{id}/phones` (`mf.customer.phone.manage`, at most five, duplicates ignored, audited). The phone sends it offline; before this the server answered "unknown entity" and the number stayed waiting.
 ### Changed — leave requests carry their times (A9m; no contract change)
