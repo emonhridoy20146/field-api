@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.68.0
+  version: 1.69.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -8800,7 +8800,7 @@ components:
       required: [clientId, amountPoisha, destination, depositedAt]
       properties:
         clientId: { type: string, format: uuid }
-        amountPoisha: { type: integer, minimum: 0, description: '1.35.0 (FR-CASH-010): must equal all the cash in hand (422 BUSINESS_RULE DEPOSIT_MUST_BE_ALL / DEPOSIT_EXCEEDS_ON_HAND, details.onHandPoisha); 0 when only mobile banking, bank or card collections are handed in (nothing at all: NOTHING_TO_DEPOSIT). Before 1.35.0 minimum 1 and any part of it.' }
+        amountPoisha: { type: integer, minimum: 0, description: '1.35.0 (FR-CASH-010): 1.69.0: any whole amount up to the cash in hand (more: 422 BUSINESS_RULE DEPOSIT_EXCEEDS_ON_HAND, details.onHandPoisha; DEPOSIT_MUST_BE_ALL is no longer raised). Cash collections are covered oldest-first; one goes into the deposit only when the amount covers all that is still in hand of it, a part-covered one stays in hand with its rest and can no longer be edited or withdrawn (COVERED_BY_DEPOSIT). Non-cash collections always go with any deposit. 0 only when there is no cash in hand (with cash in hand: 400); 0 when only mobile banking, bank or card collections are handed in (nothing at all: NOTHING_TO_DEPOSIT). 1.35.0 to 1.68.0: had to equal all the cash in hand.' }
         destination: { type: string, enum: [branch_cashier, bank, manager] }
         reference: { type: string }
         slipMediaId: { type: string }

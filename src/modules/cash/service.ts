@@ -42,13 +42,15 @@ type CashRows = Awaited<ReturnType<typeof cashCollectionRows>>;
  */
 async function handState(userId: string, rows?: CashRows) {
   const all = rows ?? (await cashCollectionRows(userId));
-  const deps = (await DepositModel.find({ userId, status: { $in: COUNTED } }).select({ amountPoisha: 1, collectionIds: 1, legacyAbsorbedPoisha: 1 }).lean()) as Lean[];
+  const deps = (await DepositModel.find({ userId, status: { $in: COUNTED } }).select({ amountPoisha: 1, collectionIds: 1, legacyAbsorbedPoisha: 1, partialPoisha: 1 }).lean()) as Lean[];
   const legacy = new Set(deps.filter((d) => !d.collectionIds).map((d) => d._id.toHexString() as string));
   const legacyTotal = deps.filter((d) => !d.collectionIds).reduce((n, d) => n + (d.amountPoisha as number), 0);
   const linkedToLegacy = all.filter((r) => r.depositId && legacy.has(r.depositId)).reduce((n, r) => n + r.amountPoisha, 0);
   // a 1.35.0 deposit that took a collection an older deposit had partly paid records that part, so it is not counted again
   const absorbed = deps.reduce((n, d) => n + ((d.legacyAbsorbedPoisha as number | undefined) ?? 0), 0);
-  const inHand = inHandBreakdown(all.filter((r) => !r.depositId), Math.max(0, legacyTotal - linkedToLegacy - absorbed));
+  // 1.69.0: cash a partial deposit paid on a collection it did not take whole; it comes off the oldest unlinked cash
+  const partial = deps.reduce((n, d) => n + ((d.partialPoisha as number | undefined) ?? 0), 0);
+  const inHand = inHandBreakdown(all.filter((r) => !r.depositId), Math.max(0, legacyTotal - linkedToLegacy - absorbed + partial));
   return { rows: all, inHand, onHandPoisha: inHand.reduce((n, c) => n + c.inHandPoisha, 0) };
 }
 
@@ -204,8 +206,8 @@ function view(d: Lean, userName?: string) {
 }
 
 /**
- * FR-CASH-003 / 1.35.0 FR-CASH-010 (ADR-049): the collector hands in everything in hand at once: all the cash (the
- * amount must be exactly the cash in hand) and every mobile banking, bank or card collection not handed in yet. The
+ * FR-CASH-003 / 1.35.0 FR-CASH-010 (ADR-049): the collector hands in any whole amount of the cash in hand (1.69.0; all of it
+ * before), oldest collection first (one is taken whole or stays in hand with its rest), and every mobile banking, bank or card collection not handed in yet. The
  * deposit is final: it takes those collections, each goes to the ERP (now, or when the ERP is switched on), and none of
  * them can be edited or withdrawn after it. No office confirmation.
  */
@@ -214,10 +216,20 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
     if (input.destination === 'bank' && !input.slipMediaId) throw businessRule('SLIP_REQUIRED');
     const pos = await positionOf(user.id);
     if (input.amountPoisha > pos.onHandPoisha) throw businessRule('DEPOSIT_EXCEEDS_ON_HAND', { onHandPoisha: pos.onHandPoisha });
-    if (input.amountPoisha < pos.onHandPoisha) throw businessRule('DEPOSIT_MUST_BE_ALL', { onHandPoisha: pos.onHandPoisha });
-    const cash = pos.onHandPoisha > 0 ? (await handState(user.id)).inHand : [];
+    // 1.69.0: any whole amount up to the cash in hand; with cash in hand a deposit of 0 is a bad request
+    if (input.amountPoisha === 0 && pos.onHandPoisha > 0) throw new AppError('VALIDATION_FAILED', { field: 'amountPoisha' });
+    const inHandAll = pos.onHandPoisha > 0 ? (await handState(user.id)).inHand : [];
+    // oldest first: a collection goes in only when the amount covers all that is still in hand of it; the rest is a part payment
+    let left = input.amountPoisha;
+    const cash: typeof inHandAll = [];
+    for (const c of inHandAll) {
+      if (left < c.inHandPoisha) break;
+      left -= c.inHandPoisha;
+      cash.push(c);
+    }
+    const partialPoisha = left;
     const other = await heldNonCash(user.id);
-    if (!cash.length && !other.length) throw businessRule('NOTHING_TO_DEPOSIT');
+    if (!cash.length && !other.length && partialPoisha === 0) throw businessRule('NOTHING_TO_DEPOSIT');
     const ids = [...cash.map((c) => c.collectionId), ...other.map((c) => c.collectionId)];
     const u = (await getUser(user.id))!;
     const branchId = u.branchIds[0]!;
@@ -237,6 +249,7 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
             collectionIds: ids,
             nonCashPoisha: other.reduce((n, c) => n + c.amountPoisha, 0),
             nonCashCount: other.length,
+            ...(partialPoisha > 0 ? { partialPoisha } : {}),
             ...(cash.some((c) => c.inHandPoisha < c.amountPoisha) ? { legacyAbsorbedPoisha: cash.reduce((n, c) => n + c.amountPoisha - c.inHandPoisha, 0) } : {}),
             createdAt: now,
           },
