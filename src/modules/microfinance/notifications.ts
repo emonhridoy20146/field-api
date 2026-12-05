@@ -2,6 +2,7 @@ import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { recordAudit } from './audit.js';
 import type { MfActor } from './auth.js';
+import { recordMfChange } from './feed.js';
 import { MfNotice, MfNotification, MfUser } from './models.js';
 import { hasAllBranches } from './rbac.js';
 
@@ -40,7 +41,7 @@ export async function markRead(actor: MfActor, b: { ids?: string[]; all?: boolea
 
 // ---------- notices
 const nameOf = (v: unknown) => (v && typeof v === 'object' ? v : { bn: String(v ?? '') });
-const noticeDto = (n: Record<string, any>, me: string) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+export const noticeDto = (n: Record<string, any>, me: string) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
   id: String(n._id), title: n.title, body: n.body, branchIds: n.branchIds ?? [], roles: n.roles ?? [], requireAck: !!n.requireAck, createdAt: iso(n.createdAt),
   acked: (n.acks ?? []).some((a: { userId: string }) => a.userId === me),
 });
@@ -59,6 +60,7 @@ export async function create(actor: MfActor, b: { title: { bn?: string; en?: str
   const recipientIds = users.map((u) => String(u._id));
   const now = ctx().clock.now();
   const n = await MfNotice().create({ title: nameOf(b.title), body: nameOf(b.body), branchIds, roles: b.roles ?? [], requireAck: !!b.requireAck, recipientIds, acks: [], createdBy: actor.id, createdAt: now });
+  await recordMfChange({ entity: 'notice', entityId: String(n._id), op: 'upsert', userIds: recipientIds });
   await notify(recipientIds, { type: 'notice', title: b.title.bn!, link: `/notices/${String(n._id)}` });
   await recordAudit({ actorId: actor.id, action: 'mf.notice.created', entity: 'notice', entityId: String(n._id), after: { recipients: recipientIds.length } });
   return noticeDto(n.toObject(), actor.id);
@@ -79,6 +81,7 @@ export async function ack(actor: MfActor, id: string) {
   if (!(n.acks ?? []).some((a: { userId: string }) => a.userId === actor.id)) {
     n.acks.push({ userId: actor.id, at: ctx().clock.now() });
     await n.save();
+    await recordMfChange({ entity: 'notice', entityId: String(n._id), op: 'upsert', userIds: [actor.id] });
   }
   return noticeDto(n.toObject(), actor.id);
 }

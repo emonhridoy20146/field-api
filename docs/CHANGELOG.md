@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo notices on the phone (roadmap A9h, FR-MF-186; no contract change)
+- Sync: the `notice` entity (bootstrap stage and change feed, targeted at the recipients; `acked` is per user) and the `notice_ack` mutation (`payload.noticeId`; idempotent by mutationId), both already in the contract enums. Acknowledging through REST also pushes the change to that user phone.
 ### Added — Ashar Alo ageing and my month (roadmap A9g, FR-MF-201/208)
 - `GET /mf/reports/portfolio` also answers `ageing` (active loans by days overdue: current, 1–7, 8–30, 31–90, 90+; the buckets add up to the portfolio totals). `GET /mf/reports/me?month=` (own receipts, money collected, promises made). No contract change. Not yet: snapshots, exports.
 ### Added — Ashar Alo inbox (roadmap A9f, FR-MF-208)

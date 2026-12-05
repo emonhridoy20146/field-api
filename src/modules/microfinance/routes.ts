@@ -308,6 +308,10 @@ export function mfRoutes(app: FastifyInstance) {
     apply: async (actor, m) => { const r = await VI.addNote(actor, String(m.payload.customerId ?? ''), parse(noteZ, { clientId: m.mutationId, category: m.payload.category ?? 'general', text: m.payload.text ?? m.payload.body })); return { entityId: String(r.note._id) }; },
   });
 
+  SY.registerMutation('notice_ack', {
+    apply: async (actor, m) => { const n = await NT.ack(actor, String(m.payload.noticeId ?? '')); return { entityId: n.id }; },
+  });
+
   // ---- promises (flag mf.module.promises; MF-5)
   const PRO = { subFlag: 'mf.module.promises' };
   const promiseZ = z.object({ clientId: z.string().min(8), customerId: z.string(), loanId: z.string().optional(), promisedDate: dateZ(), promisedAmountPoisha: z.number().int(), note: z.string().max(500).optional(), followUpOf: z.string().optional(), geo: geoZ.optional() });
