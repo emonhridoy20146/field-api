@@ -233,7 +233,7 @@ export async function status(actor: MfActor, branchId?: string) {
     const issues: string[] = [];
     if (lastState?.state === 'gps_off' && now.getTime() - (lastState.at as Date).getTime() > gpsOffMin * 60_000) issues.push('gps_off');
     if (now.getTime() - signalAt > silentMin * 60_000) issues.push('tracking_lost');
-    items.push({ userId: uid, name: { bn: u.name?.bn ?? '' }, employeeCode: u.employeeCode ?? '', lastPointAt: lastPoint ? iso(lastPoint.t) : null, lastHeartbeatAt: beat ? iso(beat.at) : null, state: lastState?.state ?? 'ok', issues });
+    items.push({ userId: uid, branchId: b, name: { bn: u.name?.bn ?? '' }, employeeCode: u.employeeCode ?? '', lastPointAt: lastPoint ? iso(lastPoint.t) : null, lastHeartbeatAt: beat ? iso(beat.at) : null, state: lastState?.state ?? 'ok', issues });
   }
   return { at: now.toISOString(), items };
 }
