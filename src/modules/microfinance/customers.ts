@@ -84,12 +84,12 @@ async function auditNidView(actor: MfActor, customerId: string) {
 export interface CustomerCreate {
   branchId: string;
   name: { bn: string; en?: string };
-  fatherName: string;
-  motherName: string;
+  fatherName?: string;
+  motherName?: string;
   phone: string;
-  address: { line: string; village?: string; union?: string; upazila?: string; district?: string };
+  address?: { line?: string; village?: string; union?: string; upazila?: string; district?: string };
   nid?: string;
-  guarantor: { name: string; phone: string; address: string; relation?: string };
+  guarantor?: { name?: string; phone?: string; address?: string; relation?: string };
   memberNo?: string;
   note?: string;
   assigneeId?: string;
@@ -113,11 +113,11 @@ export async function createCustomer(actor: MfActor, b: CustomerCreate, key: str
     const branch = await MfBranch().findById(b.branchId).lean();
     if (!branch || !branch.active) throw bad('branchId', 'unknown or inactive branch');
     const phone = normalizeMobile(b.phone);
-    const gPhone = normalizeMobile(b.guarantor.phone);
     if (!phone) throw bad('phone', 'invalid BD mobile number');
-    if (!gPhone) throw bad('guarantor.phone', 'invalid BD mobile number');
-    if (phone === gPhone) throw bad('guarantor.phone', 'must differ from the customer mobile');
-    const required = (await settingValue<boolean>('mf.customers.nidRequired', null)) !== false;
+    const gPhone = b.guarantor?.phone ? normalizeMobile(b.guarantor.phone) : '';
+    if (b.guarantor?.phone && !gPhone) throw bad('guarantor.phone', 'invalid BD mobile number');
+    if (gPhone && phone === gPhone) throw bad('guarantor.phone', 'must differ from the customer mobile');
+    const required = (await settingValue<boolean>('mf.customers.nidRequired', null)) === true;
     const nid = b.nid ? normalizeNid(b.nid) : null;
     if (b.nid && !nid) throw bad('nid', 'must be 10, 13 or 17 digits');
     if (required && !nid) throw bad('nid', 'required');
@@ -134,8 +134,8 @@ export async function createCustomer(actor: MfActor, b: CustomerCreate, key: str
     const seq = await MfCounter().findOneAndUpdate({ _id: `cust:${b.branchId}` }, { $inc: { value: 1 } }, { upsert: true, new: true });
     const now = ctx().clock.now();
     const c = await MfCustomer().create({
-      branchId: b.branchId, code: `${branch.code}-${String(seq!.value).padStart(6, '0')}`, memberNo: b.memberNo, name: b.name, fatherName: b.fatherName, motherName: b.motherName, phone, phones: [],
-      address: b.address, ...(nid ? { nid, nidLast4: nidLast4(nid), nidHash: hash } : {}), guarantor: { ...b.guarantor, phone: gPhone }, locationStatus: 'missing', assigneeId: b.assigneeId ?? null,
+      branchId: b.branchId, code: `${branch.code}-${String(seq!.value).padStart(6, '0')}`, memberNo: b.memberNo, name: b.name, fatherName: b.fatherName ?? '', motherName: b.motherName ?? '', phone, phones: [],
+      address: { ...b.address, line: b.address?.line ?? '' }, ...(nid ? { nid, nidLast4: nidLast4(nid), nidHash: hash } : {}), guarantor: { name: b.guarantor?.name ?? '', phone: gPhone || '', address: b.guarantor?.address ?? '', ...(b.guarantor?.relation ? { relation: b.guarantor.relation } : {}) }, locationStatus: 'missing', assigneeId: b.assigneeId ?? null,
       status: 'active', note: b.note, createdBy: actor.id, createdAt: now, updatedAt: now, version: 1,
     });
     try {
@@ -235,9 +235,12 @@ export async function patchCustomer(actor: MfActor, id: string, b: Record<string
       if (!p) throw bad('phone', 'invalid BD mobile number');
       set('phone', p);
     } else if (k === 'guarantor') {
-      const g = normalizeMobile(b.guarantor.phone);
-      if (!g) throw bad('guarantor.phone', 'invalid BD mobile number');
-      set('guarantor', { ...b.guarantor, phone: g });
+      const gIn = (b.guarantor ?? {}) as { name?: string; phone?: string; address?: string; relation?: string };
+      const g = gIn.phone ? normalizeMobile(gIn.phone) : '';
+      if (gIn.phone && !g) throw bad('guarantor.phone', 'invalid BD mobile number');
+      set('guarantor', { name: gIn.name ?? '', phone: g || '', address: gIn.address ?? '', ...(gIn.relation ? { relation: gIn.relation } : {}) });
+    } else if (k === 'address') {
+      set('address', { ...(b.address ?? {}), line: b.address?.line ?? '' });
     } else set(k, b[k]);
   }
   if (b.nid !== undefined) {
