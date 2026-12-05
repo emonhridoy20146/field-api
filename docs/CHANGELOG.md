@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — branch list for a super admin / area manager (A10, FR-MF-022)
+- `GET /mf/auth/me` (and the login and exchange answers) listed only the branches in the user's own `branchIds`, so the linked owner (who has none) saw an empty branch list in the new-customer form. A super admin or area manager now gets every active branch, with a home branch. Only the `microfinance` module changed. Test: `test/integration/mf-first-owner.test.ts`.
+
 ### Changed — only the super admin edits or removes the second phone and second address directly (owner request 2026-12-05; FR-CUS-016, FR-CUS-025; no contract change)
 - New permission `customer.phone.change` (super admin only) now guards `PATCH` / `DELETE /customers/{id}/phones/{number}` and the sync mutation `customer_phone_edit`; adding numbers stays `customer.phone.manage`. `customer.address.manage` (direct `PUT` / `DELETE` of the second address) is now super admin only by default; staff and managers keep `customer.address.request` and ask with a reason. Roles saved by the owner in admin keep their own choice.
 - Tests: `test/integration/customers.test.ts` (phone edit and remove: super admin 200, branch manager and field staff 403).

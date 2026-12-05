@@ -51,4 +51,12 @@ describe('first MF owner', () => {
     const users = await client(t.app, ex.json().accessToken).get(MF('/users'));
     expect(users.body.items.filter((u: { role: string }) => u.role === 'mf_super_admin').length).toBeGreaterThanOrEqual(2);
   });
+  it('the linked owner has no branch list of their own but /auth/me still lists every branch (the customer form needs it)', async () => {
+    const seeded = await seedMfStaging('Mf-Test-Pass-1');
+    const ex = await exchange(hwTok);
+    const me = await client(t.app, ex.json().accessToken).get(MF('/auth/me'));
+    expect(me.status).toBe(200);
+    expect(me.body.branches.map((b: { id: string }) => b.id).sort()).toEqual([...seeded.branches].sort());
+    expect(me.body.homeBranchId).toBeTruthy();
+  });
 });
