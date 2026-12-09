@@ -22,6 +22,10 @@ const deviceSchema = new Schema(
     status: { type: String, enum: ['active', 'pending_approval', 'unbound'], default: 'active' },
     boundAt: Date,
     unboundAt: { type: Date, default: null },
+    /** 1.79.0 (FR-AUTH-011): `admin` = an office user removed this phone (it then needs approval again), `system` = limit/replaced. */
+    unboundBy: { type: String, default: null },
+    /** 1.79.0 (ADR-082): when this phone was off the account (last 20), to flag money recorded on it meanwhile. */
+    revokedPeriods: { type: [{ _id: false, from: Date, to: { type: Date, default: null } }], default: undefined },
     lastSeenAt: Date,
     rooted: { type: Boolean, default: false },
     emulator: { type: Boolean, default: false },
@@ -47,6 +51,19 @@ const view = (d: Row) => ({
   likelyReinstall: false,
 });
 
+/** Takes a phone off its account and opens a revoked period (once: an unbound phone stays as it was). */
+async function setUnbound(filter: Record<string, unknown>, now: Date, by: 'admin' | 'system'): Promise<void> {
+  await DeviceModel.updateOne(
+    { ...filter, status: { $ne: 'unbound' } },
+    { $set: { status: 'unbound', unboundAt: now, unboundBy: by, fcmToken: null }, $push: { revokedPeriods: { $each: [{ from: now, to: null }], $slice: -20 } } },
+  );
+}
+
+/** Closes the open revoked period of a phone that is active again. */
+async function closeRevokedPeriod(deviceId: string, now: Date): Promise<void> {
+  await DeviceModel.updateOne({ deviceId, revokedPeriods: { $elemMatch: { to: null } } }, { $set: { 'revokedPeriods.$.to': now } });
+}
+
 const asSubject = (u: UserView) => ({ id: u.id, role: u.role, branchIds: u.branchIds }) as unknown as AuthUser;
 
 /**
@@ -69,6 +86,9 @@ export async function loginGuard(p: { user: UserView; client: 'app' | 'web'; dev
   const now = ctx().clock.now();
   const existing = await DeviceModel.findOne({ deviceId: p.deviceId }).lean();
   const max = await getSetting<number>('devices.maxPerUser');
+  // 1.79.0 (FR-AUTH-011): a phone the office removed from this account does not bind itself again at the next
+  // password login (that undid the removal); it waits for a manager's approval like a new phone.
+  const removedByOffice = existing?.status === 'unbound' && existing.userId === p.user.id && existing.unboundBy === 'admin';
   if (existing && existing.userId === p.user.id && existing.status === 'active') {
     await DeviceModel.updateOne({ _id: existing._id }, { $set: { lastSeenAt: now, appVersion: p.deviceInfo.appVersion ?? existing.appVersion } });
     await unbindOverLimit(p.user, existing._id, max);
@@ -76,8 +96,9 @@ export async function loginGuard(p: { user: UserView; client: 'app' | 'web'; dev
   }
   const active = await DeviceModel.countDocuments({ userId: p.user.id, status: 'active' });
   const fields = { userId: p.user.id, branchId: p.user.branchIds[0] ?? null, ...p.deviceInfo, lastSeenAt: now };
-  if (active < max && (!existing || existing.status !== 'active')) {
-    await DeviceModel.updateOne({ deviceId: p.deviceId }, { $set: { ...fields, status: 'active', boundAt: now, unboundAt: null } }, { upsert: true });
+  if (active < max && !removedByOffice && (!existing || existing.status !== 'active')) {
+    await DeviceModel.updateOne({ deviceId: p.deviceId }, { $set: { ...fields, status: 'active', boundAt: now, unboundAt: null, unboundBy: null } }, { upsert: true });
+    await closeRevokedPeriod(p.deviceId, now);
     await audit.record({ actor: { id: p.user.id, role: p.user.role }, action: 'device.bound', entity: 'device', entityId: p.deviceId, branchId: fields.branchId, after: p.deviceInfo });
     await ctx().bus.emit('device.bound', { userId: p.user.id, deviceId: p.deviceId });
     return;
@@ -107,7 +128,7 @@ async function unbindOverLimit(user: UserView, keepId: unknown, maxSetting: numb
   if (!extra.length) return;
   const now = ctx().clock.now();
   for (const old of extra) {
-    await DeviceModel.updateOne({ _id: old._id, status: 'active' }, { $set: { status: 'unbound', unboundAt: now, fcmToken: null } });
+    await setUnbound({ _id: old._id, status: 'active' }, now, 'system');
     await revokeForDevice(old.deviceId, 'device_limit');
     await audit.record({ actor: null, action: 'device.unbound', entity: 'device', entityId: old.deviceId, branchId: old.branchId ?? null, before: { status: 'active' }, after: { status: 'unbound', keptOnLoginOfUser: user.id }, reason: 'device_limit' });
     await ctx().bus.emit('device.unbound', { userId: user.id, deviceId: old.deviceId });
@@ -163,7 +184,9 @@ async function load(actor: AuthUser, id: string) {
 
 export async function unbind(actor: AuthUser, id: string, reason: string, meta: RequestMeta) {
   const d = await load(actor, id);
-  await DeviceModel.updateOne({ _id: d._id }, { $set: { status: 'unbound', unboundAt: ctx().clock.now(), fcmToken: null } });
+  await setUnbound({ _id: d._id }, ctx().clock.now(), 'admin');
+  // An already unbound phone is still marked as removed by the office (it must not bind itself again).
+  await DeviceModel.updateOne({ _id: d._id }, { $set: { unboundBy: 'admin', fcmToken: null } });
   await revokeForDevice(d.deviceId, 'device_unbound');
   await audit.record({ actor, action: 'device.unbound', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: d.status }, after: { status: 'unbound' }, reason, meta });
   await ctx().bus.emit('device.unbound', { userId: d.userId, deviceId: d.deviceId });
@@ -175,19 +198,20 @@ export async function approve(actor: AuthUser, id: string, meta: RequestMeta) {
   const now = ctx().clock.now();
   // The state change is atomic, so two managers approving at once (or a double click) bind it once; the second
   // answers the same 200 and changes nothing (1.47.0).
-  const won = await DeviceModel.updateOne({ _id: d._id, status: 'pending_approval' }, { $set: { status: 'active', boundAt: now, unboundAt: null } });
+  const won = await DeviceModel.updateOne({ _id: d._id, status: 'pending_approval' }, { $set: { status: 'active', boundAt: now, unboundAt: null, unboundBy: null } });
   if (won.modifiedCount === 0) {
     const cur = await DeviceModel.findById(d._id, { status: 1 }).lean();
     if (cur?.status === 'active') return { id, status: 'active' };
     throw new AppError('INVALID_STATE', { reason: 'NOT_PENDING' });
   }
+  await closeRevokedPeriod(d.deviceId, now);
   // The approved device replaces the least recently seen active ones, so the user stays within devices.maxPerUser
   // (default 1: the old phone is unbound and its sessions end).
   const max = Math.max(1, await getSetting<number>('devices.maxPerUser'));
   const others = await DeviceModel.find({ userId: d.userId, status: 'active', _id: { $ne: d._id } }).sort({ lastSeenAt: 1 }).lean();
   const replaced = others.slice(0, Math.max(0, others.length - max + 1));
   for (const old of replaced) {
-    await DeviceModel.updateOne({ _id: old._id }, { $set: { status: 'unbound', unboundAt: now, fcmToken: null } });
+    await setUnbound({ _id: old._id }, now, 'system');
     await revokeForDevice(old.deviceId, 'replaced_by_new_device');
   }
   await audit.record({ actor, action: 'device.approved', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: 'pending_approval' }, after: { status: 'active', replacedDeviceIds: replaced.map((o) => o.deviceId) }, meta });
@@ -232,6 +256,19 @@ export async function touch(deviceId: string, appVersion?: string | null): Promi
 export async function deviceAllowed(userId: string, deviceId: string): Promise<boolean> {
   const d = await DeviceModel.findOne({ deviceId }, { userId: 1, status: 1 }).lean();
   return !d || (d.userId === userId && d.status === 'active');
+}
+
+/** 1.79.0 (FR-AUTH-011): is this phone taken off this user's account? Checked on every app request (auth). */
+export async function deviceRevoked(userId: string, deviceId: string): Promise<boolean> {
+  return !!(await DeviceModel.exists({ deviceId, userId, status: 'unbound' }));
+}
+
+/**
+ * 1.79.0 (ADR-082): was this phone off this user's account at `at`? A collection recorded on it then (offline, before
+ * the phone heard) goes to a manager instead of the ERP.
+ */
+export async function deviceRevokedAt(userId: string, deviceId: string, at: Date): Promise<boolean> {
+  return !!(await DeviceModel.exists({ deviceId, userId, revokedPeriods: { $elemMatch: { from: { $lte: at }, $or: [{ to: null }, { to: { $gt: at } }] } } }));
 }
 
 /** 1.63.0 (GET /admin/summary): new phones waiting for a manager's approval in the caller's scope. */

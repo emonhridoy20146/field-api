@@ -1,15 +1,32 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.79.0
+  version: 1.81.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
-    1.79.0 (additive; FR-VIS-007, owner request 2026-12-09): visits say where the staff member was. `Visit` adds
+    1.81.0 (additive; FR-VIS-007, owner request 2026-12-09): visits say where the staff member was. `Visit` adds
     `customerPin` (the pin `distanceToPinM` was measured to), `geo.fixAt`, and `geoUnavailableReason` on responses when geo
     is null. New `VisitGeoUnavailableReason` adds `off_duty`: a point taken outside duty hours is never stored (the visit is
     kept, flag `off_duty`). GET /visits, POST /visits and the sync `visit` entity carry it.
+    1.80.0 (additive; FR-ATT-019, owner request 2026-12-09): GET /attendance/me/month also returns `today` (the server's
+    Asia/Dhaka business date) and `upcoming`, the dates of the month after today (a future month: all of them) with
+    `kind` working | weekly_off | holiday | leave (approved), so the staff app lists every date of the month. Exempt
+    users get no upcoming dates.
+    1.79.0 (additive; FR-AUTH-011, ADR-082, owner question 2026-12-09): deactivated accounts and removed phones. Every
+    authenticated request checks, without cache, that the session is live, the user active and (app) the phone still on
+    the account. A token issued before a deactivation or a phone removal (POST /users/{id}/deactivate,
+    POST /devices/{id}/unbind, or a phone replaced by an approved one) is refused at its next request with 401
+    `ACCOUNT_DISABLED` / `DEVICE_REVOKED` (new codes, on every route and on POST /auth/refresh); clients do NOT
+    refresh on these: they stop, sign out and keep their unsynced queue. Before, the same requests were refused with a
+    plain 401 UNAUTHENTICATED. POST /auth/login with the right password of a deactivated account answers 401
+    `ACCOUNT_DISABLED` (a wrong password stays INVALID_CREDENTIALS). A phone the office removed no longer binds itself
+    again at the next login: it gets 403 DEVICE_NOT_APPROVED and waits for approval. A collection whose `recordedAt`
+    falls in a span when its collector's account was deactivated or its phone removed (recorded offline, synced after a
+    re-activation) is stored with status `conflict`, `conflict.code` `RECORDED_WHILE_DISABLED` (sync result
+    `conflict`); it reaches the ERP only after a manager resolves it (`retry_post` / `post_to_plan` keep the phone's own
+    idempotency key and post when deposited; `void` / `refund` as usual).
     1.73.0 (additive; Ashar Alo admin gaps, FR-MF-185/186, FR-MF-075, FR-MF-023/024): notices carry `priority`, `expiresAt`,
     `createdBy`, `audience`, `recipientCount`, `ackCount`; GET /mf/notices is the office list for `mf.notice.broadcast`;
     POST /mf/notices takes `priority`, `expiresAt`, `userIds`; recipients carry `role` and `readAt`; an expired notice is no
@@ -221,6 +238,8 @@ paths:
         Since 1.51.0 (ADR-069) every role is device-bound on `client: app` except the roles in setting
         `devices.multiDeviceRoles` (default `["super_admin"]`), so area managers, branch managers and viewers can get
         this 403 too. `client: web` logins are never device-bound. `devices.bindRoles` is deprecated and no longer read.
+        1.79.0 (FR-AUTH-011): the right password of a deactivated account answers 401 `ACCOUNT_DISABLED`; a phone the
+        office removed (POST /devices/{id}/unbind) gets 403 `DEVICE_NOT_APPROVED` until a manager approves it again.
       requestBody:
         required: true
         content:
@@ -261,7 +280,10 @@ paths:
       tags: [auth]
       security: []
       operationId: refresh
-      description: App sends refreshToken in body; admin-web relies on the fos_rt HttpOnly cookie.
+      description: |
+        App sends refreshToken in body; admin-web relies on the fos_rt HttpOnly cookie.
+        1.79.0 (FR-AUTH-011): 401 `ACCOUNT_DISABLED` when the user was deactivated, `DEVICE_REVOKED` when this phone was
+        removed from the account (audited `auth.access_denied`); sign out, keep unsynced data. Otherwise a plain 401.
       requestBody:
         content:
           application/json:
@@ -2616,6 +2638,8 @@ paths:
         to today; a future month has no days) and their month summary with the late counters, so the staff app shows
         "2 small lates, 1 more makes an absent day" and the half days. A user exempt from attendance (FR-ATT-014) gets
         no days and `summary` null. Bad `month` → 400.
+        1.80.0 (FR-ATT-019): `today` and `upcoming` (the dates after today with the kind of day they will be; an exempt user
+        gets none). Past dates and today stay in `days`.
       parameters: [ { name: month, in: query, required: true, schema: { type: string, example: 2026-11 } } ]
       responses:
         '200':
@@ -2624,10 +2648,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [month, days, summary, rules]
+                required: [month, today, days, upcoming, summary, rules]
                 properties:
                   month: { type: string }
+                  today: { type: string, format: date, description: 'Added in 1.80.0 (FR-ATT-019). The server''s Asia/Dhaka business date: `days` end here, `upcoming` starts the day after.' }
                   days: { type: array, items: { $ref: '#/components/schemas/AttendanceDay' } }
+                  upcoming:
+                    type: array
+                    description: 'Added in 1.80.0 (FR-ATT-019). The dates of the month after `today`, oldest first, with the kind of day each will be from the shift''s weekly off days, holidays and approved leave (as for an attendance day). Empty for a past month and for a user exempt from attendance.'
+                    items:
+                      type: object
+                      required: [businessDate, kind]
+                      properties:
+                        businessDate: { type: string, format: date }
+                        kind: { type: string, enum: [working, weekly_off, holiday, leave] }
                   summary: { oneOf: [ { $ref: '#/components/schemas/AttendanceSummaryRow' }, { type: 'null' } ] }
                   rules:
                     type: object
@@ -3010,6 +3044,7 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SyncPushRequest' } } } }
       responses:
         '200': { description: Per-item results, content: { application/json: { schema: { $ref: '#/components/schemas/SyncPushResponse' } } } }
+        '401': { description: 'UNAUTHENTICATED / TOKEN_EXPIRED (refresh and retry), or since 1.79.0 ACCOUNT_DISABLED / DEVICE_REVOKED (do not refresh; sign out and keep the outbox). Nothing in the batch is applied.', content: { application/problem+json: { schema: { $ref: '#/components/schemas/Problem' } } } }
 
   /notifications:
     get:
@@ -8709,9 +8744,9 @@ components:
         lng: { type: number, minimum: -180, maximum: 180 }
         accuracyM: { type: number }
         mock: { type: boolean, default: false }
-        fixAt: { type: string, format: date-time, description: 'When the phone took the fix. On a visit (1.79.0, FR-VIS-007) the server checks duty hours at this time (else checkInAt) and returns it' }
+        fixAt: { type: string, format: date-time, description: 'When the phone took the fix. On a visit (1.81.0, FR-VIS-007) the server checks duty hours at this time (else checkInAt) and returns it' }
     GeoUnavailableReason: { type: string, enum: [permission_denied, location_off, timeout, no_fix], description: 'Why geo is null (1.2.0)' }
-    VisitGeoUnavailableReason: { type: string, enum: [permission_denied, location_off, timeout, no_fix, off_duty], description: 'Why a visit has no point: GeoUnavailableReason plus `off_duty` (1.79.0, FR-VIS-007): taken outside duty hours, so not stored. The app sends it when it took no fix off duty; the server sets it when it drops a point. Clients show an unknown value as no_fix' }
+    VisitGeoUnavailableReason: { type: string, enum: [permission_denied, location_off, timeout, no_fix, off_duty], description: 'Why a visit has no point: GeoUnavailableReason plus `off_duty` (1.81.0, FR-VIS-007): taken outside duty hours, so not stored. The app sends it when it took no fix off duty; the server sets it when it drops a point. Clients show an unknown value as no_fix' }
     TileProvider:
       type: object
       properties:
@@ -9399,7 +9434,9 @@ components:
             `code` is one of PLAN_SETTLED, AMOUNT_EXCEEDS_OUTSTANDING, PLAN_NOT_FOUND, CUSTOMER_INACTIVE, PERIOD_LOCKED,
             ERP_VALIDATION, GAVE_UP and, since 1.13.0, PLAN_CLOSED (invoice returned/cancelled in the ERP),
             DUPLICATE_SAME_DAY (the ERP already has a payment on that invoice that day), METHOD_NOT_AVAILABLE
-            (no ERP payment method of that kind at the branch), COLLECTOR_NOT_LINKED (staff user has no ERP employee).
+            (no ERP payment method of that kind at the branch), COLLECTOR_NOT_LINKED (staff user has no ERP employee) and,
+            since 1.79.0, RECORDED_WHILE_DISABLED (recorded while the collector's account was deactivated or the phone
+            removed; set when it arrives, held for a manager, not sent to the ERP until resolved).
             Show `message` (bn/en); unknown codes are possible.
           properties: { code: { type: string }, message: { $ref: '#/components/schemas/I18nText' }, raisedAt: { type: string } }
         resolution: { type: [object, 'null'], properties: { action: { type: string }, by: { type: string }, at: { type: string }, reason: { type: string } } }
@@ -9550,7 +9587,7 @@ components:
         deviceTime: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/VisitOutcome' }
         geo: { oneOf: [ { $ref: '#/components/schemas/GeoFix' }, { type: 'null' } ], description: 'null when no GPS fix could be taken (1.2.0); send geoUnavailableReason' }
-        geoUnavailableReason: { $ref: '#/components/schemas/VisitGeoUnavailableReason', description: 'Required in practice when geo is null. On responses (1.79.0) present only when geo is null' }
+        geoUnavailableReason: { $ref: '#/components/schemas/VisitGeoUnavailableReason', description: 'Required in practice when geo is null. On responses (1.81.0) present only when geo is null' }
         photoMediaIds: { type: array, items: { type: string } }
         source: { type: string, enum: [manual, suggested] }
         coWorkSessionId: { type: string, description: 'Set when the visit was made together with co-work partners (1.9.0). The server works out who took part.' }
@@ -9559,11 +9596,11 @@ components:
       required: [lat, lng]
       properties: { lat: { type: number }, lng: { type: number } }
     Visit:
-      description: 'A recorded visit. On responses (1.79.0) `geo` carries `fixAt` when the phone sent it, and `geoUnavailableReason` is given only when geo is null'
+      description: 'A recorded visit. On responses (1.81.0) `geo` carries `fixAt` when the phone sent it, and `geoUnavailableReason` is given only when geo is null'
       allOf:
         - $ref: '#/components/schemas/VisitCreate'
         - type: object
-          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'], description: 'Metres from the customer pin to the visit point, worked out when the visit was received; null when either is missing' }, customerPin: { oneOf: [ { $ref: '#/components/schemas/LatLngPoint' }, { type: 'null' } ], description: 'Added in 1.79.0 (FR-VIS-007). The customer pin distanceToPinM was measured to (visits received before 1.79.0: the current pin); null when the customer has no pin. Draw it with the visit point' }, flags: { type: array, items: { type: string }, description: 'e.g. far_from_pin, mock_location, no_location, not_in_scope_at_record_time, cowork_invalid; `off_duty` (1.79.0): the point was taken outside duty hours and dropped (geo null, geoUnavailableReason off_duty)' }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
+          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'], description: 'Metres from the customer pin to the visit point, worked out when the visit was received; null when either is missing' }, customerPin: { oneOf: [ { $ref: '#/components/schemas/LatLngPoint' }, { type: 'null' } ], description: 'Added in 1.81.0 (FR-VIS-007). The customer pin distanceToPinM was measured to (visits received before 1.81.0: the current pin); null when the customer has no pin. Draw it with the visit point' }, flags: { type: array, items: { type: string }, description: 'e.g. far_from_pin, mock_location, no_location, not_in_scope_at_record_time, cowork_invalid; `off_duty` (1.81.0): the point was taken outside duty hours and dropped (geo null, geoUnavailableReason off_duty)' }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
     VisitCoWork:
       type: object
       description: 'Who else took part in a co-work visit: the session members accepted at checkInAt, without the recorder (1.9.0)'

@@ -8,7 +8,7 @@ import { setSystem } from '../../src/modules/settings/index.js';
 import { setFlagSystem } from '../../src/modules/flags/index.js';
 import { VisitModel } from '../../src/modules/visits/models/visit.model.js';
 
-// FR-VIS-007 (1.79.0): every visit says where the staff member was; a point taken off duty is never stored.
+// FR-VIS-007 (1.81.0): every visit says where the staff member was; a point taken off duty is never stored.
 // Phones: SA 01700000001, BM 01700000002, FS1 01700000003, FS2 01700000004. Sunday 2026-11-15, 10:00 Dhaka = 04:00Z.
 let t: TestApp;
 let s: Seeded;
@@ -56,7 +56,7 @@ describe('visit location (FR-VIS-007)', () => {
   it('keeps the pin the distance was measured to, even when the customer pin moves later', async () => {
     const fs = await as(t, '01700000003');
     const r = await fs.post('/visits', visit('03:25'));
-    await VisitModel.updateOne({ _id: r.body.id }, { $unset: { 'geo.pin': 1 } }); // a visit received before 1.79.0
+    await VisitModel.updateOne({ _id: r.body.id }, { $unset: { 'geo.pin': 1 } }); // a visit received before 1.81.0
     const old = await fs.post('/visits', visit('03:26'));
     const rows = (await fs.get(`/visits?customerId=${customerId}`)).body.items as { id: string; customerPin: unknown }[];
     expect(rows.find((v) => v.id === r.body.id)!.customerPin).toEqual(pin); // falls back to the current pin

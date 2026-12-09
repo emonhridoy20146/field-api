@@ -35,16 +35,18 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Readable attention items: inbox `typeLabel` + `context` (customer, staff · branch, amount, date, breaks), richer broken-promise summary; `GET /reports/broken-promises`; promise lists with `customer.breakCount`, `owner.branchCode` (contract 1.62.0) | FR-INB-004, FR-PRM-008 | ✅ API; staff-app + admin-web: ☐ |
 | Team ERP month in one ERP call (`GET /hr/performance`) and bulk ERP targets (`PUT /hr/targets`, ≤ 200) (contract 1.62.0) | FR-HR-012 | ✅ API; staff-app + admin-web: ☐ |
 | ERP attendance corrections imported as overrides with `source: erp` (newest wins, never echoed), `erpCorrection`, `GET /attendance/overrides` (contract 1.63.0) | FR-ATT-018 | ✅ API; staff-app + admin-web: ☐ |
+| Whole month on the staff app's attendance screen: `today` and `upcoming` (dates after today with working / weekly off / holiday / leave) on `GET /attendance/me/month` (contract 1.80.0) | FR-ATT-019 | ✅ API; staff-app ✅ |
 | Secondary address: staff add once (offline, idempotent; concurrent add kept as a request), change/remove by request with reason and approval, office direct edit, history, inbox + notification (contract 1.65.0) | FR-CUS-025 | ✅ API (ADR-081); admin-web + staff-app: ☐ |
 | Who promised from `promiseCycle.latest.maker`/`owner` (branch code); supersede across no-invoice promises; `GET /customers/{id}/promise-history` with collector and ERP employee per payment, per-month counters (contract 1.64.0) | FR-PRM-009 | ✅ API; admin-web: ◐ (FR-W-084); staff-app: ☐ |
 | Admin hub counts `GET /admin/summary`; ETag/304 on dashboard, attendance days and reports; `Server-Timing` (contract 1.63.0) | FR-DSH-004, NFR-PERF-005 | ✅ API; staff-app: ☐ |
 | Staff activity per day/month with drill-down (`GET /reports/staff-activity`, `/items`; ERP `/performance` gateway, cached with `erpFetchedAt`) (contract 1.62.0) | FR-REP-012 | ✅ API; staff-app + admin-web: ☐ |
 | Assignments, areas, bulk assign | FR-ASG-* | ✅ API |
 | Staff notified on new assignment (`customer.assigned` + sync nudge, 2026-12-09, contract 1.78.0) | FR-ASG-006 | ✅ API |
+| Deactivated user / removed phone refused at the next request with `ACCOUNT_DISABLED` / `DEVICE_REVOKED`; removed phone needs approval again; money recorded in the disabled span held as `RECORDED_WHILE_DISABLED` (2026-12-09, contract 1.79.0) | FR-AUTH-011 | ✅ API (ADR-082); staff-app: sign-out with message, queue kept; admin-web: show the codes on login (optional) |
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |
 | Cash on hand, limits, deposits, closing | FR-CASH-* | ✅ API |
-| Visits + camera photos + media | FR-VIS-001..004, FR-VIS-006, FR-MED-001 | ✅ API (thumbnails pending); storage driver `db` for hosts without S3 (1.18.0, ADR-039); attendance sent before its photo, photo linked after (1.21.0, ADR-040); live map keeps rough indoor points and shows the work-in spot before the first point (1.22.0, ADR-041); outcome `runaway` / পলাতক (1.41.0); visit point with `fixAt`, customer pin and distance, off-duty points dropped (1.79.0, FR-VIS-007, ADR-082) |
+| Visits + camera photos + media | FR-VIS-001..004, FR-VIS-006, FR-MED-001 | ✅ API (thumbnails pending); storage driver `db` for hosts without S3 (1.18.0, ADR-039); attendance sent before its photo, photo linked after (1.21.0, ADR-040); live map keeps rough indoor points and shows the work-in spot before the first point (1.22.0, ADR-041); outcome `runaway` / পলাতক (1.41.0); visit point with `fixAt`, customer pin and distance, off-duty points dropped (1.81.0, FR-VIS-007, ADR-083) |
 | Notes, promises, reminders, nightly evaluation | FR-NOTE-001, FR-PRM-001..003 | ✅ API |
 | Tags + suggestion + review | FR-TAG-* | ✅ API |
 | Attendance + shifts + holidays + corrections | FR-ATT-001..007, FR-SET-002/003 | ✅ API (FR-ATT-007 geofence not built; leave FR-ATT-008 built early) |
@@ -154,4 +156,4 @@ SMS receipts (FR-COL-012), broadcasts (FR-NOT-005), leave (FR-ATT-008), staff-in
 
 **2026-12-05 (contract 1.77.0):** Ashar Alo samity (cluster) per branch: samities API, staff `samityIds`, member `samityId`, samity-limited scope across members, loans, collections, promises, visits, pins, reports and sync (FR-MF-230).
 
-**2026-12-09 (contract 1.79.0):** every visit carries where it was recorded: point with `fixAt`, the customer pin and the distance; a point taken off duty is dropped with reason `off_duty`, the visit kept (FR-VIS-007, ADR-082).
+**2026-12-09 (contract 1.81.0):** every visit carries where it was recorded: point with `fixAt`, the customer pin and the distance; a point taken off duty is dropped with reason `off_duty`, the visit kept (FR-VIS-007, ADR-083).

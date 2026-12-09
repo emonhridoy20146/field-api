@@ -19,7 +19,7 @@ type Lean = LeanDoc;
 export const OUTCOMES = ['paid', 'partial_paid', 'promised', 'not_home', 'refused', 'shifted_address', 'customer_dead', 'product_returned_request', 'runaway', 'other'] as const;
 const OUTCOME_BN: Record<string, string> = { paid: 'পরিশোধ', partial_paid: 'আংশিক পরিশোধ', promised: 'প্রতিশ্রুতি', not_home: 'বাড়িতে নেই', refused: 'অস্বীকার', shifted_address: 'ঠিকানা পরিবর্তন', customer_dead: 'মৃত', product_returned_request: 'পণ্য ফেরতের অনুরোধ', runaway: 'পলাতক', other: 'অন্যান্য' };
 
-/** Why a visit has no point (1.2.0); `off_duty` (1.79.0, FR-VIS-007): taken outside duty hours, so not kept. */
+/** Why a visit has no point (1.2.0); `off_duty` (1.81.0, FR-VIS-007): taken outside duty hours, so not kept. */
 export const GEO_UNAVAILABLE = ['permission_denied', 'location_off', 'timeout', 'no_fix', 'off_duty'] as const;
 const geoFix = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean().default(false), fixAt: z.string().datetime({ offset: true }).optional() });
 export const createSchema = z.object({
@@ -57,7 +57,7 @@ export function readScope(user: AuthUser): Record<string, unknown> {
 
 type LatLng = { lat: number; lng: number };
 
-/** The customer's pin the distance was measured to (1.79.0); visits saved before then fall back to the current pin. */
+/** The customer's pin the distance was measured to (1.81.0); visits saved before then fall back to the current pin. */
 function pinOf(v: Lean, current: LatLng | null | undefined): LatLng | null {
   const p = v.geo?.pin as { lat?: number; lng?: number } | undefined;
   return typeof p?.lat === 'number' && typeof p.lng === 'number' ? { lat: p.lat, lng: p.lng } : (current ?? null);
@@ -73,7 +73,7 @@ function view(v: Lean, customerPin: LatLng | null = null) {
     checkOutAt: v.checkOutAt ? (v.checkOutAt as Date).toISOString() : null,
     outcome: v.outcome,
     geo: v.geo?.point ? { lat: v.geo.point.coordinates[1], lng: v.geo.point.coordinates[0], accuracyM: v.geo.accuracyM, mock: !!v.geo.mock, ...(v.geo.fixAt ? { fixAt: (v.geo.fixAt as Date).toISOString() } : {}) } : null,
-    // 1.79.0 (FR-VIS-007): why there is no point, and the pin the distance is measured to.
+    // 1.81.0 (FR-VIS-007): why there is no point, and the pin the distance is measured to.
     ...(v.geo?.point ? {} : { geoUnavailableReason: (v.geoUnavailableReason as string | null) ?? 'no_fix' }),
     customerPin,
     photoMediaIds: v.photoMediaIds ?? [],
@@ -151,7 +151,7 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
 /**
  * True when the user must do attendance (FR-ATT-014) and was not on duty at [at] (a break counts only when
  * `location.trackDuringBreak` is on, like tracking points). Someone without duty hours (exempt, or attendance
- * switched off) has no "outside duty hours", so their point is kept (ADR-082).
+ * switched off) has no "outside duty hours", so their point is kept (ADR-083).
  */
 async function outsideDuty(user: AuthUser, branchId: string, at: Date): Promise<boolean> {
   if (!attendanceRequired(await effectivePermissions(user), await isEnabledForUser('module.attendance', user))) return false;

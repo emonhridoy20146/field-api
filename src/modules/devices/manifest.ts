@@ -2,9 +2,9 @@ import { z } from 'zod';
 import type { ModuleManifest } from '../../core/module/types.js';
 import { ROLES, type Role } from '../../core/security/types.js';
 import { indexMigration } from '../../core/db/migrations.js';
-import { registerLoginGuard } from '../auth/index.js';
+import { registerDeviceRevokedCheck, registerLoginGuard } from '../auth/index.js';
 import { deviceRoutes } from './routes.js';
-import { loginGuard } from './service.js';
+import { deviceRevoked, loginGuard } from './service.js';
 
 export const manifest: ModuleManifest = {
   name: 'devices',
@@ -54,8 +54,17 @@ export const manifest: ModuleManifest = {
       { collection: 'devices', key: { userId: 1, status: 1 } },
       { collection: 'devices', key: { fcmToken: 1 }, options: { sparse: true } },
     ]),
+    {
+      // 1.79.0 (ADR-082): phones already unbound get an open revoked span from `unboundAt`. `unboundBy` stays unknown
+      // (null), so those phones keep the old behaviour of binding again at the next login.
+      id: '20261209-0001-devices-revoked-periods',
+      up: async (d) =>
+        void (await d.collection('devices').updateMany({ status: 'unbound', revokedPeriods: { $exists: false } }, [{ $set: { revokedPeriods: [{ from: { $ifNull: ['$unboundAt', '$updatedAt'] }, to: null }] } }])),
+    },
   ],
   init() {
     registerLoginGuard(loginGuard);
+    // 1.79.0 (FR-AUTH-011): a removed phone's token is refused on its next request, not only after a refresh.
+    registerDeviceRevokedCheck(deviceRevoked);
   },
 };
