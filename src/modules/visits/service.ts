@@ -8,6 +8,9 @@ import { haversineM } from '../../core/geo/index.js';
 import { addDays, businessDate, dhakaMinuteOfDay, startOfBusinessDay } from '../../core/time/index.js';
 import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
+import { attendanceRequired, dutyStateAt, dutyWindows } from '../attendance/index.js';
+import { effectivePermissions } from '../rbac/index.js';
+import { isEnabledForUser } from '../flags/index.js';
 import { getUsers } from '../users/index.js';
 import { getCustomerRef, getCustomerRefs, type ActivityPerson, type TimelineItem } from '../customers/index.js';
 import { VisitModel } from './models/visit.model.js';
@@ -16,7 +19,9 @@ type Lean = LeanDoc;
 export const OUTCOMES = ['paid', 'partial_paid', 'promised', 'not_home', 'refused', 'shifted_address', 'customer_dead', 'product_returned_request', 'runaway', 'other'] as const;
 const OUTCOME_BN: Record<string, string> = { paid: 'পরিশোধ', partial_paid: 'আংশিক পরিশোধ', promised: 'প্রতিশ্রুতি', not_home: 'বাড়িতে নেই', refused: 'অস্বীকার', shifted_address: 'ঠিকানা পরিবর্তন', customer_dead: 'মৃত', product_returned_request: 'পণ্য ফেরতের অনুরোধ', runaway: 'পলাতক', other: 'অন্যান্য' };
 
-const geoFix = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean().default(false), fixAt: z.string().optional() });
+/** Why a visit has no point (1.2.0); `off_duty` (1.81.0, FR-VIS-007): taken outside duty hours, so not kept. */
+export const GEO_UNAVAILABLE = ['permission_denied', 'location_off', 'timeout', 'no_fix', 'off_duty'] as const;
+const geoFix = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), accuracyM: z.number().min(0), mock: z.boolean().default(false), fixAt: z.string().datetime({ offset: true }).optional() });
 export const createSchema = z.object({
   clientId: z.string().uuid(),
   customerId: z.string().max(64),
@@ -24,7 +29,7 @@ export const createSchema = z.object({
   deviceTime: z.string().datetime({ offset: true }).optional(),
   outcome: z.enum(OUTCOMES),
   geo: geoFix.nullable(),
-  geoUnavailableReason: z.enum(['permission_denied', 'location_off', 'timeout', 'no_fix']).optional(),
+  geoUnavailableReason: z.enum(GEO_UNAVAILABLE).optional(),
   photoMediaIds: z.array(z.string().max(64)).max(5).default([]),
   source: z.enum(['manual', 'suggested']).default('manual'),
   coWorkSessionId: z.string().max(64).optional(),
@@ -50,7 +55,15 @@ export function readScope(user: AuthUser): Record<string, unknown> {
   return hasAllBranches(user) ? {} : { branchId: { $in: user.branchIds } };
 }
 
-function view(v: Lean) {
+type LatLng = { lat: number; lng: number };
+
+/** The customer's pin the distance was measured to (1.81.0); visits saved before then fall back to the current pin. */
+function pinOf(v: Lean, current: LatLng | null | undefined): LatLng | null {
+  const p = v.geo?.pin as { lat?: number; lng?: number } | undefined;
+  return typeof p?.lat === 'number' && typeof p.lng === 'number' ? { lat: p.lat, lng: p.lng } : (current ?? null);
+}
+
+function view(v: Lean, customerPin: LatLng | null = null) {
   return {
     id: v._id.toHexString(),
     clientId: v.clientId,
@@ -59,7 +72,10 @@ function view(v: Lean) {
     checkInAt: (v.checkInAt as Date).toISOString(),
     checkOutAt: v.checkOutAt ? (v.checkOutAt as Date).toISOString() : null,
     outcome: v.outcome,
-    geo: v.geo?.point ? { lat: v.geo.point.coordinates[1], lng: v.geo.point.coordinates[0], accuracyM: v.geo.accuracyM, mock: !!v.geo.mock } : null,
+    geo: v.geo?.point ? { lat: v.geo.point.coordinates[1], lng: v.geo.point.coordinates[0], accuracyM: v.geo.accuracyM, mock: !!v.geo.mock, ...(v.geo.fixAt ? { fixAt: (v.geo.fixAt as Date).toISOString() } : {}) } : null,
+    // 1.81.0 (FR-VIS-007): why there is no point, and the pin the distance is measured to.
+    ...(v.geo?.point ? {} : { geoUnavailableReason: (v.geoUnavailableReason as string | null) ?? 'no_fix' }),
+    customerPin,
     photoMediaIds: v.photoMediaIds ?? [],
     source: v.source,
     distanceToPinM: v.geo?.distanceToPinM ?? null,
@@ -71,9 +87,10 @@ function view(v: Lean) {
 /** The visit with the display name of who recorded it (`userName`, contract 1.31.0). */
 async function namedAll(rows: Lean[]) {
   const users = await getUsers(rows.map((r) => r.userId));
+  const refs = await getCustomerRefs(rows.filter((r) => !r.geo?.pin).map((r) => r.customerId));
   return rows.map((v) => {
     const u = users.get(v.userId);
-    return { ...view(v), userName: u ? u.name.en || u.name.bn : '' };
+    return { ...view(v, pinOf(v, refs.get(v.customerId)?.location)), userName: u ? u.name.en || u.name.bn : '' };
   });
 }
 const named = async (v: Lean) => (await namedAll([v]))[0]!;
@@ -87,12 +104,15 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
   }
   const c = await getCustomerRef(null, input.customerId);
   if (!c?.branchId || !canSeeBranch(user, c.branchId)) throw notFound('customer');
-  const geo = input.geo;
+  // FR-VIS-007 (CLAUDE.md §2.12): a point taken outside duty hours is never stored; the visit itself is kept.
+  const offDuty = input.geo ? await outsideDuty(user, c.branchId, input.geo.fixAt ? new Date(input.geo.fixAt) : new Date(input.checkInAt)) : false;
+  const geo = offDuty ? null : input.geo;
   const distanceToPinM = c.location && geo ? Math.round(haversineM(c.location, { lat: geo.lat, lng: geo.lng })) : null;
   const flags: string[] = [];
   if (distanceToPinM !== null && distanceToPinM > ((await getSetting<number>('collections.geofenceM', c.branchId)) ?? 300)) flags.push('far_from_pin');
   if (geo?.mock) flags.push('mock_location');
-  if (!geo) flags.push('no_location');
+  if (offDuty) flags.push('off_duty');
+  else if (!geo) flags.push('no_location');
   if (user.role === 'field_staff' && c.assigneeId !== user.id) flags.push('not_in_scope_at_record_time');
   // FR-CW-003: the server decides who took part; a claim it cannot confirm is kept as a single visit and flagged.
   let coWork: { sessionId: string; participantIds: string[] } | null = null;
@@ -111,8 +131,8 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
       deviceTime: input.deviceTime ? new Date(input.deviceTime) : null,
       receivedAt: ctx().clock.now(),
       outcome: input.outcome,
-      geo: geo ? { point: { type: 'Point', coordinates: [geo.lng, geo.lat] }, accuracyM: geo.accuracyM, mock: geo.mock, distanceToPinM } : null,
-      geoUnavailableReason: geo ? null : (input.geoUnavailableReason ?? 'no_fix'),
+      geo: geo ? { point: { type: 'Point', coordinates: [geo.lng, geo.lat] }, accuracyM: geo.accuracyM, mock: geo.mock, distanceToPinM, fixAt: geo.fixAt ? new Date(geo.fixAt) : null, pin: c.location ?? null } : null,
+      geoUnavailableReason: geo ? null : offDuty ? 'off_duty' : (input.geoUnavailableReason ?? 'no_fix'),
       photoMediaIds: input.photoMediaIds,
       source: input.source,
       flags,
@@ -126,6 +146,18 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
     if (isDuplicateKey(e)) return create(user, input);
     throw e;
   }
+}
+
+/**
+ * True when the user must do attendance (FR-ATT-014) and was not on duty at [at] (a break counts only when
+ * `location.trackDuringBreak` is on, like tracking points). Someone without duty hours (exempt, or attendance
+ * switched off) has no "outside duty hours", so their point is kept (ADR-083).
+ */
+async function outsideDuty(user: AuthUser, branchId: string, at: Date): Promise<boolean> {
+  if (!attendanceRequired(await effectivePermissions(user), await isEnabledForUser('module.attendance', user))) return false;
+  const state = dutyStateAt(await dutyWindows(user.id, at, at), at);
+  if (state === 'on_duty') return false;
+  return !(state === 'on_break' && ((await getSetting<boolean>('location.trackDuringBreak', branchId)) ?? false));
 }
 
 /** Resolve the server id of the caller's own visit from the id the app generated offline. */
@@ -165,7 +197,7 @@ async function withRefs(rows: Lean[]) {
     const ref = refs.get(v.customerId);
     const u = users.get(v.userId);
     // 1.45.0: the Dhaka day and time of the check-in, so tables need not convert.
-    const base = { ...view(v), userName: u ? u.name.en || u.name.bn : '', businessDate: businessDate(v.checkInAt as Date), checkInLocalTime: dhakaHhmm(v.checkInAt as Date) };
+    const base = { ...view(v, pinOf(v, ref?.location)), userName: u ? u.name.en || u.name.bn : '', businessDate: businessDate(v.checkInAt as Date), checkInLocalTime: dhakaHhmm(v.checkInAt as Date) };
     return { ...base, coWork: base.coWork ? { ...base.coWork, participants: base.coWork.participantIds.map((id) => ({ id, name: nameOf(id) })) } : null, customer: { id: v.customerId, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '' }, user: { id: v.userId, name: u ? u.name.en || u.name.bn : '' } };
   });
 }
@@ -257,7 +289,7 @@ export async function monthVisits(
 
 export async function lastVisitOf(customerId: string) {
   const v = (await VisitModel.findOne({ customerId }).sort({ checkInAt: -1 }).lean()) as Lean | null;
-  return v ? view(v) : null;
+  return v ? view(v, pinOf(v, null)) : null;
 }
 
 export async function timelineItems(customerId: string, before: Date | null, limit: number): Promise<TimelineItem[]> {

@@ -174,7 +174,8 @@ Retention: permanent (≥ 8 years, OD-09).
 `{ userId, businessDate, cashCollectedPoisha, mobileCollectedPoisha, depositedPoisha, onHandPoisha, confirmedAt, note }` · `{ userId:1, businessDate:1 } unique`.
 
 ### visits
-`{ clientId, branchId, customerId, userId, checkInAt, checkOutAt, outcome, geo {point, accuracyM, mock, distanceToPinM}, photoMediaIds[], deviceTime, receivedAt, source: 'manual'|'suggested', stopId?, flags[], coWork: { sessionId, participantIds[] } | null }` · `{ clientId:1 } unique`, `{ customerId:1, checkInAt:-1 }`, `{ userId:1, checkInAt:-1 }`, `{ branchId:1, checkInAt:-1 }`, `{ 'coWork.sessionId':1 } sparse`, `{ 'coWork.participantIds':1, checkInAt:-1 } sparse`.
+`{ clientId, branchId, customerId, userId, checkInAt, checkOutAt, outcome, geo {point, accuracyM, mock, distanceToPinM, fixAt?, pin? {lat,lng}} | null, geoUnavailableReason, photoMediaIds[], deviceTime, receivedAt, source: 'manual'|'suggested', stopId?, flags[], coWork: { sessionId, participantIds[] } | null }` · `{ clientId:1 } unique`, `{ customerId:1, checkInAt:-1 }`, `{ userId:1, checkInAt:-1 }`, `{ branchId:1, checkInAt:-1 }`, `{ 'coWork.sessionId':1 } sparse`, `{ 'coWork.participantIds':1, checkInAt:-1 } sparse`.
+- 1.81.0 (FR-VIS-007): `geo.fixAt` is when the phone took the fix; `geo.pin` is the customer pin `distanceToPinM` was measured to (absent on older visits and when the customer had no pin). A point taken outside duty hours is never stored: `geo` is null and `geoUnavailableReason` is `off_duty` (ADR-083). Optional fields, no migration.
 - `coWork` is set only when at least one colleague was an accepted member of the session at `checkInAt`; `participantIds` never contains the recorder (`userId`) (FR-CW-003).
 
 ### cowork_sessions

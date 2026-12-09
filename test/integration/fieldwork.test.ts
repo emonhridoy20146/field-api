@@ -52,6 +52,8 @@ describe('media (FR-MED-001)', () => {
 describe('visits (FR-VIS-001)', () => {
   it('records a visit idempotently with distance and flags; checkout; list scope', async () => {
     const fs = await as(t, '01700000003');
+    // FR-VIS-007: a visit point is kept only on duty, so the staff member starts work first.
+    await fs.post('/attendance/events', { clientId: randomUUID(), type: 'work_in', at: '2026-11-15T03:00:00Z', geo: { lat: 22.7106, lng: 90.3703, accuracyM: 9 } });
     const body = { clientId: randomUUID(), customerId: ids['100245'], checkInAt: '2026-11-15T03:30:00Z', outcome: 'not_home', geo: { lat: 22.7106, lng: 90.3703, accuracyM: 9 } };
     const r = await fs.post('/visits', body);
     expect(r.status).toBe(201);

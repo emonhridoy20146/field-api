@@ -93,7 +93,7 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /assignments` · `POST /assignments` · `POST /assignments/bulk` · `DELETE /assignments/{id}` | `assignment.view` / `assignment.manage` | FR-ASG-002..004 |
 | `POST /handovers` · `GET /handovers` · `GET /handovers/{id}` | `handover.create` / auth (party) | FR-HO-001/004 |
 | `POST /handovers/{id}/accept` · `/reject` · `/cancel` | receiver / creator | FR-HO-002 |
-| `POST /visits` · `PATCH /visits/{id}/checkout` · `GET /visits` | `visit.record` / `visit.view` | FR-VIS-001 |
+| `POST /visits` · `PATCH /visits/{id}/checkout` · `GET /visits` | `visit.record` / `visit.view` | FR-VIS-001, FR-VIS-007 |
 | `POST /media/upload-url` · `POST /media/{id}/confirm` · `GET /media/{id}/url` | auth + entity permission | FR-MED-001/002 |
 | `GET /media/purge/preview` · `POST /media/purge` (photos of previous months, 1.37.0) | `media.delete` | FR-MED-003 |
 | `POST /attendance/photos/delete` (one staff member's attendance photos of a day, 1.37.0) | `media.delete` | FR-MED-004 |

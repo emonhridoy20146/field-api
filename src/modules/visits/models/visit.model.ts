@@ -11,7 +11,7 @@ const visitSchema = new Schema(
     deviceTime: { type: Date, default: null },
     receivedAt: { type: Date, required: true },
     outcome: { type: String, required: true },
-    geo: { type: { point: { type: { type: String }, coordinates: [Number] }, accuracyM: Number, mock: Boolean, distanceToPinM: Number, _id: false }, default: null },
+    geo: { type: { point: { type: { type: String }, coordinates: [Number] }, accuracyM: Number, mock: Boolean, distanceToPinM: Number, fixAt: Date, pin: { type: { lat: Number, lng: Number, _id: false }, default: undefined }, _id: false }, default: null },
     geoUnavailableReason: { type: String, default: null },
     photoMediaIds: { type: [String], default: [] },
     source: { type: String, enum: ['manual', 'suggested'], default: 'manual' },

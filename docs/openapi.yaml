@@ -1,11 +1,15 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.80.0
+  version: 1.81.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.81.0 (additive; FR-VIS-007, owner request 2026-12-09): visits say where the staff member was. `Visit` adds
+    `customerPin` (the pin `distanceToPinM` was measured to), `geo.fixAt`, and `geoUnavailableReason` on responses when geo
+    is null. New `VisitGeoUnavailableReason` adds `off_duty`: a point taken outside duty hours is never stored (the visit is
+    kept, flag `off_duty`). GET /visits, POST /visits and the sync `visit` entity carry it.
     1.80.0 (additive; FR-ATT-019, owner request 2026-12-09): GET /attendance/me/month also returns `today` (the server's
     Asia/Dhaka business date) and `upcoming`, the dates of the month after today (a future month: all of them) with
     `kind` working | weekly_off | holiday | leave (approved), so the staff app lists every date of the month. Exempt
@@ -8740,8 +8744,9 @@ components:
         lng: { type: number, minimum: -180, maximum: 180 }
         accuracyM: { type: number }
         mock: { type: boolean, default: false }
-        fixAt: { type: string, format: date-time }
+        fixAt: { type: string, format: date-time, description: 'When the phone took the fix. On a visit (1.81.0, FR-VIS-007) the server checks duty hours at this time (else checkInAt) and returns it' }
     GeoUnavailableReason: { type: string, enum: [permission_denied, location_off, timeout, no_fix], description: 'Why geo is null (1.2.0)' }
+    VisitGeoUnavailableReason: { type: string, enum: [permission_denied, location_off, timeout, no_fix, off_duty], description: 'Why a visit has no point: GeoUnavailableReason plus `off_duty` (1.81.0, FR-VIS-007): taken outside duty hours, so not stored. The app sends it when it took no fix off duty; the server sets it when it drops a point. Clients show an unknown value as no_fix' }
     TileProvider:
       type: object
       properties:
@@ -9582,15 +9587,20 @@ components:
         deviceTime: { type: string, format: date-time }
         outcome: { $ref: '#/components/schemas/VisitOutcome' }
         geo: { oneOf: [ { $ref: '#/components/schemas/GeoFix' }, { type: 'null' } ], description: 'null when no GPS fix could be taken (1.2.0); send geoUnavailableReason' }
-        geoUnavailableReason: { $ref: '#/components/schemas/GeoUnavailableReason' }
+        geoUnavailableReason: { $ref: '#/components/schemas/VisitGeoUnavailableReason', description: 'Required in practice when geo is null. On responses (1.81.0) present only when geo is null' }
         photoMediaIds: { type: array, items: { type: string } }
         source: { type: string, enum: [manual, suggested] }
         coWorkSessionId: { type: string, description: 'Set when the visit was made together with co-work partners (1.9.0). The server works out who took part.' }
+    LatLngPoint:
+      type: object
+      required: [lat, lng]
+      properties: { lat: { type: number }, lng: { type: number } }
     Visit:
+      description: 'A recorded visit. On responses (1.81.0) `geo` carries `fixAt` when the phone sent it, and `geoUnavailableReason` is given only when geo is null'
       allOf:
         - $ref: '#/components/schemas/VisitCreate'
         - type: object
-          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'] }, flags: { type: array, items: { type: string } }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
+          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'], description: 'Metres from the customer pin to the visit point, worked out when the visit was received; null when either is missing' }, customerPin: { oneOf: [ { $ref: '#/components/schemas/LatLngPoint' }, { type: 'null' } ], description: 'Added in 1.81.0 (FR-VIS-007). The customer pin distanceToPinM was measured to (visits received before 1.81.0: the current pin); null when the customer has no pin. Draw it with the visit point' }, flags: { type: array, items: { type: string }, description: 'e.g. far_from_pin, mock_location, no_location, not_in_scope_at_record_time, cowork_invalid; `off_duty` (1.81.0): the point was taken outside duty hours and dropped (geo null, geoUnavailableReason off_duty)' }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
     VisitCoWork:
       type: object
       description: 'Who else took part in a co-work visit: the session members accepted at checkInAt, without the recorder (1.9.0)'

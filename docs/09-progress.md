@@ -46,7 +46,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |
 | Cash on hand, limits, deposits, closing | FR-CASH-* | ✅ API |
-| Visits + camera photos + media | FR-VIS-001..004, FR-VIS-006, FR-MED-001 | ✅ API (thumbnails pending); storage driver `db` for hosts without S3 (1.18.0, ADR-039); attendance sent before its photo, photo linked after (1.21.0, ADR-040); live map keeps rough indoor points and shows the work-in spot before the first point (1.22.0, ADR-041); outcome `runaway` / পলাতক (1.41.0) |
+| Visits + camera photos + media | FR-VIS-001..004, FR-VIS-006, FR-MED-001 | ✅ API (thumbnails pending); storage driver `db` for hosts without S3 (1.18.0, ADR-039); attendance sent before its photo, photo linked after (1.21.0, ADR-040); live map keeps rough indoor points and shows the work-in spot before the first point (1.22.0, ADR-041); outcome `runaway` / পলাতক (1.41.0); visit point with `fixAt`, customer pin and distance, off-duty points dropped (1.81.0, FR-VIS-007, ADR-083) |
 | Notes, promises, reminders, nightly evaluation | FR-NOTE-001, FR-PRM-001..003 | ✅ API |
 | Tags + suggestion + review | FR-TAG-* | ✅ API |
 | Attendance + shifts + holidays + corrections | FR-ATT-001..007, FR-SET-002/003 | ✅ API (FR-ATT-007 geofence not built; leave FR-ATT-008 built early) |
@@ -155,3 +155,5 @@ SMS receipts (FR-COL-012), broadcasts (FR-NOT-005), leave (FR-ATT-008), staff-in
 **2026-12-04:** Ashar Alo A4 (customers and loans) implemented behind `mf.module.customers`; MF-2 acceptance 1–4 covered by integration tests.
 
 **2026-12-05 (contract 1.77.0):** Ashar Alo samity (cluster) per branch: samities API, staff `samityIds`, member `samityId`, samity-limited scope across members, loans, collections, promises, visits, pins, reports and sync (FR-MF-230).
+
+**2026-12-09 (contract 1.81.0):** every visit carries where it was recorded: point with `fixAt`, the customer pin and the distance; a point taken off duty is dropped with reason `off_duty`, the visit kept (FR-VIS-007, ADR-083).
