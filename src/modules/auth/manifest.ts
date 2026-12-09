@@ -17,6 +17,7 @@ export const manifest: ModuleManifest = {
     { action: 'auth.logout', entity: 'session', group: 'security', label: { en: 'Signed out', bn: 'লগআউট' } },
     { action: 'auth.refresh_reused', entity: 'session', group: 'security', label: { en: 'Old sign-in token reused', bn: 'পুরনো লগইন টোকেন আবার ব্যবহার' } },
     { action: 'auth.session_revoked', entity: 'session', group: 'security', label: { en: 'Session ended by admin', bn: 'অ্যাডমিন সেশন বন্ধ করেছেন' } },
+    { action: 'auth.access_denied', entity: 'session', group: 'security', label: { en: 'Disabled account or removed phone tried to sign in again', bn: 'নিষ্ক্রিয় অ্যাকাউন্ট বা সরানো ফোন থেকে আবার লগইনের চেষ্টা' } },
     { action: 'auth.password_changed', entity: 'user', group: 'security', label: { en: 'Password changed', bn: 'পাসওয়ার্ড পরিবর্তন' } },
     { action: 'auth.tracking_token_issued', entity: 'user', group: 'security', label: { en: 'Tracking sign-in started', bn: 'ট্র্যাকিং লগইন শুরু' } },
     { action: 'auth.tracking_token_revoked', entity: 'user', group: 'security', label: { en: 'Tracking sign-in ended', bn: 'ট্র্যাকিং লগইন বন্ধ' } },

@@ -28,6 +28,36 @@ export function registerLoginGuard(g: LoginGuard): void {
   guards.push(g);
 }
 
+/**
+ * 1.79.0 (FR-AUTH-011, ADR-082): is this phone taken off this user's account (unbound)? The devices module plugs it
+ * in (it depends on auth, not the reverse). Until then no phone counts as revoked.
+ */
+export type DeviceRevokedCheck = (userId: string, deviceId: string) => Promise<boolean>;
+let deviceRevoked: DeviceRevokedCheck = async () => false;
+export function registerDeviceRevokedCheck(f: DeviceRevokedCheck): void {
+  deviceRevoked = f;
+}
+
+type SessionLean = { _id: { toHexString(): string }; userId: string; client: string; deviceId?: string | null };
+
+/**
+ * 1.79.0 (FR-AUTH-011): why this session's owner may not use the API any more, as a specific 401 the app acts on
+ * (stop, sign out, keep the unsynced queue) instead of trying to refresh. Read from the CURRENT state, so a user or
+ * phone that was re-enabled since gets the plain 401 and simply logs in again. Null = no specific reason.
+ */
+async function accessBlock(s: SessionLean): Promise<AppError | null> {
+  const u = await getUser(s.userId);
+  if (u && !u.active) return new AppError('ACCOUNT_DISABLED');
+  if (s.client === 'app' && s.deviceId && (await deviceRevoked(s.userId, s.deviceId))) return new AppError('DEVICE_REVOKED');
+  return null;
+}
+
+/** Refresh is how a disabled phone tries to come back: audited once per attempt (per-request 401s are not). */
+async function denyRefresh(s: SessionLean, e: AppError, meta: RequestMeta): Promise<never> {
+  await audit.record({ actor: { id: s.userId, role: null }, action: 'auth.access_denied', entity: 'session', entityId: s._id.toHexString(), after: { code: e.code, client: s.client, deviceId: s.deviceId ?? null }, meta });
+  throw e;
+}
+
 let dummy: Promise<string> | null = null;
 const dummyHash = () => (dummy ??= hashPassword(randomToken()));
 
@@ -137,8 +167,10 @@ export async function login(input: LoginInput, meta: RequestMeta, deviceInfo: De
       { key: acctKey, at, success: false },
       { key: ipKey, at, success: false },
     ]);
-    await audit.record({ actor: found ? { id: found.view.id, role: found.view.role } : null, action: 'auth.login_failed', entity: 'user', entityId: found?.view.id ?? null, branchId: found?.view.branchIds[0] ?? null, after: { identifier: acctKey.slice(0, 9) + '…' }, meta });
+    await audit.record({ actor: found ? { id: found.view.id, role: found.view.role } : null, action: 'auth.login_failed', entity: 'user', entityId: found?.view.id ?? null, branchId: found?.view.branchIds[0] ?? null, after: { identifier: acctKey.slice(0, 9) + '…', ...(found && ok && !found.view.active ? { reason: 'ACCOUNT_DISABLED' } : {}) }, meta });
     await ctx().bus.emit('auth.login_failed', { userId: found?.view.id ?? null });
+    // 1.79.0 (FR-AUTH-011): with the right password, say that the account is off (no oracle: the password is known).
+    if (found && ok && !found.view.active) throw new AppError('ACCOUNT_DISABLED');
     throw new AppError('INVALID_CREDENTIALS');
   }
   for (const g of guards) await g({ user: found.view, client: input.client, deviceId: meta.deviceId, deviceInfo });
@@ -166,9 +198,16 @@ export async function refresh(token: string | undefined, meta: RequestMeta) {
     }
     throw new AppError('UNAUTHENTICATED');
   }
-  if (s.revokedAt || s.expiresAt <= now) throw new AppError('UNAUTHENTICATED');
+  if (s.revokedAt || s.expiresAt <= now) {
+    const why = s.revokedAt ? await accessBlock(s) : null;
+    if (why) await denyRefresh(s, why, meta);
+    throw new AppError('UNAUTHENTICATED');
+  }
   const user = await getUser(s.userId);
-  if (!user || !user.active) throw new AppError('UNAUTHENTICATED');
+  // FR-AUTH-011: a deactivated user or a removed phone never gets a new token, even before the sessions are revoked.
+  const why = await accessBlock(s);
+  if (why) await denyRefresh(s, why, meta);
+  if (!user) throw new AppError('UNAUTHENTICATED');
   return issueTokens(user, s.client as 'app' | 'web', { ...meta, deviceId: s.deviceId ?? null }, s.familyId, { id: s._id.toHexString(), hashes: [s.refreshTokenHash] });
 }
 
@@ -297,10 +336,19 @@ export async function revokeSession(actor: AuthUser, sessionId: string, canManag
   await audit.record({ actor, action: 'auth.session_revoked', entity: 'session', entityId: sessionId, after: { userId: s.userId }, meta });
 }
 
-/** Port for the core auth hook: the session must be live and the user active. */
+/**
+ * Port for the core auth hook, on EVERY request (no cache): the session must be live, the user active and, for the
+ * app, the phone still on the account. An access token issued before a deactivation or a phone removal is refused
+ * at its next request with 401 ACCOUNT_DISABLED / DEVICE_REVOKED (FR-AUTH-011, ADR-082); other dead sessions get
+ * the plain 401 (null).
+ */
 export async function resolveAuthUser(claims: { sub: string; sid: string }): Promise<AuthUser | null> {
   if (!isOid(claims.sid)) return null;
   const s = await SessionModel.findById(claims.sid).lean();
-  if (!s || s.revokedAt || s.userId !== claims.sub) return null;
-  return loadAuthUser(claims.sub, claims.sid, s.client as 'app' | 'web', s.deviceId ?? null);
+  if (!s || s.userId !== claims.sub) return null;
+  const user = s.revokedAt ? null : await loadAuthUser(claims.sub, claims.sid, s.client as 'app' | 'web', s.deviceId ?? null);
+  if (user && !(user.client === 'app' && user.deviceId && (await deviceRevoked(user.id, user.deviceId)))) return user;
+  const why = await accessBlock(s);
+  if (why) throw why;
+  return null;
 }

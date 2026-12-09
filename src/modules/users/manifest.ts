@@ -39,5 +39,11 @@ export const manifest: ModuleManifest = {
       { collection: 'users', key: { employeeCode: 1 }, options: { unique: true } },
       { collection: 'users', key: { branchIds: 1, role: 1, active: 1 } },
     ]),
+    {
+      // 1.79.0 (ADR-082): users already deactivated get an open inactive span from their last change (best known time).
+      id: '20261209-0001-users-inactive-periods',
+      up: async (d) =>
+        void (await d.collection('users').updateMany({ active: false, inactivePeriods: { $exists: false } }, [{ $set: { inactivePeriods: [{ from: { $ifNull: ['$updatedAt', '$$NOW'] }, to: null }] } }])),
+    },
   ],
 };
