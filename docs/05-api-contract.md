@@ -983,6 +983,8 @@ A retry with the same `mutationId` and payload → `"status": "replayed"`; same 
 | 401 | `UNAUTHENTICATED` / `TOKEN_EXPIRED` / `TOKEN_AUDIENCE_MISMATCH` (1.65.1: a token of another business, e.g. an Ashar Alo `aud: mf` token on a Howlader route; do not refresh) | Refresh then retry once. With a tracking token (1.49.0): `details.reason` `TRACKING_TOKEN_INVALID` / `TRACKING_TOKEN_EXPIRED` / `TRACKING_TOKEN_NOT_ALLOWED`; never refresh from the native service, keep points buffered. |
 | 401 | `INVALID_CREDENTIALS` | Show generic message. |
 | 401 | `REFRESH_REUSED` | Session family revoked → force login. |
+| 401 | `ACCOUNT_DISABLED` (1.79.0) | The user was deactivated by the office (any route, refresh, or login with the right password). Do **not** refresh: stop new work, sign out, keep the unsynced queue for a re-activation (FR-AUTH-011, ADR-082). |
+| 401 | `DEVICE_REVOKED` (1.79.0) | This phone was removed from the account (unbound or replaced). Same client behaviour as `ACCOUNT_DISABLED`; logging in again on it needs a manager's approval (403 `DEVICE_NOT_APPROVED`). |
 | 403 | `FORBIDDEN` | Missing permission (`details.permission`). |
 | 403 | `FEATURE_DISABLED` | Hide feature; refresh flags. |
 | 403 | `DEVICE_NOT_APPROVED` | Show "waiting for manager approval" with `details.pendingDeviceId` and `requestId` (1.47.0). Retrying does not create a new request. |
@@ -1002,7 +1004,7 @@ A retry with the same `mutationId` and payload → `"status": "replayed"`; same 
 | 502/503 | `ERP_UNAVAILABLE` | Only on live ERP reads (`/refresh`); app keeps cached data. |
 | 500 | `INTERNAL` | `requestId` shown in "copy error details". |
 
-Conflict codes (inside collection `conflict.code`, not HTTP errors): `PLAN_SETTLED`, `AMOUNT_EXCEEDS_OUTSTANDING`, `PLAN_NOT_FOUND`, `CUSTOMER_INACTIVE`, `PERIOD_LOCKED`, `ERP_VALIDATION`, `NOT_IN_SCOPE_AT_RECORD_TIME`.
+Conflict codes (inside collection `conflict.code`, not HTTP errors): `PLAN_SETTLED`, `AMOUNT_EXCEEDS_OUTSTANDING`, `PLAN_NOT_FOUND`, `CUSTOMER_INACTIVE`, `PERIOD_LOCKED`, `ERP_VALIDATION`, `NOT_IN_SCOPE_AT_RECORD_TIME`, `RECORDED_WHILE_DISABLED` (1.79.0: recorded while the account or phone was disabled; held for a manager).
 
 ## 5. Type generation for consumers
 - `admin-web`: `pnpm gen:api` runs `openapi-typescript ../field-api/docs/openapi.yaml -o src/shared/api/schema.d.ts` (or from a pinned release URL/commit) and uses `openapi-fetch`.

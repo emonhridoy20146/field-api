@@ -9,6 +9,7 @@ export {
   changeOwnPassword,
   markLogin,
   loadAuthUser,
+  userInactiveAt,
   createSystemUser,
   checkPasswordPolicy,
   displayName,

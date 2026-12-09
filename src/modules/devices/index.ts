@@ -1,2 +1,2 @@
 /** Public API of the devices module. */
-export { pushTokensFor, dropPushToken, registerPushToken, deviceAllowed, touch as touchDevice, pendingApprovalCount as devicePendingApprovalCount } from './service.js';
+export { pushTokensFor, dropPushToken, registerPushToken, deviceAllowed, deviceRevokedAt, touch as touchDevice, pendingApprovalCount as devicePendingApprovalCount } from './service.js';

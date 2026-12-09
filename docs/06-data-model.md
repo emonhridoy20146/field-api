@@ -20,6 +20,7 @@ Conventions
   "photoMediaId": null, "shiftId": "6735…", "cashLimitPoisha": 5000000, "active": true,
   "locale": "bn", "digits": "bn", "privacyNoticeAcceptedVersion": "2026-11-v1", "lastLoginAt": "…" }
 ```
+1.79.0 (ADR-082): `inactivePeriods: [{ from, to | null }]` (last 20), pushed by a deactivation and closed by the re-activation; absent until the first deactivation. Migration `users/20261209-0001-users-inactive-periods` gives users already inactive an open span from `updatedAt` (idempotent).
 Indexes: `{ phone: 1 } unique`, `{ username: 1 } unique sparse`, `{ employeeCode: 1 } unique`, `{ branchIds: 1, role: 1, active: 1 }`.
 `role`: `super_admin | area_manager | branch_manager | field_staff | viewer` (`area_manager` 1.48.0, ADR-065: every branch by role; `branchIds[0]` is only the home branch). No data migration: existing users keep their role.
 
@@ -41,6 +42,7 @@ Indexes: `{ level:1, userId:1, key:1 } unique partial(level='user')`, `{ level:1
 ### devices
 `{ _id, deviceId (app install UUID; since the ANDROID_ID builds stable per phone), userId, branchId, model, manufacturer, androidVersion, appVersion, status: 'active'|'pending_approval'|'unbound', boundAt, unboundAt, lastSeenAt, rooted, emulator, fcmToken }` · `likelyReinstall` in the API is computed when listing, not stored (1.47.0). No migration.
 Indexes: `{ deviceId: 1 } unique`, `{ userId: 1, unboundAt: 1 }`.
+1.79.0 (FR-AUTH-011, ADR-082): `unboundBy: 'admin'|'system'|null` (an office removal makes the phone wait for approval at its next login) and `revokedPeriods: [{ from, to | null }]` (last 20; opened when the phone becomes `unbound`, closed when it is active again). Migration `devices/20261209-0001-devices-revoked-periods` gives phones already unbound an open span from `unboundAt` (`unboundBy` stays null: they keep binding again at login).
 
 ## 2. Reference data
 
@@ -153,7 +155,7 @@ Materialized: `assignment_scopes { _id: userId, customerIds: [...], recomputedAt
   "erp": { "paymentId": "PAY-10233", "receiptNo": "R-78010", "postedAt": "…", "lastError": null, "attempts": 1, "reversed": false },
   "conflict": null, "flags": ["late_sync"], "voided": null, "resolution": null }
 ```
-`voided`: `{ by, at, reason }` (an office void, or the collector's own withdraw, FR-COL-016, 1.32.0: same shape, the audit action tells them apart). A cash collection edited before the ERP got it keeps its row, `version` rises, and the change is in the audit log (`collection.edited`). `conflict`: `{ code, message, erpResponse, raisedAt }`. `resolution`: `{ action, by, at, reason, proofMediaId, targetPlanId }`.
+`voided`: `{ by, at, reason }` (an office void, or the collector's own withdraw, FR-COL-016, 1.32.0: same shape, the audit action tells them apart). A cash collection edited before the ERP got it keeps its row, `version` rises, and the change is in the audit log (`collection.edited`). `conflict`: `{ code, message, erpResponse, raisedAt }`. `resolution`: `{ action, by, at, reason, proofMediaId, targetPlanId, requestKey }` (`requestKey` 1.79.0: the resolve request's Idempotency-Key, for replays). Conflict code `RECORDED_WHILE_DISABLED` (1.79.0, ADR-082) is set when the collection arrives, not by the ERP.
 > 1.35.0: `deposit: { id, at } | null`, set when a deposit hands the collection in; only then is it posted to the ERP, and from then on it cannot be edited or withdrawn.
 Indexes: `{ idempotencyKey:1 } unique`, `{ receiptNo:1 } unique`, `{ collectorId:1, businessDate:-1 }`, `{ branchId:1, businessDate:-1, status:1 }`, `{ customerId:1, recordedAt:-1 }`, `{ status:1, 'erp.attempts':1 }`, `{ method:1, transactionRef:1 } sparse`.
 Retention: permanent (≥ 8 years, OD-09).
