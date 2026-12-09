@@ -153,7 +153,7 @@ export async function createAssignment(user: AuthUser, input: { userId: string; 
     await audit.record({ actor: user, action: 'assignment.created', entity: 'assignment', entityId: a!._id.toHexString(), branchId, after: { ...input, ended }, reason: input.reason ?? null, meta }, session);
     return a!;
   });
-  await recomputeBranch(branchId);
+  await recomputeBranch(branchId, undefined, { byUserId: user.id });
   return assignmentView(created.toObject() as Lean);
 }
 
@@ -185,7 +185,7 @@ export async function bulkAssign(user: AuthUser, input: { userId: string; custom
       await audit.record({ actor: user, action: 'assignment.bulk', entity: 'assignment', entityId: input.userId, branchId, after: { userId: input.userId, customerIds: ids }, reason: input.reason ?? null, meta }, session);
     });
     assigned += ids.length;
-    await recomputeBranch(branchId);
+    await recomputeBranch(branchId, undefined, { byUserId: user.id });
   }
   return { assigned, skipped: input.customerIds.length - assigned };
 }
@@ -203,7 +203,7 @@ export async function endAssignment(user: AuthUser, id: string, meta: RequestMet
 // ---------------- recompute primary assignee → customers overlay ----------------
 
 /** Recompute primary assignee for customers in a branch (all, or only `only`) and push only the differences. */
-export async function recomputeBranch(branchId: string, only?: string[]): Promise<number> {
+export async function recomputeBranch(branchId: string, only?: string[], opts: { byUserId?: string; silent?: boolean } = {}): Promise<number> {
   const subset = only ? new Set(only) : null;
   const customers = (await assignmentStateOfBranch(branchId)).filter((c) => !subset || subset.has(c.id));
   if (!customers.length) return 0;
@@ -224,7 +224,9 @@ export async function recomputeBranch(branchId: string, only?: string[]): Promis
   }
   if (changes.length) {
     await applyAssignments(changes);
-    await ctx().bus.emit('assignment.changed', { branchId, changes });
+    // `byUserId`: the admin who did it (never told). `silent`: the caller tells the staff member another way
+    // (a handover) or it is not a decision by a person (a new customer falling into an area).
+    await ctx().bus.emit('assignment.changed', { branchId, changes, ...(opts.byUserId ? { byUserId: opts.byUserId } : {}), ...(opts.silent ? { silent: true } : {}) });
   }
   return changes.length;
 }

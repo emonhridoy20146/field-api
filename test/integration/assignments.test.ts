@@ -5,6 +5,7 @@ import { expectConforms } from '../helpers/openapi.js';
 import { deltaSync } from '../../src/modules/erp-gateway/index.js';
 import { getByErpId } from '../../src/modules/customers/index.js';
 import { tick } from '../../src/modules/handovers/service.js';
+import { MemoryPushSender, setPushSender } from '../../src/modules/notifications/index.js';
 
 let t: TestApp;
 let s: Seeded;
@@ -68,12 +69,28 @@ describe('areas & assignments (FR-ASG-001..004)', () => {
     expect((await (await as(t, '01700000003')).post('/assignments', { userId: s.fs1.id, type: 'customer', customerId: ids['100246'] })).status).toBe(403);
   });
 
-  it('bulk assigns and skips out-of-scope ids', async () => {
+  it('bulk assigns and skips out-of-scope ids; the staff member gets ONE notification and a sync nudge (FR-ASG-006)', async () => {
     const bm = await as(t, '01700000002');
+    const push = new MemoryPushSender();
+    setPushSender(push);
+    const fs2 = await as(t, '01700000004');
+    expect((await fs2.post('/devices/push-token', { deviceId: 'dev-01700000004', fcmToken: 'fcm-token-for-tests-0000000000000004' })).status).toBe(204);
+    const mineBefore = (await fs2.get('/notifications')).body.items.length;
     const r = await bm.post('/assignments/bulk', { userId: s.fs2.id, customerIds: [ids['100246'], ids['100248'], ids['200301'], 'junk'] });
     expect(r.body).toEqual({ assigned: 2, skipped: 2 });
     expect(await assignee('100246')).toBe(s.fs2.id);
     expect(await assignee('200301')).toBeNull();
+    const mine = (await fs2.get('/notifications')).body.items.filter((i: { type: string }) => i.type === 'customer.assigned');
+    expect((await fs2.get('/notifications')).body.items.length).toBe(mineBefore + 1);
+    expect(mine[0].data.count).toBe('2');
+    expect(mine[0].data.customerIds.split(',').sort()).toEqual([ids['100246'], ids['100248']].sort());
+    expect(mine[0].title).toEqual({ bn: 'নতুন কাস্টমারের দায়িত্ব', en: 'New customers assigned' });
+    expect(mine[0].body.bn).toBe('আপনাকে ২ জন কাস্টমারের দায়িত্ব দেওয়া হয়েছে');
+    expect(JSON.stringify(mine[0])).not.toMatch(/\+?8801|01[3-9]\d{8}/); // no phone numbers
+    expect(push.sent.some((m) => m.message.type === 'customer.assigned')).toBe(true);
+    expect(push.sent.some((m) => m.message.type === 'sync' && m.message.data.reason === 'assignment')).toBe(true);
+    // the admin who did it is not told
+    expect(((await bm.get('/notifications')).body.items as { type: string }[]).some((i) => i.type === 'customer.assigned')).toBe(false);
   });
 
   it('a customer moving into an area via ERP sync picks up the area holder', async () => {

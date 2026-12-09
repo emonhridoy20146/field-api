@@ -285,6 +285,7 @@ Rules:
 | FR-ASG-003 | Bulk assign (select many on table or draw on map). | active | P1 | W A | E |
 | FR-ASG-004 | Assignment history per customer and per staff (effective from/to). Since 1.11.0 the customer timeline lists direct assignments (started/ended, by whom). | active | P1 | A W | I |
 | FR-ASG-005 | Unassigned-customers report and warning on dashboard. | active | P1 | A W | I |
+| FR-ASG-006 **[ADDED 2026-12-09]** | When an admin assigns customers to a staff member (single, area or bulk) the staff member gets one `customer.assigned` notification with the count and the first 20 customer ids, plus a sync nudge so the phone pulls now (contract 1.78.0). Not sent to the admin, nor for handovers (own notification) or an ERP-placed customer. | active | P1 | A M | I D |
 | FR-HO-001 | Handover: from-staff, to-staff, scope (areas and/or customers), reason, effective date; status `pending_acceptance → accepted | rejected | cancelled | expired (72 h)`. | active | P1 | A W M | U I E |
 | FR-HO-002 | Receiver accepts/rejects in app (push notification). Until acceptance the original assignee keeps the customers. | active | P1 | A M | I D |
 | FR-HO-003 | After acceptance notes, promises, visits and tags remain visible to the new assignee; open promises transfer; audit + history kept. | active | P1 | A W M | I E |

@@ -7,6 +7,7 @@ import { notify, syncNudge, trackingWake } from './service.js';
 type P = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const t = (bn: string, en: string): I18n => ({ bn, en });
+const toBnDigits = (n: number) => String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]!);
 
 interface Rule {
   event: string;
@@ -383,7 +384,7 @@ const RULES: Rule[] = [
   },
 ];
 
-export const CONSUMED_EVENTS = [...new Set([...RULES.map((r) => r.event), 'customer.erp_changed', 'location.tracking_wake'])];
+export const CONSUMED_EVENTS = [...new Set([...RULES.map((r) => r.event), 'assignment.changed', 'customer.erp_changed', 'location.tracking_wake'])];
 
 export function subscribe(): void {
   for (const r of RULES)
@@ -393,6 +394,29 @@ export function subscribe(): void {
       const to = (await r.to(p)).filter((id) => id && (r.keepActor || id !== str(p.requestedBy)));
       await notify({ userIds: to, type: r.type, title: r.title(p), body: r.body(p), ...(r.data ? { data: r.data(p) } : {}) });
     });
+  // 1.78.0 (FR-ASG-006): an admin gave customers to staff → ONE notification per staff member (not per customer) and
+  // a sync nudge so the phone pulls now. Not the admin themself, not the previous assignee, no phones or balances.
+  ctx().bus.on('assignment.changed', async (payload) => {
+    const p = payload as P;
+    if (p.silent) return;
+    const by = str(p.byUserId);
+    const perStaff = new Map<string, string[]>();
+    for (const c of Array.isArray(p.changes) ? (p.changes as P[]) : []) {
+      const to = str(c.assigneeId);
+      if (to && to !== by) perStaff.set(to, [...(perStaff.get(to) ?? []), str(c.customerId)]);
+    }
+    for (const [userId, ids] of perStaff) {
+      const n = ids.length;
+      await notify({
+        userIds: [userId],
+        type: 'customer.assigned',
+        title: t('নতুন কাস্টমারের দায়িত্ব', 'New customers assigned'),
+        body: t(`আপনাকে ${toBnDigits(n)} জন কাস্টমারের দায়িত্ব দেওয়া হয়েছে`, n === 1 ? 'You were given 1 customer' : `You were given ${n} customers`),
+        data: { count: String(n), customerIds: ids.slice(0, 20).join(',') },
+      });
+      await syncNudge({ customerId: ids[0]!, assigneeId: userId, fanoutBranchId: null, reason: 'assignment' });
+    }
+  });
   // 1.58.0 (FR-LOC-017, ADR-076): an open tracking incident → wake the staff member's location service (data-only).
   ctx().bus.on('location.tracking_wake', async (p) => void (await trackingWake(str(p.userId), { incidentId: str(p.incidentId), kind: str(p.kind) })));
   // 1.56.0 (ADR-074): the ERP pushed a change to a customer → phones holding it pull now (data-only push).
