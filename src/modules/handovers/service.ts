@@ -158,7 +158,7 @@ async function apply(h: Lean, by: string) {
     return t;
   });
   if (!done) return;
-  await recomputeBranch(h.branchId);
+  await recomputeBranch(h.branchId, undefined, { silent: true });
   const ids = await affectedCustomers(h.branchId, h.toUserId, h.areaIds, h.customerIds);
   await ctx().bus.emit('handover.accepted', { handoverId: id, branchId: h.branchId, fromUserId: h.fromUserId, toUserId: h.toUserId, customerIds: ids });
 }
@@ -231,7 +231,7 @@ export async function tick(): Promise<{ expired: number; applied: number; revert
       return true;
     });
     if (!ok) continue;
-    await recomputeBranch(h.branchId);
+    await recomputeBranch(h.branchId, undefined, { silent: true });
     await ctx().bus.emit('handover.reverted', { handoverId: id, branchId: h.branchId, fromUserId: h.fromUserId, toUserId: h.toUserId });
     out.reverted++;
   }

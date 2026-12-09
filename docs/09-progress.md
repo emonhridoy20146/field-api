@@ -40,6 +40,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | Admin hub counts `GET /admin/summary`; ETag/304 on dashboard, attendance days and reports; `Server-Timing` (contract 1.63.0) | FR-DSH-004, NFR-PERF-005 | ✅ API; staff-app: ☐ |
 | Staff activity per day/month with drill-down (`GET /reports/staff-activity`, `/items`; ERP `/performance` gateway, cached with `erpFetchedAt`) (contract 1.62.0) | FR-REP-012 | ✅ API; staff-app + admin-web: ☐ |
 | Assignments, areas, bulk assign | FR-ASG-* | ✅ API |
+| Staff notified on new assignment (`customer.assigned` + sync nudge, 2026-12-09, contract 1.78.0) | FR-ASG-006 | ✅ API |
 | Handovers incl. temporary cover | FR-HO-001..006 | ✅ API |
 | Collections offline + idempotency + receipt blocks + ERP posting + conflicts | FR-COL-001..011, 013 | ✅ API |
 | Cash on hand, limits, deposits, closing | FR-CASH-* | ✅ API |

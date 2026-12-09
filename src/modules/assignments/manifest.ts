@@ -23,6 +23,7 @@ export const manifest: ModuleManifest = {
     { key: 'assignment.view', description: { en: 'View assignments and areas', bn: 'এলাকা ও দায়িত্ব দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
     { key: 'assignment.manage', description: { en: 'Assign customers/areas, edit areas', bn: 'গ্রাহক/এলাকা দায়িত্ব দেওয়া' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
   ],
+  notificationTypes: [{ type: 'customer.assigned' }],
   routes: assignmentRoutes,
   events: { emits: ['assignment.changed'], consumes: ['customer.placed'] },
   migrations: [
@@ -40,6 +41,6 @@ export const manifest: ModuleManifest = {
     registerTimelineSource(customerTimeline);
     registerListEnricher(async (ids) => new Map([...(await areaNamesFor(ids))].map(([k, v]) => [k, { areaName: v }])));
     // A new or moved customer may fall into (or out of) an area: recompute just that customer.
-    ctx().bus.on('customer.placed', async (p) => void (p.branchId ? await recomputeBranch(p.branchId as string, [p.customerId as string]) : 0));
+    ctx().bus.on('customer.placed', async (p) => void (p.branchId ? await recomputeBranch(p.branchId as string, [p.customerId as string], { silent: true }) : 0));
   },
 };
