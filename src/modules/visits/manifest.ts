@@ -11,7 +11,7 @@ export const manifest: ModuleManifest = {
   version: '1.0.0',
   description: 'Customer visits: check-in/out with GPS, outcome, photos (FR-VIS-001..004)',
   featureFlag: { key: 'module.visits', default: false, description: 'Visits', owner: 'field-api' },
-  dependsOn: ['settings', 'users', 'customers'],
+  dependsOn: ['settings', 'users', 'customers', 'attendance', 'rbac', 'flags'],
   permissions: [
     { key: 'visit.record', description: { en: 'Check in / out at a customer', bn: 'গ্রাহকের কাছে ভিজিট রেকর্ড' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true } },
     { key: 'visit.view', description: { en: 'View visits in scope', bn: 'ভিজিট দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
