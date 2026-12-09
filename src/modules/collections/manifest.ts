@@ -14,7 +14,7 @@ export const manifest: ModuleManifest = {
   version: '1.0.0',
   description: 'Field collections: idempotent record, ERP posting via outbox, conflicts, void, resolve (FR-COL-*)',
   featureFlag: { key: 'module.collections', default: false, description: 'Field collections', owner: 'field-api' },
-  dependsOn: ['audit', 'settings', 'branches', 'users', 'customers', 'erp-gateway', 'handovers'],
+  dependsOn: ['audit', 'settings', 'branches', 'users', 'customers', 'erp-gateway', 'handovers', 'devices'],
   // 1.61.0 (FR-AUD-005): every audit action this module records, with what admins read.
   auditActions: [
     { action: 'collection.received', entity: 'collection', group: 'money', label: { en: 'Collection received', bn: 'কালেকশন গ্রহণ' } },

@@ -4,7 +4,7 @@ import { as, createTestApp, seedBasics, type Seeded, type TestApp } from '../hel
 import { expectConforms } from '../helpers/openapi.js';
 import { setSystem } from '../../src/modules/settings/index.js';
 
-// FR-ATT-019 (1.79.0): the staff app lists every date of the month; GET /attendance/me/month names the dates still
+// FR-ATT-019 (1.80.0): the staff app lists every date of the month; GET /attendance/me/month names the dates still
 // to come with the kind of day each will be.
 let t: TestApp;
 let s: Seeded;

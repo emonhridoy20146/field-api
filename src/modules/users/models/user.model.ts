@@ -16,6 +16,8 @@ const userSchema = new Schema(
     shiftId: { type: String, default: null },
     cashLimitPoisha: { type: Number, default: null },
     active: { type: Boolean, default: true },
+    /** 1.79.0 (ADR-082): when the account was deactivated (last 20), to flag money recorded offline meanwhile. */
+    inactivePeriods: { type: [{ _id: false, from: Date, to: { type: Date, default: null } }], default: undefined },
     locale: { type: String, enum: ['bn', 'en'], default: 'bn' },
     digits: { type: String, enum: ['bn', 'latin'], default: 'bn' },
     privacyNoticeAcceptedVersion: { type: String, default: null },

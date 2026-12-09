@@ -15,7 +15,8 @@ import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getSetting } from '../settings/index.js';
 import { getBranch } from '../branches/index.js';
-import { getUser, getUsers } from '../users/index.js';
+import { getUser, getUsers, userInactiveAt } from '../users/index.js';
+import { deviceRevokedAt } from '../devices/index.js';
 import { getCustomerRef, getCustomerRefs, type MonthCollectionRef, type TimelineItem } from '../customers/index.js';
 import { refreshCustomer, type ErpPayment, type PostPaymentJob, type PostPaymentResult } from '../erp-gateway/index.js';
 import {
@@ -24,6 +25,7 @@ import {
   choosePlan,
   computeFlags,
   CONFLICT_TEXT,
+  DISABLED_CONFLICT,
   DEFAULT_TXN_PATTERNS,
   METHODS,
   normalizeTxnRef,
@@ -239,6 +241,12 @@ export async function record(user: AuthUser, idempotencyKey: string, input: Coll
     collectorIsAssignee: customer.assigneeId === user.id || user.role !== 'field_staff',
   });
 
+  // 1.79.0 (ADR-082): recorded while the account was deactivated or this phone was removed (offline, before the phone
+  // heard; it can only arrive after a re-activation). Never dropped (ADR-018): stored as a conflict for a manager,
+  // so it reaches the ERP only after someone with collection.resolve accepts it.
+  const disabled = (await userInactiveAt(user.id, recordedAt)) ? 'account' : meta.deviceId && (await deviceRevokedAt(user.id, meta.deviceId, recordedAt)) ? 'device' : null;
+  const held = disabled ? { code: DISABLED_CONFLICT, message: CONFLICT_TEXT[DISABLED_CONFLICT]!, erpResponse: { disabled }, raisedAt: now } : null;
+
   try {
     const doc = await withTransaction(async (session) => {
       const [c] = await CollectionModel.create(
@@ -269,9 +277,10 @@ export async function record(user: AuthUser, idempotencyKey: string, input: Coll
             geoUnavailableReason: geo ? null : (input.geoUnavailableReason ?? 'no_fix'),
             visitClientId: input.visitClientId ?? null,
             photoMediaId: input.photoMediaId ?? null,
-            status: 'received',
-            statusHistory: [{ status: 'received', at: now, by: user.id }],
+            status: held ? 'conflict' : 'received',
+            statusHistory: [{ status: 'received', at: now, by: user.id }, ...(held ? [{ status: 'conflict', at: now, by: 'system' }] : [])],
             erp: { key: idempotencyKey, attempts: 0 },
+            conflict: held,
             flags,
           },
         ],
@@ -293,9 +302,11 @@ export async function record(user: AuthUser, idempotencyKey: string, input: Coll
         },
         session,
       );
+      if (held) await audit.record({ actor: null, action: 'collection.conflict', entity: 'collection', entityId: lean._id.toHexString(), branchId: customer.branchId, after: { code: DISABLED_CONFLICT, disabled }, money: true }, session);
       return lean;
     });
     await ctx().bus.emit('collection.received', { collectionId: doc._id.toHexString(), branchId: doc.branchId, collectorId: user.id, customerId: doc.customerId, amountPoisha: doc.amountPoisha, method: doc.method, flags });
+    if (held) await ctx().bus.emit('collection.conflict', { collectionId: doc._id.toHexString(), branchId: doc.branchId, collectorId: user.id, code: DISABLED_CONFLICT, amountPoisha: doc.amountPoisha });
     return { statusCode: 201, replayed: false, body: await withCash(await viewOne(doc), user.id) };
   } catch (e) {
     if (!isDuplicateKey(e)) throw e;
@@ -493,10 +504,13 @@ export const resolveSchema = z.object({
 export async function resolve(user: AuthUser, id: string, requestKey: string, input: z.infer<typeof resolveSchema>, meta: RequestMeta) {
   const c = await load(user, id);
   // Replay of the same resolve request: the key is already the collection's ERP key.
-  if (c.resolution && c.erp?.key === requestKey) return viewOne(c);
+  if (c.resolution && (c.erp?.key === requestKey || c.resolution.requestKey === requestKey)) return viewOne(c);
   if (!RESOLVABLE.includes(c.status)) throw new AppError('INVALID_STATE', { reason: 'NOT_IN_CONFLICT', status: c.status });
   const now = ctx().clock.now();
-  const resolution = { action: input.action, by: user.id, at: now, reason: input.reason, proofMediaId: input.proofMediaId ?? null, targetPlanId: input.erpPlanId ?? null };
+  const resolution = { action: input.action, by: user.id, at: now, reason: input.reason, proofMediaId: input.proofMediaId ?? null, targetPlanId: input.erpPlanId ?? null, requestKey };
+  // 1.79.0 (ADR-082): held because it was recorded while the account or phone was disabled; the ERP never saw it, so
+  // accepting it keeps the client's own key and follows the normal path (posted when deposited, ADR-049).
+  const neverSent = c.conflict?.code === DISABLED_CONFLICT && !c.erp?.paymentId && !(c.erp?.attempts > 0);
   const collector = await getUser(c.collectorId);
   if (input.action === 'post_as_advance') throw businessRule('ADVANCE_NOT_SUPPORTED'); // ERP E-20 default: no advances
   if (input.action === 'refund' && !input.proofMediaId) throw businessRule('PROOF_REQUIRED');
@@ -508,7 +522,14 @@ export async function resolve(user: AuthUser, id: string, requestKey: string, in
     let to: Status;
     if (input.action === 'refund') to = 'resolved_refund';
     else if (input.action === 'void') to = 'resolved_voided';
-    else {
+    else if (neverSent) {
+      to = 'received';
+      set.erpPlanId = input.action === 'post_to_plan' ? input.erpPlanId! : c.erpPlanId;
+      set['erp.lastError'] = null;
+      set.conflict = null;
+      if (c.deposit?.id)
+        await enqueue(OUTBOX, jobFor({ ...c, erpPlanId: set.erpPlanId }, collector?.erpEmployeeId ?? null, c.erp.key, collector ? collector.name.en || collector.name.bn : null) as unknown as Record<string, unknown>, session);
+    } else {
       to = 'received';
       const planId = input.action === 'post_to_plan' ? input.erpPlanId! : c.erpPlanId;
       // retry_post keeps the original key when the original was never answered by ERP (posting_failed);

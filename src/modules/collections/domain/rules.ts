@@ -138,7 +138,14 @@ export const CASH_COUNTED_STATUSES: Status[] = [
 export const VOIDABLE: Status[] = ['received', 'posting_failed'];
 export const RESOLVABLE: Status[] = ['conflict', 'posting_failed'];
 
+/** 1.79.0 (ADR-082): recorded while the collector's account was deactivated or the phone removed; held for a manager. */
+export const DISABLED_CONFLICT = 'RECORDED_WHILE_DISABLED';
+
 export const CONFLICT_TEXT: Record<string, { en: string; bn: string }> = {
+  RECORDED_WHILE_DISABLED: {
+    en: 'Recorded while the account or phone was disabled; a manager must check it',
+    bn: 'অ্যাকাউন্ট বা ফোন নিষ্ক্রিয় থাকার সময় নেওয়া; ম্যানেজার যাচাই করবেন',
+  },
   PLAN_SETTLED: { en: 'Plan already settled in ERP', bn: 'কিস্তি আগেই পরিশোধিত' },
   AMOUNT_EXCEEDS_OUTSTANDING: { en: 'Amount is more than the outstanding balance', bn: 'টাকার পরিমাণ বাকির চেয়ে বেশি' },
   PLAN_NOT_FOUND: { en: 'Plan not found in ERP', bn: 'ইআরপিতে কিস্তি পাওয়া যায়নি' },

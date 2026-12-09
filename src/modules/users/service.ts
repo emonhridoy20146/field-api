@@ -312,7 +312,12 @@ export async function setActive(actor: AuthUser, id: string, active: boolean, re
   if (!active && u.id === actor.id) throw businessRule('CANNOT_DEACTIVATE_SELF');
   if (!active && u.role === 'super_admin' && (await activeSuperAdmins(id)) === 0) throw businessRule('LAST_SUPER_ADMIN');
   if (!active && !reason) throw businessRule('REASON_REQUIRED');
+  const now = ctx().clock.now();
   await UserModel.updateOne({ _id: id }, { $set: { active }, $inc: { version: 1 } });
+  // 1.79.0 (ADR-082): the deactivated span, so a collection recorded in it (offline, before the phone heard) is held
+  // for a manager when it arrives after a re-activation. Only on a real change.
+  if (!active && u.active) await UserModel.updateOne({ _id: id }, { $push: { inactivePeriods: { $each: [{ from: now, to: null }], $slice: -20 } } });
+  if (active && !u.active) await UserModel.updateOne({ _id: id, inactivePeriods: { $elemMatch: { to: null } } }, { $set: { 'inactivePeriods.$.to': now } });
   await audit.record({ actor, action: active ? 'user.activated' : 'user.deactivated', entity: 'user', entityId: id, branchId: u.branchIds[0] ?? null, before: { active: u.active }, after: { active }, reason, meta });
   await ctx().bus.emit(active ? 'user.activated' : 'user.deactivated', { userId: id, branchIds: u.branchIds, actorId: actor.id });
   return { id, active };
@@ -347,6 +352,12 @@ export async function changeOwnPassword(userId: string, current: string, next: s
 
 export async function markLogin(userId: string): Promise<void> {
   await UserModel.updateOne({ _id: userId }, { $set: { lastLoginAt: ctx().clock.now() } });
+}
+
+/** 1.79.0 (ADR-082): was this account deactivated at `at`? */
+export async function userInactiveAt(userId: string, at: Date): Promise<boolean> {
+  if (!isOid(userId)) return false;
+  return !!(await UserModel.exists({ _id: userId, inactivePeriods: { $elemMatch: { from: { $lte: at }, $or: [{ to: null }, { to: { $gt: at } }] } } }));
 }
 
 /** Port for the core auth hook: fresh user state on every request (deactivation is immediate). */

@@ -584,7 +584,7 @@ export async function summary(user: AuthUser, q: { branchId?: string | undefined
 /**
  * 1.55.0 (FR-ATT-015): the caller's own days and summary of a month for the staff app. Someone exempt from attendance
  * (FR-ATT-014) has no days and no summary.
- * 1.79.0 (FR-ATT-019): also `today` (the server's Dhaka business date) and `upcoming`, the dates of the month after
+ * 1.80.0 (FR-ATT-019): also `today` (the server's Dhaka business date) and `upcoming`, the dates of the month after
  * today with the kind of day each will be (working, weekly off, holiday, approved leave), so the app lists the whole
  * month. Exempt: none.
  */
