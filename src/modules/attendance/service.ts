@@ -11,6 +11,7 @@ import { getSetting, isHoliday, resolveShift, type ShiftView } from '../settings
 import { branchCodesOf, getUser, getUsers, listByRole, type UserView } from '../users/index.js';
 import { effectivePermissions } from '../rbac/index.js';
 import { attendanceRequired } from './domain/required.js';
+import { datesOf, upcomingRange } from './domain/month.js';
 import { isUploadedBy, markMediaDeleted, removeDeletedMediaFiles, type RemovalBatch } from '../media/index.js';
 import { autoCloseAt, deriveDay, dutyIntervals, dutyStateAt, type DayEvent, type DayKind, type DutyIntervals, type EventType } from './domain/day.js';
 import { DEFAULT_LATE_RULES, monthLate, type LateKind, type LateRules } from './domain/late.js';
@@ -583,6 +584,9 @@ export async function summary(user: AuthUser, q: { branchId?: string | undefined
 /**
  * 1.55.0 (FR-ATT-015): the caller's own days and summary of a month for the staff app. Someone exempt from attendance
  * (FR-ATT-014) has no days and no summary.
+ * 1.79.0 (FR-ATT-019): also `today` (the server's Dhaka business date) and `upcoming`, the dates of the month after
+ * today with the kind of day each will be (working, weekly off, holiday, approved leave), so the app lists the whole
+ * month. Exempt: none.
  */
 export async function myMonth(user: Pick<AuthUser, 'id'>, month: string) {
   const { from, to } = monthRange(month);
@@ -590,9 +594,13 @@ export async function myMonth(user: Pick<AuthUser, 'id'>, month: string) {
   if (!u) throw notFound('user');
   const rules = await lateRules();
   const [me] = await withoutExempt([u]);
-  if (!me || from > today()) return { month, days: [], summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
+  const now = today();
+  const ahead = me ? upcomingRange(from, to, now) : null;
+  const kinds = ahead ? (await dayKindsOf([{ id: u.id, shiftId: u.shiftId, branchId: u.branchIds[0] ?? null }], ahead.from, ahead.to)).get(u.id) : undefined;
+  const upcoming = datesOf(ahead).map((businessDate) => ({ businessDate, kind: kinds?.get(businessDate) ?? 'working' }));
+  if (!me || from > now) return { month, today: now, days: [], upcoming, summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
   const mine = await daysOf([me], from, to);
-  return { month, days: mine, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
+  return { month, today: now, days: mine, upcoming, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
 }
 
 /**
