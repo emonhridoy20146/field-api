@@ -1,11 +1,15 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.79.0
+  version: 1.80.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.80.0 (additive; FR-ATT-019, owner request 2026-12-09): GET /attendance/me/month also returns `today` (the server's
+    Asia/Dhaka business date) and `upcoming`, the dates of the month after today (a future month: all of them) with
+    `kind` working | weekly_off | holiday | leave (approved), so the staff app lists every date of the month. Exempt
+    users get no upcoming dates.
     1.79.0 (additive; FR-AUTH-011, ADR-082, owner question 2026-12-09): deactivated accounts and removed phones. Every
     authenticated request checks, without cache, that the session is live, the user active and (app) the phone still on
     the account. A token issued before a deactivation or a phone removal (POST /users/{id}/deactivate,
@@ -2630,6 +2634,8 @@ paths:
         to today; a future month has no days) and their month summary with the late counters, so the staff app shows
         "2 small lates, 1 more makes an absent day" and the half days. A user exempt from attendance (FR-ATT-014) gets
         no days and `summary` null. Bad `month` → 400.
+        1.80.0 (FR-ATT-019): `today` and `upcoming` (the dates after today with the kind of day they will be; an exempt user
+        gets none). Past dates and today stay in `days`.
       parameters: [ { name: month, in: query, required: true, schema: { type: string, example: 2026-11 } } ]
       responses:
         '200':
@@ -2638,10 +2644,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [month, days, summary, rules]
+                required: [month, today, days, upcoming, summary, rules]
                 properties:
                   month: { type: string }
+                  today: { type: string, format: date, description: 'Added in 1.80.0 (FR-ATT-019). The server''s Asia/Dhaka business date: `days` end here, `upcoming` starts the day after.' }
                   days: { type: array, items: { $ref: '#/components/schemas/AttendanceDay' } }
+                  upcoming:
+                    type: array
+                    description: 'Added in 1.80.0 (FR-ATT-019). The dates of the month after `today`, oldest first, with the kind of day each will be from the shift''s weekly off days, holidays and approved leave (as for an attendance day). Empty for a past month and for a user exempt from attendance.'
+                    items:
+                      type: object
+                      required: [businessDate, kind]
+                      properties:
+                        businessDate: { type: string, format: date }
+                        kind: { type: string, enum: [working, weekly_off, holiday, leave] }
                   summary: { oneOf: [ { $ref: '#/components/schemas/AttendanceSummaryRow' }, { type: 'null' } ] }
                   rules:
                     type: object

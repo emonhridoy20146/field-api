@@ -692,6 +692,12 @@ The month (`GET /attendance/summary?month=2026-11`, one item; the staff app read
 ```
 `lateAbsences` (older clients) = floor(`lateDeductionDays`). The counters start again on the 1st (Dhaka); the 4th small late does not carry over.
 
+The whole month in the staff app (1.80.0, FR-ATT-019). On 9 December (Dhaka) `GET /attendance/me/month?month=2026-12` also returns the server's business date and the dates still to come, with the kind of day each will be (Fridays off, 16 December a holiday, approved leave on the 22nd):
+```json
+{ "month": "2026-12", "today": "2026-12-09", "days": [ { "businessDate": "2026-12-01", … }, …, { "businessDate": "2026-12-09", "status": "on_duty", … } ], "upcoming": [ { "businessDate": "2026-12-10", "kind": "working" }, { "businessDate": "2026-12-11", "kind": "weekly_off" }, …, { "businessDate": "2026-12-16", "kind": "holiday" }, …, { "businessDate": "2026-12-22", "kind": "leave" }, …, { "businessDate": "2026-12-31", "kind": "working" } ], "summary": { … }, "rules": { … } }
+```
+At 18:00 UTC (Dhaka midnight) `today` becomes 2026-12-10 and that date moves from `upcoming` to `days`. A past month has `upcoming: []`; a future month has `days: []` and every date in `upcoming`.
+
 A staff member taps "পড়েছি" on a notice while offline; on the next sync:
 ```json
 { "mutationId": "01936f2a-…", "entity": "broadcast_ack", "op": "create", "payload": { "broadcastId": "6770…", "at": "2026-11-17T04:05:00Z" } }
