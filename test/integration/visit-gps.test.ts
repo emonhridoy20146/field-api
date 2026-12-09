@@ -132,7 +132,7 @@ describe('visit location (FR-VIS-007)', () => {
     expect(push.body.results[0].result).toBe('applied');
     const items: { entity: string; data?: { clientId?: string } }[] = [];
     for (let cursor: string | null = ''; cursor !== null; ) {
-      const page = await fs.get(`/sync/bootstrap?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      const page: { status: number; body: { items: typeof items; nextCursor: string | null } } = await fs.get(`/sync/bootstrap?limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
       expect(page.status).toBe(200);
       items.push(...page.body.items);
       cursor = page.body.nextCursor;
