@@ -25,7 +25,7 @@ jobs:
       - name: Call /api/cron
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          CRON_URL: https://howlader-apps-api.vercel.app/api/cron
+          CRON_URL: https://field-api-one.vercel.app/api/cron
         run: |
           if [ -z "$CRON_SECRET" ]; then
             echo "::notice::CRON_SECRET repository secret is not set; skipping (README: Automatic ERP sync)"
