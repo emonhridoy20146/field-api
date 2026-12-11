@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — the scheduled worker call follows the new live address (owner 2026-12-11; no code or contract change)
+- `.github/workflows/cron.yml` calls `https://field-api-one.vercel.app/api/cron` (the old `howlader-apps-api.vercel.app` deployment is disabled, so the 5-minute schedule reached nothing and the delta sync, outbox and daily jobs waited for an admin page). README owner steps updated to the same address.
 ### Added — where a visit was recorded (contract 1.81.0, FR-VIS-007)
 - `Visit` (POST /visits, GET /visits, sync `visit`) adds `customerPin {lat,lng}|null` — the customer pin `distanceToPinM` was measured to, stored with the visit from now on (older visits: the current pin) — and `geo.fixAt` (when the phone took the fix). `geoUnavailableReason` is returned when `geo` is null.
 - Duty hours (CLAUDE.md §2.12, ADR-083): a visit point taken outside duty hours (by `geo.fixAt`, else `checkInAt`; a break counts as off duty unless `location.trackDuringBreak`) is not stored; the visit is kept with `geo: null`, `geoUnavailableReason: off_duty` and flag `off_duty` (instead of `no_location`). People without duty hours (attendance exempt, or `module.attendance` off) keep their point.
