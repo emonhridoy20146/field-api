@@ -70,7 +70,9 @@ export const manifest: ModuleManifest = {
     emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed', 'customer.address_request.created', 'customer.address_request.decided'],
     consumes: ['erp.customer.synced', 'erp.reconcile.completed', 'user.updated', 'settings.changed'],
   },
-  jobs: [{ name: 'customers.recompute-derived', schedule: '5 0 * * *', handler: async () => void (await recomputeAllDerived()) }],
+  // Every 10 minutes (owner report 2026-12-12, FR-CUS-026): a missed 00:05 slot no longer leaves yesterday's status
+  // all day; a run with nothing left to do is one indexed query.
+  jobs: [{ name: 'customers.recompute-derived', schedule: '*/10 * * * *', heavy: true, handler: async (o) => void (await recomputeAllDerived(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {})) }],
   // 1.65.0 (FR-CUS-025): the office decides staff requests to change a customer's second address; the requester is told.
   inboxTypes: [{ type: 'customer.address_request', severity: 'low', label: { en: 'Second address to approve', bn: 'দ্বিতীয় ঠিকানা অনুমোদন' } }],
   notificationTypes: [{ type: 'customer.address_request.decided' }],
@@ -80,6 +82,8 @@ export const manifest: ModuleManifest = {
   ],
   syncMutations,
   migrations: [
+    // FR-CUS-026: the 10-minute recompute looks for documents not yet derived for today.
+    indexMigration('20261212-0001-customers-derived-computed-for', [{ collection: 'erp_customers', key: { 'derived.computedFor': 1 } }]),
     indexMigration('20261115-0001-customers-indexes', [
       { collection: 'erp_customers', key: { erpCustomerId: 1 }, options: { unique: true } },
       { collection: 'erp_customers', key: { branchId: 1, 'derived.overdue': 1, 'derived.daysOverdue': -1 } },
