@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — MF attendance dedupe migration type error
+- Migration `20261204-0005-mf-attendance-indexes` now deduplicates auto-close rows before creating the unique `clientId` index (fixes E11000 on production where the cron inserted duplicates without the index). Removed invalid `as unknown[]` type assertion that broke `pnpm typecheck`.
+
 ### Changed — the scheduled worker call follows the new live address (owner 2026-12-11; no code or contract change)
 - `.github/workflows/cron.yml` calls `https://field-api-one.vercel.app/api/cron` (the old `howlader-apps-api.vercel.app` deployment is disabled, so the 5-minute schedule reached nothing and the delta sync, outbox and daily jobs waited for an admin page). README owner steps updated to the same address.
 ### Added — where a visit was recorded (contract 1.81.0, FR-VIS-007)
