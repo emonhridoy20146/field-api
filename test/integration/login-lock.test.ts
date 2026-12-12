@@ -121,3 +121,21 @@ describe('IP lock: still stops guessing across accounts, but not known devices (
     expect((await client(t.app).post('/auth/login', { phone: s.fs1.phone, client: 'app' })).status).toBe(400);
   });
 });
+
+describe('account lock: one account however the phone is written (FR-AUTH-005)', () => {
+  it('counts 017…, 88017…, +88017… and dashed spellings as the same account', async () => {
+    t.clock.advance(16 * 60_000);
+    const local = s.fsB.phone.replace(/^\+?88/, ''); // 017XXXXXXXX
+    const spellings = [local, `88${local}`, `+88${local}`, `${local.slice(0, 5)}-${local.slice(5)}`, `+88 ${local.slice(0, 3)} ${local.slice(3)}`];
+    for (const phone of spellings) {
+      const r = await loginFrom('192.0.2.44', { phone, password: 'wrong-pass', client: 'app' }, { 'x-device-id': 'dev-fsB-x' });
+      expect(r.statusCode).toBe(401);
+    }
+    // a sixth spelling with the right password: locked, like the plain one
+    for (const phone of [`0${local.slice(1, 4)}-${local.slice(4, 7)}-${local.slice(7)}`, local]) {
+      const r = await loginFrom('192.0.2.44', { phone, password: PASSWORD, client: 'app' }, { 'x-device-id': 'dev-fsB-x' });
+      expect(r.statusCode).toBe(423);
+      expect(r.json().details.scope).toBe('account');
+    }
+  });
+});

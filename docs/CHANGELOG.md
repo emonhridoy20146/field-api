@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Security — the account lock could be walked around by writing the phone differently (FR-AUTH-005; no contract change)
+- The lock key of a login was built from the phone as typed (spaces removed), while the user lookup also accepts `88…`, `+88…` and dashes anywhere. Each spelling of the same number had its own five attempts, so the 5-failures-in-15-minutes lock did not limit password guessing on one account. The key is now the normalised number (`+8801…`); usernames as before. Locks counted under an old spelling run out by themselves (15 minutes).
+- Tests: `test/integration/login-lock.test.ts` (five spellings, then locked for a sixth and for the plain one).
 ### Fixed — attendance around Dhaka midnight: open days not auto-closed, absences not reported, HR month in UTC (FR-ATT-003, FR-ATT-005, FR-HR-002; no contract change)
 - Auto-close (FR-ATT-005): `attendance.auto-close` only took days with `closed: false`, but any recompute after Dhaka midnight (the 00:15 finalize, a dashboard read) sets `closed: true` on a day that is still open. Such a day never got its system work-out: no `attendance.auto_closed` (no notice, no ERP push), and its duty and overtime minutes grew every time the day was read. Always for a shift ending after 21:15; for the default 09:00–21:00 shift whenever the 00:00 run came late. The job now takes open days of the last two dates whatever `closed` says (older days are left as they are).
 - Absent notice (FR-ATT-003): `attendance.finalize` raised `attendance.absent` only when the status stored before was not `absent`; a no-show is `absent` from shift end and every read stores it, so a manager looking at the dashboard in the evening silenced the night's notice. It is now claimed once per day on the day itself (`attendance_days.absentNotifiedAt`, no migration).
