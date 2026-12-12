@@ -22,10 +22,18 @@ export type OutboxHandler = (payload: Record<string, unknown>, attempt: number) 
 
 export type OutboxGiveUp = (payload: Record<string, unknown>, error: string) => Promise<void>;
 const handlers = new Map<string, { run: OutboxHandler; onGiveUp?: OutboxGiveUp }>();
+/** Types whose due items are dispatched before any other (money to the ERP). */
+const priorityTypes = new Set<string>();
 
-/** onGiveUp runs when an item ends in `failed` (fatal result or 24 h of retries). */
-export function registerOutboxHandler(type: string, run: OutboxHandler, onGiveUp?: OutboxGiveUp): void {
+/**
+ * onGiveUp runs when an item ends in `failed` (fatal result or 24 h of retries). `priority`: due items of this type
+ * go first. A serverless cron call has only seconds for the outbox, and one queue ordered by time let a backlog of
+ * photo copies or ERP refreshes hold payments back.
+ */
+export function registerOutboxHandler(type: string, run: OutboxHandler, onGiveUp?: OutboxGiveUp, opts: { priority?: boolean } = {}): void {
   handlers.set(type, onGiveUp ? { run, onGiveUp } : { run });
+  if (opts.priority) priorityTypes.add(type);
+  else priorityTypes.delete(type);
 }
 
 export async function enqueue(type: string, payload: Record<string, unknown>, session?: ClientSession): Promise<string> {
@@ -51,16 +59,19 @@ export async function dispatchOutbox(limit = 50): Promise<DispatchStats> {
   const stats: DispatchStats = { done: 0, retried: 0, failed: 0 };
   for (let i = 0; i < limit; i++) {
     const now = ctx().clock.now();
-    const item = await OutboxModel.findOneAndUpdate(
-      {
-        status: { $in: ['pending', 'processing'] },
-        paused: false,
-        nextAttemptAt: { $lte: now },
-        $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }],
-      },
-      { $set: { status: 'processing', lockedUntil: new Date(now.getTime() + 60_000) }, $inc: { attempts: 1 } },
-      { sort: { nextAttemptAt: 1 }, new: true },
-    );
+    const claim = (only: Record<string, unknown>) =>
+      OutboxModel.findOneAndUpdate(
+        {
+          ...only,
+          status: { $in: ['pending', 'processing'] },
+          paused: false,
+          nextAttemptAt: { $lte: now },
+          $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }],
+        },
+        { $set: { status: 'processing', lockedUntil: new Date(now.getTime() + 60_000) }, $inc: { attempts: 1 } },
+        { sort: { nextAttemptAt: 1 }, new: true },
+      );
+    const item = (priorityTypes.size ? await claim({ type: { $in: [...priorityTypes] } }) : null) ?? (await claim({}));
     if (!item) break;
     const handler = handlers.get(item.type);
     let res: OutboxResult;

@@ -83,7 +83,7 @@ export const manifest: ModuleManifest = {
     { name: 'erp.nightly-reconcile', schedule: '0 2 * * *', heavy: true, handler: async () => void (await reconcile()) },
   ],
   init() {
-    registerOutboxHandler('erp.post_payment', handlePostPayment, onPostPaymentGaveUp);
+    registerOutboxHandler('erp.post_payment', handlePostPayment, onPostPaymentGaveUp, { priority: true });
     registerOutboxHandler(OUTBOX_REFRESH, handleRefreshCustomer);
     registerOutboxHandler(OUTBOX_SYNC, handleSyncRequest);
   },
