@@ -245,14 +245,32 @@ export async function getExport(user: AuthUser, id: string, origin?: string) {
   return { id, status: e.status as string, ...(e.status === 'ready' && e.storageKey ? { downloadUrl: await storage().presignGet(e.storageKey, origin) } : {}) };
 }
 
+/** An export `running` this long was cut with its function (stopped at 60 s): nobody is building it any more. */
+const RUNNING_STALE_MS = 5 * 60_000;
+/** Started this many times without finishing → failed, so one export that cannot be built does not block the rest. */
+const MAX_EXPORT_ATTEMPTS = 3;
+/** A new export is only started with this much of the call's time left. */
+const MIN_EXPORT_BUDGET_MS = 12_000;
+
 /**
  * Worker job: build queued exports one at a time, with the requester's current scope and permissions
  * (someone deactivated or moved since asking gets nothing).
+ *
+ * `budgetMs` (a serverless cron call): no export is started with less than MIN_EXPORT_BUDGET_MS left. An export whose
+ * run was cut stayed `running` for ever (the admin's page polled it without end); it is queued again after
+ * RUNNING_STALE_MS, and failed after MAX_EXPORT_ATTEMPTS starts.
  */
-export async function processExports(max = 5): Promise<number> {
+export async function processExports(max = 5, budgetMs?: number): Promise<number> {
+  const started = performance.now();
+  const stale = new Date(now().getTime() - RUNNING_STALE_MS);
+  // Rows from before `startedAt` existed have none: judged by when they were asked for.
+  const cut = { status: 'running', $or: [{ startedAt: { $lt: stale } }, { startedAt: null, createdAt: { $lt: stale } }] };
+  await ExportModel.updateMany({ ...cut, attempts: { $gte: MAX_EXPORT_ATTEMPTS } }, { $set: { status: 'failed', error: 'could not be built in time', finishedAt: now() } });
+  await ExportModel.updateMany(cut, { $set: { status: 'queued' } });
   let done = 0;
   for (; done < max; done++) {
-    const e = (await ExportModel.findOneAndUpdate({ status: 'queued' }, { $set: { status: 'running' } }, { sort: { createdAt: 1 }, new: true }).lean()) as LeanDoc | null;
+    if (budgetMs !== undefined && done > 0 && budgetMs - (performance.now() - started) < MIN_EXPORT_BUDGET_MS) break;
+    const e = (await ExportModel.findOneAndUpdate({ status: 'queued' }, { $set: { status: 'running', startedAt: now() }, $inc: { attempts: 1 } }, { sort: { createdAt: 1 }, new: true }).lean()) as LeanDoc | null;
     if (!e) break;
     const id = e._id.toHexString();
     try {

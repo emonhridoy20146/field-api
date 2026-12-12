@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid, type LeanDoc } from '../../core/db/index.js';
-import { businessDate } from '../../core/time/index.js';
+import { addDays, businessDate, dhakaParts } from '../../core/time/index.js';
 import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import { flagsFor } from '../flags/index.js';
 import { getUsers, listByRole } from '../users/index.js';
@@ -158,8 +158,17 @@ export async function branchTrends(user: AuthUser, q: z.infer<typeof trendsQuery
   return { from: q.from, to: q.to, granularity: g, collection: [...rows.values()], overdue };
 }
 
+/**
+ * The business date a nightly snapshot run belongs to: the job is scheduled late in the evening, so a run that
+ * starts (or is started again) just after Dhaka midnight still closes the day before, not the new one.
+ */
+export function snapshotDate(at: Date): string {
+  const date = businessDate(at);
+  return dhakaParts(at).hour < 12 ? addDays(date, -1) : date;
+}
+
 /** Nightly: freeze today's overdue picture per branch. Re-running replaces the day's row. */
-export async function snapshotOverdue(date = today()): Promise<number> {
+export async function snapshotOverdue(date = snapshotDate(ctx().clock.now())): Promise<number> {
   const branches = await listBranches();
   for (const b of branches) {
     const live = await liveOverdue({ branchId: b.id });

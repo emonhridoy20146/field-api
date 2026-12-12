@@ -26,9 +26,12 @@ export const manifest: ModuleManifest = {
     { key: 'reports.dataQualityMaxBranchKm', label: { en: 'Pin far from branch', bn: 'শাখা থেকে দূরের পিন' }, help: { en: 'A customer pin farther than this from the branch is reported.', bn: 'শাখা থেকে এর বেশি দূরের কাস্টমার পিন রিপোর্টে আসে।' }, group: 'reports', unit: 'km', min: 0, type: 'number', default: 30, branchOverridable: true, description: 'FR-CUS-009 a customer pin farther than this from the branch is reported as far_from_branch' },
   ],
   jobs: [
-    // 23:50 Dhaka: the day's closing overdue picture, before the ERP reconcile changes tomorrow's.
-    { name: 'reports.overdue-snapshot', schedule: '50 23 * * *', catchUpMin: 9, handler: async () => void (await snapshotOverdue()) },
-    { name: 'reports.exports', schedule: '* * * * *', catchUpMin: 5, handler: async () => void (await processExports()) },
+    // The day's closing overdue picture, before midnight changes every status. 23:30 with the half hour to midnight as
+    // its window: the cron calls come every 5 minutes or later, and the 9 minutes after 23:50 it had were missed on
+    // a late night, leaving a hole in the overdue history that cannot be rebuilt.
+    { name: 'reports.overdue-snapshot', schedule: '30 23 * * *', catchUpMin: 29, handler: async () => void (await snapshotOverdue()) },
+    // Heavy: after the quick jobs, with what is left of the call's time.
+    { name: 'reports.exports', schedule: '* * * * *', catchUpMin: 5, heavy: true, handler: async (o) => void (await processExports(5, o?.budgetMs)) },
   ],
   migrations: [
     indexMigration('20261116-0001-reports-indexes', [
