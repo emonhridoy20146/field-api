@@ -141,3 +141,25 @@ describe('device binding (FR-AUTH-007)', () => {
     expect(rows.filter((d) => d.status === 'active').map((d) => d.deviceId)).toEqual(['fs2-phone-B']);
   });
 });
+
+describe('push token registration never binds a phone (FR-AUTH-007)', () => {
+  it('a bound user in a web session cannot make a second phone active by registering a push token for it', async () => {
+    // fsB has one approved phone
+    expect((await appLogin(s.fsB.phone, 'fsB-phone-1')).statusCode).toBe(200);
+    // the same person signs in as a browser (no device) and names another phone
+    const web = await t.app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'accept-language': 'en' }, payload: { phone: s.fsB.phone, password: PASSWORD, client: 'web' } });
+    expect(web.statusCode).toBe(200);
+    const c = client(t.app, web.json().accessToken);
+    expect((await c.post('/devices/push-token', { deviceId: 'fsB-phone-2', fcmToken: 'p'.repeat(40) })).status).toBe(204);
+    const devices = (await import('../../src/core/db/index.js')).db().collection('devices');
+    expect(await devices.countDocuments({ deviceId: 'fsB-phone-2' })).toBe(0);
+    // so the second phone still needs a manager
+    const second = await appLogin(s.fsB.phone, 'fsB-phone-2');
+    expect(second.statusCode).toBe(403);
+    expect(second.json().code).toBe('DEVICE_NOT_APPROVED');
+    // the approved phone still registers its own token
+    const own = client(t.app, (await appLogin(s.fsB.phone, 'fsB-phone-1')).json().accessToken, { 'x-device-id': 'fsB-phone-1' });
+    expect((await own.post('/devices/push-token', { deviceId: 'fsB-phone-1', fcmToken: 'q'.repeat(40) })).status).toBe(204);
+    expect((await devices.findOne({ deviceId: 'fsB-phone-1' }))?.fcmToken).toBe('q'.repeat(40));
+  });
+});
