@@ -4,7 +4,7 @@ import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import type { I18n, SettingDef } from '../../core/module/types.js';
 import { SETTING_GROUPS, formatSettingValue, humanizeCode } from '../../core/module/catalog.js';
 import { hasAllBranches, type AuthUser } from '../../core/security/types.js';
-import { isOid } from '../../core/db/index.js';
+import { isOid, withTransaction } from '../../core/db/index.js';
 import { weekday } from '../../core/time/index.js';
 import * as audit from '../audit/index.js';
 import type { RequestMeta } from '../../core/http/router.js';
@@ -157,31 +157,27 @@ export async function update(
 ): Promise<Record<string, unknown>> {
   const scope = input.branchId ? 'branch' : 'global';
   const out: Record<string, unknown> = {};
+  // Every change is checked before anything is written, and all of them are saved with their audit entries in one
+  // transaction: a request with one bad key used to save the keys before it and then answer 400, leaving the admin
+  // told "failed" with part of it applied.
+  const checked: { key: string; value: unknown; before: unknown }[] = [];
   for (const [key, raw] of Object.entries(input.changes)) {
     const d = definitions().find((x) => x.key === key);
     if (!d) throw new AppError('VALIDATION_FAILED', { fields: [{ path: key, message: 'Unknown setting' }] });
     if (scope === 'branch' && !d.branchOverridable) throw businessRule('SETTING_NOT_BRANCH_OVERRIDABLE', { key });
-    const value = validateValue(d, raw);
-    const before = await getSetting(key, input.branchId);
-    await SettingModel.updateOne(
-      { key, scope, branchId: input.branchId ?? null },
-      { $set: { value, updatedBy: user.id, updatedAt: ctx().clock.now() } },
-      { upsert: true },
-    );
-    await audit.record({
-      actor: user,
-      action: 'settings.changed',
-      entity: 'setting',
-      entityId: key,
-      branchId: input.branchId ?? null,
-      before: { value: before },
-      after: { value },
-      reason: input.reason,
-      meta,
-    });
-    out[key] = value;
+    checked.push({ key, value: validateValue(d, raw), before: await getSetting(key, input.branchId) });
   }
-  clearSettingsCache();
+  try {
+    await withTransaction(async (session) => {
+      for (const c of checked) {
+        await SettingModel.updateOne({ key: c.key, scope, branchId: input.branchId ?? null }, { $set: { value: c.value, updatedBy: user.id, updatedAt: ctx().clock.now() } }, { upsert: true, session });
+        await audit.record({ actor: user, action: 'settings.changed', entity: 'setting', entityId: c.key, branchId: input.branchId ?? null, before: { value: c.before }, after: { value: c.value }, reason: input.reason, meta }, session);
+      }
+    });
+  } finally {
+    clearSettingsCache();
+  }
+  for (const c of checked) out[c.key] = c.value;
   await ctx().bus.emit('settings.changed', { keys: Object.keys(out), branchId: input.branchId ?? null });
   return out;
 }

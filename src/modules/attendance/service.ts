@@ -1079,9 +1079,11 @@ export async function decideLeave(actor: AuthUser, id: string, input: { decision
   if (l.userId === actor.id) throw businessRule('CANNOT_DECIDE_OWN_LEAVE');
   if (input.decision === 'reject' && (input.reason ?? '').trim().length < 5) throw businessRule('REASON_REQUIRED');
   const status = input.decision === 'approve' ? 'approved' : 'rejected';
-  const r = await LeaveModel.updateOne({ _id: id, status: 'pending' }, { $set: { status, decidedBy: actor.id, decidedAt: ctx().clock.now(), decisionReason: input.reason ?? null } });
-  if (r.modifiedCount !== 1) throw new AppError('INVALID_STATE', { reason: 'ALREADY_DECIDED' });
-  await audit.record({ actor, action: `leave.${status}`, entity: 'leave_request', entityId: id, branchId: l.branchId, after: { from: l.from, to: l.to }, reason: input.reason ?? null, meta });
+  await withTransaction(async (session) => {
+    const r = await LeaveModel.updateOne({ _id: id, status: 'pending' }, { $set: { status, decidedBy: actor.id, decidedAt: ctx().clock.now(), decisionReason: input.reason ?? null } }, { session });
+    if (r.modifiedCount !== 1) throw new AppError('INVALID_STATE', { reason: 'ALREADY_DECIDED' });
+    await audit.record({ actor, action: `leave.${status}`, entity: 'leave_request', entityId: id, branchId: l.branchId, after: { from: l.from, to: l.to }, reason: input.reason ?? null, meta }, session);
+  });
   // Approved leave changes already-derived days in the range (absence logic).
   if (status === 'approved') {
     const u = await getUser(l.userId);

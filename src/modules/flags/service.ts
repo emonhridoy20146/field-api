@@ -1,6 +1,7 @@
 import { Schema, model } from 'mongoose';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
+import { withTransaction } from '../../core/db/index.js';
 import { hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
@@ -113,8 +114,10 @@ export async function setFlag(
     defaultEnabled: input.defaultEnabled ?? before.defaultEnabled,
     branchOverrides: input.branchOverrides ?? before.branchOverrides,
   };
-  await FlagModel.updateOne({ _id: key }, { $set: { ...next, updatedBy: user.id, updatedAt: ctx().clock.now() } }, { upsert: true });
-  await audit.record({ actor: user, action: 'flag.changed', entity: 'feature_flag', entityId: key, before, after: next, reason: input.reason, meta });
+  await withTransaction(async (session) => {
+    await FlagModel.updateOne({ _id: key }, { $set: { ...next, updatedBy: user.id, updatedAt: ctx().clock.now() } }, { upsert: true, session });
+    await audit.record({ actor: user, action: 'flag.changed', entity: 'feature_flag', entityId: key, before, after: next, reason: input.reason, meta }, session);
+  });
   clearFlagCache();
   await ctx().bus.emit('flag.changed', { key });
   return { key, ...next };
