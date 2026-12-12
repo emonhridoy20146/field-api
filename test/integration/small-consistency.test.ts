@@ -1,18 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { as, createTestApp, handIn, seedBasics, type Seeded, type TestApp } from '../helpers/app.js';
+import { as, createTestApp, handIn, seedBasics, type TestApp } from '../helpers/app.js';
 import { deltaSync, reconcile } from '../../src/modules/erp-gateway/index.js';
 import { getByErpId } from '../../src/modules/customers/index.js';
 import { setSystem } from '../../src/modules/settings/index.js';
 import { ChangeModel, feedBounds } from '../../src/core/changefeed/index.js';
 
 let t: TestApp;
-let s: Seeded;
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
   t = await createTestApp();
-  s = await seedBasics(t, { flagsOn: true });
+  await seedBasics(t, { flagsOn: true });
   await deltaSync();
   for (const e of ['100245', '100246', '100247']) ids[e] = (await getByErpId(e))!.id;
   await setSystem('cash.limitPoisha', 100_000);
