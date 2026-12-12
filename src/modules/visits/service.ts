@@ -12,6 +12,7 @@ import { attendanceRequired, dutyStateAt, dutyWindows } from '../attendance/inde
 import { effectivePermissions } from '../rbac/index.js';
 import { isEnabledForUser } from '../flags/index.js';
 import { getUsers } from '../users/index.js';
+import { isUploadedBy } from '../media/index.js';
 import { getCustomerRef, getCustomerRefs, type ActivityPerson, type TimelineItem } from '../customers/index.js';
 import { VisitModel } from './models/visit.model.js';
 
@@ -175,6 +176,29 @@ export async function checkout(user: AuthUser, id: string, input: { checkOutAt: 
   if (at < v.checkInAt) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'checkOutAt', message: 'before check-in' }] });
   if (v.checkOutAt) return named(v); // idempotent
   await VisitModel.updateOne({ _id: id }, { $set: { checkOutAt: at, ...(input.outcome ? { outcome: input.outcome } : {}) } });
+  await recordChange({ entity: 'visit', entityId: id, userIds: [user.id, ...((v.coWork?.participantIds ?? []) as string[])], branchId: v.branchId, fanoutBranchId: v.branchId });
+  return named((await VisitModel.findById(id).lean()) as Lean);
+}
+
+export const photoLinkSchema = z.object({ photoMediaIds: z.array(z.string().min(1).max(64)).min(1).max(5) });
+
+/**
+ * 1.83.0 (FR-VIS-003): link photos to the caller's own visit once their upload has finished (the visit never waits
+ * for its photos). Adds the ids that are not there yet, so a replay changes nothing; a visit holds 5 photos at most.
+ * Each photo must be an upload of the same person. Someone else's visit, or an unknown one, is 404.
+ */
+export async function addPhotos(user: AuthUser, id: string, input: z.infer<typeof photoLinkSchema>) {
+  if (!isOid(id)) throw notFound('visit');
+  const v = (await VisitModel.findOne({ _id: id, userId: user.id }).lean()) as Lean | null;
+  if (!v) throw notFound('visit');
+  const have = new Set((v.photoMediaIds ?? []) as string[]);
+  const add = [...new Set(input.photoMediaIds)].filter((m) => !have.has(m));
+  if (!add.length) return named(v);
+  if (have.size + add.length > 5) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'photoMediaIds', message: 'a visit holds at most 5 photos' }] });
+  for (const m of add) if (!(await isUploadedBy(m, user.id))) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'photoMediaIds', message: 'not a photo you uploaded' }] });
+  // Guarded on the size it was read with, so two links at once cannot pass the limit together.
+  const r = await VisitModel.updateOne({ _id: id, userId: user.id, photoMediaIds: { $size: have.size } }, { $addToSet: { photoMediaIds: { $each: add } } });
+  if (r.modifiedCount !== 1) return addPhotos(user, id, input);
   await recordChange({ entity: 'visit', entityId: id, userIds: [user.id, ...((v.coWork?.participantIds ?? []) as string[])], branchId: v.branchId, fanoutBranchId: v.branchId });
   return named((await VisitModel.findById(id).lean()) as Lean);
 }
