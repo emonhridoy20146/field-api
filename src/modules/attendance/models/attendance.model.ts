@@ -52,6 +52,8 @@ const daySchema = new Schema(
     autoClosed: { type: Boolean, default: false },
     corrected: { type: Boolean, default: false },
     closed: { type: Boolean, default: false },
+    /** When the nightly finalize told the office about this absent day (once per day). */
+    absentNotifiedAt: { type: Date, default: null },
     flags: { type: [String], default: [] },
     shift: { type: { start: String, end: String, _id: false }, default: null },
     // FR-ATT-017 (1.60.0): counts as a present day (work-in, or an admin's present / half-day override); absent on days

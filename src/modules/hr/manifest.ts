@@ -1,6 +1,7 @@
 import type { ModuleManifest } from '../../core/module/types.js';
 import type { AuthUser } from '../../core/security/types.js';
 import { ctx } from '../../core/context/index.js';
+import { businessDate } from '../../core/time/index.js';
 import { registerOutboxHandler } from '../../core/events/outbox.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { registerErpEventHandler } from '../erp-gateway/index.js';
@@ -67,7 +68,7 @@ export const manifest: ModuleManifest = {
       entity: 'hr_schedule',
       load: async (ids, user) => {
         const out = new Map<string, Record<string, unknown>>();
-        if (ids.includes(user.id)) out.set(user.id, { id: user.id, ...(await s.mySchedule(user, ctx().clock.now().toISOString().slice(0, 7))) });
+        if (ids.includes(user.id)) out.set(user.id, { id: user.id, ...(await s.mySchedule(user, businessDate(ctx().clock.now()).slice(0, 7))) });
         return out;
       },
     },

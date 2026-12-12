@@ -908,7 +908,13 @@ export async function overrideLog(actor: AuthUser, q: z.infer<typeof overridesQu
 /** FR-ATT-005: close days still open 3 h after shift end with a system work-out at that time. */
 export async function autoClose(): Promise<number> {
   const now = ctx().clock.now();
-  const open = await AttendanceDayModel.find({ state: { $in: ['on_duty', 'on_break'] }, closed: false }).lean();
+  // `closed` only says the date is over (any recompute after Dhaka midnight sets it: the 00:15 finalize, a dashboard
+  // read), not that the day has its work-out. Selecting `closed: false` alone lost every open day that was recomputed
+  // after midnight before its close time (always, for a shift ending after 21:15): no system work-out, no
+  // `attendance.auto_closed`, and duty and overtime minutes that grew with every later read. Days of the last two
+  // dates are taken whatever `closed` says; older ones are left as they are (no surprise events for old months).
+  const recent = addDays(today(), -2);
+  const open = await AttendanceDayModel.find({ state: { $in: ['on_duty', 'on_break'] }, autoClosed: { $ne: true }, $or: [{ closed: false }, { closed: true, businessDate: { $gte: recent } }] }).lean();
   let n = 0;
   for (const d of open) {
     const u = await getUser(d.userId);
@@ -969,9 +975,12 @@ export async function finalize(date = addDays(today(), -1)): Promise<number> {
   const staff = await withoutExempt(await listByRole(['field_staff']));
   let absent = 0;
   for (const s of staff) {
-    const before = await AttendanceDayModel.findOne({ userId: s.id, businessDate: date }).lean();
     const d = await recompute(s, date);
-    if (d.status === 'absent' && before?.status !== 'absent') {
+    if (d.status !== 'absent') continue;
+    // Once per absent day, claimed on the day itself. Comparing with the status stored before missed every absence
+    // that any read had already stored (a no-show is `absent` from shift end, and the dashboard stores what it reads).
+    const claim = await AttendanceDayModel.updateOne({ userId: s.id, businessDate: date, absentNotifiedAt: null }, { $set: { absentNotifiedAt: ctx().clock.now() } });
+    if (claim.modifiedCount === 1) {
       absent++;
       await ctx().bus.emit('attendance.absent', { userId: s.id, branchId: s.branchIds[0] ?? null, businessDate: date });
     }
