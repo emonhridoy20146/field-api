@@ -272,6 +272,11 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
       return doc!.toObject() as Lean;
     });
     await ctx().bus.emit('cash.deposit.submitted', { depositId: d._id.toHexString(), branchId, userId: user.id, amountPoisha: d.amountPoisha, collections: ids.length });
+    // The deposit took the person back under the limit: the office's "cash over limit" item closes by itself. It
+    // used to close on `cash.deposit.verified`, which no longer exists since deposits are final (1.35.0), so the
+    // item stayed open after everything was handed in.
+    if (stateOf(pos.onHandPoisha, pos.limitPoisha) === 'exceeded' && stateOf(pos.onHandPoisha - input.amountPoisha, pos.limitPoisha) !== 'exceeded')
+      await ctx().bus.emit('cash.limit_cleared', { userId: user.id, branchId });
     return { statusCode: 201, body: view(d), entityId: d._id.toHexString() };
   });
 }

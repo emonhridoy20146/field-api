@@ -379,11 +379,18 @@ export async function upsertFromErp(c: ErpCustomer, fetchedAt: Date, opts: { nud
 
 /** Reconcile: customers not returned by ERP for a branch are marked missing (never deleted). */
 export async function markMissing(erpBranchId: string, seen: string[]): Promise<number> {
-  const r = await CustomerModel.updateMany(
-    { erpBranchId, erpCustomerId: { $nin: seen }, erpStatus: { $ne: 'missing' } },
-    { $set: { erpStatus: 'missing' } },
-  );
-  return r.modifiedCount;
+  // One by one with a feed entry: a customer the ERP no longer has must reach the phones too. `updateMany` changed
+  // the status without a feed entry or a version, so phones kept showing the customer as active until something
+  // else about them changed (nothing does, once the ERP has dropped them).
+  const rows = (await CustomerModel.find({ erpBranchId, erpCustomerId: { $nin: seen }, erpStatus: { $ne: 'missing' } }).select({ _id: 1, branchId: 1, 'fos.assigneeId': 1 }).lean()) as Doc[];
+  let n = 0;
+  for (const c of rows) {
+    const r = await CustomerModel.updateOne({ _id: c._id, erpStatus: { $ne: 'missing' } }, { $set: { erpStatus: 'missing' }, $inc: { version: 1 } });
+    if (r.modifiedCount !== 1) continue;
+    await recordChange(await customerFeed(c._id.toHexString(), c.branchId, [c.fos?.assigneeId]));
+    n++;
+  }
+  return n;
 }
 
 /**
@@ -2070,8 +2077,10 @@ export async function decideProposal(
   if (p.status !== 'pending') throw new AppError('INVALID_STATE', { reason: 'ALREADY_DECIDED' });
   if (input.decision === 'reject' && !input.reason) throw businessRule('REASON_REQUIRED');
   const now = ctx().clock.now();
-  await LocationProposalModel.updateOne(
-    { _id: id },
+  // Claimed on `pending`: two managers deciding at once (or a double tap) both passed the check above, so a pin could
+  // be applied and its proposal end `rejected`, with the staff member told both.
+  const claim = await LocationProposalModel.updateOne(
+    { _id: id, status: 'pending' },
     {
       $set: {
         status: input.decision === 'approve' ? 'approved' : 'rejected',
@@ -2081,6 +2090,7 @@ export async function decideProposal(
       },
     },
   );
+  if (claim.modifiedCount !== 1) throw new AppError('INVALID_STATE', { reason: 'ALREADY_DECIDED' });
   await recordChange({ entity: 'location_proposal', entityId: id, userIds: p.proposedBy ? [p.proposedBy] : [], branchId: p.branchId ?? null, fanoutBranchId: p.branchId ?? null });
   if (input.decision === 'approve') {
     const { before } = await applyPin(p.customerId, p.point as { type: 'Point'; coordinates: number[] }, { approvedBy: user.id, approvedAt: now, proposalId: id });
