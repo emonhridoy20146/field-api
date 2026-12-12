@@ -1,5 +1,6 @@
 import { ctx } from '../../core/context/index.js';
 import { outboxCounts, setOutboxPaused, type OutboxResult } from '../../core/events/outbox.js';
+import { businessDate } from '../../core/time/index.js';
 import { getSetting } from '../settings/index.js';
 import { LaravelErpClient } from './client/laravel-client.js';
 import { MockErpClient } from './client/mock-client.js';
@@ -215,43 +216,108 @@ export async function deltaSync(
   return { customers: total, branches: branches.length, partial, skipped, failedBranches };
 }
 
+const RECONCILE_ID = 'reconcile';
+
+/** Where an unfinished reconcile stands (`erp_sync_state` `reconcile`.resume); `finishedFor` = the Dhaka date of the last full run. */
+interface ReconcileState {
+  finishedFor?: string;
+  /** ERP branches already finished (or failed) in this run. */
+  doneBranches?: string[];
+  /** The branch being read, the cursor of its current page and the customers of the branch seen so far. */
+  branch?: string | null;
+  cursor?: string | null;
+  seen?: string[];
+  unknownSkipped?: boolean;
+  total?: number;
+}
+
 /**
  * Nightly full reconcile: catches missed deltas and marks ERP-missing customers (never deletes).
  * 1.44.0: one branch failing no longer stops the others; a row the mapper could not read still counts as seen (it
  * is in the ERP), and when such a row has no id the branch marks nobody missing.
+ *
+ * `budgetMs` (a serverless cron call, ADR-034): the run stops there, remembers the branch, page and customers seen,
+ * and the next call goes on. Before, the job had no budget: with thousands of customers it could not finish inside
+ * the 60 s a function gets, was stopped every night at the same place and never reached "missing" or the later
+ * branches, so a missed delta was never caught. Returns the customers handled by this call; `partial` on the state.
  */
-export async function reconcile(): Promise<number> {
+export async function reconcile(opts: { budgetMs?: number } = {}): Promise<number> {
+  const startedAtMs = ctx().clock.now().getTime();
+  const overBudget = () => opts.budgetMs !== undefined && ctx().clock.now().getTime() - startedAtMs >= opts.budgetMs;
   const branches = await erpClient().listBranches();
   const scope = await customerScope();
-  let total = 0;
+  const saved = ((await ErpSyncStateModel.findById(RECONCILE_ID).lean())?.resume ?? null) as ReconcileState | null;
+  // A finished run (or none) starts over; an unfinished one goes on where it stopped.
+  const st: ReconcileState = saved && !saved.finishedFor && saved.doneBranches ? saved : { doneBranches: [], total: 0 };
+  const save = () => ErpSyncStateModel.updateOne({ _id: RECONCILE_ID }, { $set: { resume: st } }, { upsert: true });
+  let handled = 0;
+  let partial = false;
   for (const b of branches) {
+    if (st.doneBranches!.includes(b.erpBranchId)) continue;
+    if (handled > 0 && overBudget()) {
+      partial = true;
+      break;
+    }
     try {
-      const seen: string[] = [];
-      let unknownSkipped = false;
-      let cursor: string | null = null;
-      do {
+      const resumed = st.branch === b.erpBranchId;
+      const seen = new Set<string>(resumed ? (st.seen ?? []) : []);
+      let unknownSkipped = resumed ? !!st.unknownSkipped : false;
+      let cursor: string | null = resumed ? (st.cursor ?? null) : null;
+      for (;;) {
         const page: CustomerPage = await erpClient().listCustomers({ erpBranchId: b.erpBranchId, cursor, pageSize: 200, scope });
+        let cut = false;
         for (const c of page.items) {
+          if (seen.has(c.erpCustomerId)) continue; // handled before the run was cut inside this page
+          // always make progress: a call handles at least one customer
+          if (handled > 0 && overBudget()) {
+            cut = true;
+            break;
+          }
           await publishCustomer(c, { reconcile: true });
-          seen.push(c.erpCustomerId);
+          seen.add(c.erpCustomerId);
+          handled += 1;
         }
-        if (page.skipped?.length) logSkipped(b.erpBranchId, page.skipped);
-        for (const sk of page.skipped ?? []) {
-          if (sk.erpCustomerId) seen.push(sk.erpCustomerId);
-          else unknownSkipped = true;
+        if (!cut) {
+          if (page.skipped?.length) logSkipped(b.erpBranchId, page.skipped);
+          for (const sk of page.skipped ?? []) {
+            if (sk.erpCustomerId) seen.add(sk.erpCustomerId);
+            else unknownSkipped = true;
+          }
+          cursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null;
         }
-        cursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : null;
-      } while (cursor);
-      total += seen.length;
-      if (!unknownSkipped)
-        await ctx().bus.emit('erp.reconcile.completed', { erpBranchId: b.erpBranchId, seenErpCustomerIds: seen });
+        if (cut || (cursor && overBudget())) {
+          Object.assign(st, { branch: b.erpBranchId, cursor, seen: [...seen], unknownSkipped });
+          partial = true;
+          break;
+        }
+        if (!cursor) break;
+      }
+      if (partial) break;
+      if (!unknownSkipped) await ctx().bus.emit('erp.reconcile.completed', { erpBranchId: b.erpBranchId, seenErpCustomerIds: [...seen] });
     } catch (e) {
       await markFailure(`customers:branch:${b.erpBranchId}`, e);
       ctx().logger.warn({ err: e, erpBranchId: b.erpBranchId }, 'erp reconcile failed for branch');
     }
+    st.doneBranches!.push(b.erpBranchId);
+    Object.assign(st, { branch: null, cursor: null, seen: [], unknownSkipped: false });
   }
-  await markSuccess('reconcile', null);
-  return total;
+  st.total = (st.total ?? 0) + handled;
+  if (partial) {
+    await save();
+    return handled;
+  }
+  await markSuccess(RECONCILE_ID, null, { resume: { finishedFor: businessDate(ctx().clock.now()), total: st.total } });
+  return handled;
+}
+
+/**
+ * The scheduled reconcile: every 5 minutes from 02:00 to 05:55 Dhaka, a part per call until the night's run is done
+ * (a long-running worker without a budget does it all in the first call). An unfinished run goes on the next night.
+ */
+export async function reconcileNightly(opts: { budgetMs?: number } = {}): Promise<void> {
+  const st = ((await ErpSyncStateModel.findById(RECONCILE_ID).lean())?.resume ?? null) as ReconcileState | null;
+  if (st?.finishedFor === businessDate(ctx().clock.now())) return;
+  await reconcile(opts);
 }
 
 /** ERP employees for linking FOS staff (users.erpEmployeeId). Read-through, nothing cached. */

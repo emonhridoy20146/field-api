@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { registerOutboxHandler } from '../../core/events/outbox.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { erpRoutes } from './routes.js';
-import { handlePostPayment, onPostPaymentGaveUp, reconcile } from './service.js';
+import { handlePostPayment, onPostPaymentGaveUp, reconcileNightly } from './service.js';
 import { OUTBOX_REFRESH, OUTBOX_SYNC, handleRefreshCustomer, handleSyncRequest, runDeltaSync } from './freshness.js';
 
 export const manifest: ModuleManifest = {
@@ -80,7 +80,9 @@ export const manifest: ModuleManifest = {
     // In a serverless cron call the run gets the call's time left (budgetMs) and resumes on the next call (1.17.0).
     // 1.56.0: reads the ERP change list first (when the ERP has one), then the delta sync in the time left.
     { name: 'erp.delta-sync', schedule: '*/2 * * * *', catchUpMin: 10, handler: async (o) => void (await runDeltaSync(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {})) },
-    { name: 'erp.nightly-reconcile', schedule: '0 2 * * *', heavy: true, handler: async () => void (await reconcile()) },
+    // Every 5 minutes from 02:00 to 05:55 Dhaka: a part per call inside the call's budget until the night's run is
+    // done, then nothing until the next night. One slot at 02:00 could not finish inside a 60 s function.
+    { name: 'erp.nightly-reconcile', schedule: '*/5 2-5 * * *', catchUpMin: 10, heavy: true, handler: async (o) => reconcileNightly(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {}) },
   ],
   init() {
     registerOutboxHandler('erp.post_payment', handlePostPayment, onPostPaymentGaveUp, { priority: true });
