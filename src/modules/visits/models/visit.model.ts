@@ -14,6 +14,7 @@ const visitSchema = new Schema(
     geo: { type: { point: { type: { type: String }, coordinates: [Number] }, accuracyM: Number, mock: Boolean, distanceToPinM: Number, fixAt: Date, pin: { type: { lat: Number, lng: Number, _id: false }, default: undefined }, _id: false }, default: null },
     geoUnavailableReason: { type: String, default: null },
     photoMediaIds: { type: [String], default: [] },
+    note: { type: String, default: null },
     source: { type: String, enum: ['manual', 'suggested'], default: 'manual' },
     flags: { type: [String], default: [] },
     // FR-CW-003: set only when colleagues took part; participantIds never contains the recorder.

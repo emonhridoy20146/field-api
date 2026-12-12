@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.83.0
+  version: 1.84.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -1105,7 +1105,7 @@ paths:
       operationId: listLocationProposals
       parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } } ]
       responses:
-        '200': { description: 'OK. Plain array, newest first, max 200 (declared in 1.4.0)', content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LocationProposal' } } } } }
+        '200': { description: 'OK. Plain array, newest first, max 200 (declared in 1.4.0). Since 1.84.0 the response header `X-Total-Count` is the number of proposals matching the filters (the array stays capped at 200).', headers: { X-Total-Count: { schema: { type: integer } } }, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LocationProposal' } } } } }
   /location-proposals/mine:
     get:
       tags: [customers]
@@ -1318,7 +1318,8 @@ paths:
         - { name: customerId, in: query, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date } }
         - { name: to, in: query, schema: { type: string, format: date } }
-        - { name: method, in: query, schema: { $ref: '#/components/schemas/PaymentMethod' } }
+        - { name: method, in: query, schema: { type: string }, description: 'One PaymentMethod, or since 1.84.0 several separated by commas (`bkash,nagad,rocket`). An unknown method is 400.' }
+        - { name: nonCash, in: query, schema: { type: string, enum: ['true', 'false'] }, description: 'Added in 1.84.0. `true` = every method but cash (ignored when `method` is given). `totals` follow the same filter.' }
         - { name: status, in: query, schema: { $ref: '#/components/schemas/CollectionStatus' } }
         - { name: flag, in: query, schema: { type: string } }
         - $ref: '#/components/parameters/Limit'
@@ -1999,6 +2000,15 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/VisitCreate' } } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Visit' } } } }
+  /visits/{id}:
+    get:
+      tags: [visits]
+      operationId: getVisit
+      description: 'Added in 1.84.0. One visit by id, in the read scope of the list (a shared link opens it whatever the page). Out of scope or unknown: 404.'
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Visit' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /visits/{id}/checkout:
     patch:
       tags: [visits]
@@ -2222,6 +2232,15 @@ paths:
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Promise' } } } }
         '422': { $ref: '#/components/responses/Problem' }
+  /promises/{id}:
+    get:
+      tags: [promises]
+      operationId: getPromise
+      description: 'Added in 1.84.0. One promise by id, in the read scope of the list. Out of scope or unknown: 404.'
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Promise' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
   /customers/{id}/promise-history:
     get:
       tags: [promises]
@@ -3108,7 +3127,7 @@ paths:
       tags: [inbox]
       operationId: listInbox
       description: '1.45.0: `from` / `to` (inclusive Asia/Dhaka business dates) narrow the items to those raised on those days; `counts` follow the same dates. Without them, unchanged.'
-      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { type: string, enum: [open, snoozed, resolved], default: open } }, { name: type, in: query, schema: { type: string } }, { $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
+      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { type: string, enum: [open, snoozed, resolved], default: open } }, { name: type, in: query, schema: { type: string } }, { name: severity, in: query, schema: { type: string }, description: 'Added in 1.84.0. One of low, medium, high, critical, or several separated by commas (`high,critical`). `counts` are not narrowed by it.' }, { $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/InboxItem' } }, counts: { type: object, additionalProperties: { type: integer } }, nextCursor: { type: [string, 'null'] } } } } } }
   /activity:
@@ -8857,6 +8876,7 @@ components:
     UserPage:
       type: object
       properties:
+        total: { type: integer, description: 'Added in 1.84.0. Users matching the filters in the scope of the caller, whatever the page.' }
         items: { type: array, items: { $ref: '#/components/schemas/User' } }
         nextCursor: { type: [string, 'null'] }
     Session:
@@ -9597,6 +9617,7 @@ components:
         geo: { oneOf: [ { $ref: '#/components/schemas/GeoFix' }, { type: 'null' } ], description: 'null when no GPS fix could be taken (1.2.0); send geoUnavailableReason' }
         geoUnavailableReason: { $ref: '#/components/schemas/VisitGeoUnavailableReason', description: 'Required in practice when geo is null. On responses (1.81.0) present only when geo is null' }
         photoMediaIds: { type: array, items: { type: string } }
+        note: { type: [string, 'null'], maxLength: 500, description: 'Added in 1.84.0. A short note on the visit; returned on Visit and VisitListItem (null when none, and for visits recorded before 1.84.0).' }
         source: { type: string, enum: [manual, suggested] }
         coWorkSessionId: { type: string, description: 'Set when the visit was made together with co-work partners (1.9.0). The server works out who took part.' }
     LatLngPoint:

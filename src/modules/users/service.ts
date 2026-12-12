@@ -123,11 +123,14 @@ export async function list(actor: AuthUser, q: { branchId?: string; role?: Role;
     const rx = new RegExp(q.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     filter.$or = [{ 'name.en': rx }, { 'name.bn': rx }, { phone: rx }, { employeeCode: rx }, { username: rx }];
   }
+  // 1.84.0: how many users match the filters in the caller's scope, whatever the page.
+  const total = await UserModel.countDocuments(filter);
   const c = decodeCursor<{ id: string }>(q.cursor);
   if (c && isOid(c.id)) filter._id = { $gt: c.id };
   const rows = await UserModel.find(filter).sort({ _id: 1 }).limit(q.limit + 1).lean();
   const page = rows.slice(0, q.limit);
   return {
+    total,
     items: page.map((u) => toView(u as unknown as Lean)),
     nextCursor: rows.length > q.limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null,
   };

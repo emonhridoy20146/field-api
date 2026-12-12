@@ -339,7 +339,13 @@ export const listSchema = z.object({
   customerId: z.string().max(64).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  method: z.enum(METHODS).optional(),
+  // 1.84.0: one method or several, comma separated; `nonCash=true` = every method but cash.
+  method: z
+    .string()
+    .max(120)
+    .refine((v) => v.split(',').every((m) => (METHODS as readonly string[]).includes(m)), { message: 'unknown payment method' })
+    .optional(),
+  nonCash: z.enum(['true', 'false']).optional(),
   status: z.enum(['received', 'posting', 'posted', 'conflict', 'posting_failed', 'resolved_posted', 'resolved_refund', 'resolved_voided', 'voided']).optional(),
   flag: z.string().max(40).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -351,7 +357,8 @@ function filterOf(user: AuthUser, q: Partial<z.infer<typeof listSchema>>) {
   if (q.collectorId && user.role !== 'field_staff') f.collectorId = q.collectorId;
   if (q.customerId) f.customerId = q.customerId;
   if (q.from || q.to) f.businessDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) };
-  if (q.method) f.method = q.method;
+  if (q.method) f.method = q.method.includes(',') ? { $in: q.method.split(',') } : q.method;
+  else if (q.nonCash === 'true') f.method = { $ne: 'cash' };
   if (q.status) f.status = q.status;
   if (q.flag) f.flags = q.flag;
   return f;
