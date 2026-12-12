@@ -135,6 +135,28 @@ export const CASH_COUNTED_STATUSES: Status[] = [
   'posting_failed',
   'resolved_posted',
 ];
+/**
+ * ONE rule for "this collection counts as money" (cash in hand, day and month totals, boards, targets, reports):
+ * its status is a counted one AND the ERP has not removed the payment since. A payment the office deletes in the ERP
+ * comes back from the ERP sync as reversed (`erp.reversed`); the collection keeps its status and its history (it is
+ * never dropped, ADR-018) but stops counting everywhere. Use this filter for every sum; never a status list alone.
+ */
+export const COUNTED_FILTER = { status: { $in: CASH_COUNTED_STATUSES }, 'erp.reversed': { $ne: true } } as const;
+/** Counted and in the ERP. */
+export const POSTED_COUNTED_FILTER = { status: { $in: POSTED_STATUSES }, 'erp.reversed': { $ne: true } } as const;
+
+export type NotCountedReason = 'withdrawn' | 'voided' | 'refunded' | 'reversed_in_erp';
+
+/** Why a collection does not count as money, or null when it counts. Same rule as COUNTED_FILTER. */
+export function notCountedReason(row: Record<string, unknown>): NotCountedReason | null {
+  const c = row as { status?: string; collectorId?: string; voided?: { by?: string; kind?: string } | null; erp?: { reversed?: boolean | null } | null };
+  if (c.status === 'voided') return (c.voided?.kind ?? (c.voided?.by && c.voided.by === c.collectorId ? 'withdrawn' : 'admin')) === 'withdrawn' ? 'withdrawn' : 'voided';
+  if (c.status === 'resolved_voided') return 'voided';
+  if (c.status === 'resolved_refund') return 'refunded';
+  if (c.erp?.reversed) return 'reversed_in_erp';
+  return null;
+}
+
 export const VOIDABLE: Status[] = ['received', 'posting_failed'];
 export const RESOLVABLE: Status[] = ['conflict', 'posting_failed'];
 

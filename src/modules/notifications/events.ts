@@ -124,6 +124,15 @@ const RULES: Rule[] = [
     data: (p) => ({ depositId: str(p.depositId), reason: str(p.reason) }),
   },
   {
+    // 1.82.0: the office removed the payment in the ERP after it was posted; the collector is told, with the receipt.
+    event: 'collection.reversed',
+    type: 'collection.reversed',
+    to: (p) => [str(p.collectorId)],
+    title: () => t('ERP থেকে পেমেন্ট বাদ দেওয়া হয়েছে', 'Payment removed in the ERP'),
+    body: (p) => t(`অফিস ERP থেকে আপনার ${formatBdt(Number(p.amountPoisha ?? 0), 'bn')} আদায় (রসিদ ${str(p.receiptNo)}) বাদ দিয়েছে। এটি আর হিসাবে ধরা হচ্ছে না।`, `The office removed your ${formatBdt(Number(p.amountPoisha ?? 0))} collection (receipt ${str(p.receiptNo)}) in the ERP. It no longer counts.`),
+    data: (p) => ({ collectionId: str(p.collectionId), receiptNo: str(p.receiptNo) }),
+  },
+  {
     // Only when somebody else voided it: the collector's own withdraw needs no message.
     event: 'collection.voided',
     type: 'collection.voided',

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.81.0
+  version: 1.82.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -9460,6 +9460,10 @@ components:
             previousAmountPoisha: { type: integer }
         flags: { type: array, items: { type: string, enum: [far_from_pin, mock_location, clock_skew, late_sync, duplicate_txn_ref, not_in_scope_at_record_time, no_location] } }
         distanceToPinM: { type: [integer, 'null'] }
+        counted: { type: boolean, description: 'Added in 1.82.0. THE rule for "this collection counts as money": false when it was withdrawn, voided, refunded, or the payment was removed in the ERP after posting (`erpReversed`). Cash in hand, deposits due, `totals` of GET /collections, dashboard, reports, boards and targets all count exactly the collections with `counted: true`. Clients must use this field, not a list of statuses.' }
+        notCountedReason: { type: [string, 'null'], enum: [withdrawn, voided, refunded, reversed_in_erp, null], description: 'Added in 1.82.0. Why `counted` is false (null when it counts): `withdrawn` (the collector deleted it before deposit), `voided` (the office voided it, or resolved a conflict as void), `refunded` (conflict resolved as refund), `reversed_in_erp` (the office removed the payment in the ERP after it was posted; `status` stays `posted` / `resolved_posted`). The record is never removed.' }
+        erpReversed: { type: boolean, description: 'Documented in 1.82.0 (sent since 1.0). Present and true when the ERP no longer has the payment (removed by the office after posting).' }
+        erpReversedAt: { type: [string, 'null'], description: 'Added in 1.82.0. When the ERP removed the payment (ERP time), present with `erpReversed`.' }
         depositId: { type: [string, 'null'], description: '1.35.0 (FR-CASH-010): the deposit that handed it in. Until then the collection is in the collector''s hand, is not in the ERP and may be edited or withdrawn; from then on it goes to the ERP and cannot be changed.' }
         depositedAt: { type: [string, 'null'], format: date-time, description: '1.35.0' }
         cashOnHand: { $ref: '#/components/schemas/CashPosition' }
@@ -9530,6 +9534,10 @@ components:
                   coveredPoisha: { type: integer, description: 'The part of this collection this deposit covered' }
                   method: { $ref: '#/components/schemas/PaymentMethod' }
                   erpReceiptNo: { type: [string, 'null'], description: '1.35.0: the ERP payment number once posted' }
+                  counted: { type: boolean, description: 'Added in 1.82.0 (lines of a `submitted` deposit). False when the collection was voided, refunded or removed in the ERP after the deposit; it stays on the deposit, marked.' }
+                  notCountedReason: { type: [string, 'null'], enum: [withdrawn, voided, refunded, reversed_in_erp, null], description: 'Added in 1.82.0, see Collection.notCountedReason.' }
+        notCountedPoisha: { type: integer, description: 'Added in 1.82.0 (`submitted` deposits). The amount this deposit handed in that no longer counts (its lines with `counted: false`). The deposit itself is unchanged: it records what was handed over.' }
+        notCountedCount: { type: integer, description: 'Added in 1.82.0. How many lines of this deposit no longer count.' }
         generatedAt: { type: string, format: date-time }
     DepositCreate:
       type: object
