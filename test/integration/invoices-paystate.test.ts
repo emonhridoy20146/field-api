@@ -184,6 +184,15 @@ describe('pin colour by payment state (FR-CUS-012)', () => {
     await recomputeAllDerived();
     expect(codes(await c.get('/customers?payState=missed_one'))).toEqual(['300002']);
   });
+
+  it('the recompute stops at its budget and the next call finishes (FR-CUS-026)', async () => {
+    await CustomerModel.updateMany({}, { $set: { 'derived.computedFor': '2000-01-01' } });
+    expect(await recomputeAllDerived({ budgetMs: 0 })).toBe(0);
+    expect(await CustomerModel.countDocuments({ 'derived.computedFor': '2000-01-01' })).toBeGreaterThan(0);
+    expect(await recomputeAllDerived({ budgetMs: 60_000 })).toBeGreaterThan(0);
+    expect(await CustomerModel.countDocuments({ 'derived.computedFor': '2000-01-01' })).toBe(0);
+    expect(await recomputeAllDerived()).toBe(0);
+  });
 });
 
 describe('invoice filters and viewer (FR-CUS-013)', () => {

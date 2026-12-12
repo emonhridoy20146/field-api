@@ -386,15 +386,23 @@ export async function markMissing(erpBranchId: string, seen: string[]): Promise<
   return r.modifiedCount;
 }
 
-/** Nightly (00:05 Dhaka): dates move even when data does not, so re-derive status for everyone. */
-export async function recomputeAllDerived(): Promise<number> {
+/**
+ * Dates move even when data does not, so re-derive status (due today, overdue, missed) for everyone whose status was
+ * worked out for an earlier day. Owner report 2026-12-12: run only at 00:05, a night without a cron call (or a run cut
+ * by the 60 s function limit) left yesterday's "due today" for the whole day. The job now runs every 10 minutes: it
+ * only touches documents not yet derived for today (usually none), and with `budgetMs` it stops in time and the next
+ * call finishes the rest.
+ */
+export async function recomputeAllDerived(opts: { budgetMs?: number } = {}): Promise<number> {
   const date = today();
+  const deadline = opts.budgetMs !== undefined ? performance.now() + opts.budgetMs : null;
   let n = 0;
   // Also documents derived before 1.14.0, which have no missedCount yet (ADR-035).
   const cursor = CustomerModel.find({ $or: [{ 'derived.computedFor': { $ne: date } }, { 'derived.missedCount': null }] })
     .lean()
     .cursor();
   for await (const c of cursor as AsyncIterable<Doc>) {
+    if (deadline !== null && performance.now() >= deadline) break;
     const prevBad = !!c.derived?.badSuggested;
     const derived = derivedFor(c.plans ?? [], date);
     await CustomerModel.updateOne({ _id: c._id }, { $set: { derived }, $inc: { version: 1 } });
