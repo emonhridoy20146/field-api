@@ -224,6 +224,9 @@ describe('manager views, corrections, leave (FR-ATT-004/006/008)', () => {
 describe('jobs (FR-ATT-005)', () => {
   it('auto-closes 3 h after shift end and finalizes absences across Dhaka midnight', async () => {
     t.clock.set('2026-11-15T14:59:00Z'); // 20:59 Dhaka
+    // The 14th (a corrected work-in above, never a work-out) is past its own close time: it gets its system
+    // work-out now, although the date is over and the day is stored `closed`. Today's days are not due yet.
+    expect(await autoClose()).toBe(1);
     expect(await autoClose()).toBe(0);
     t.clock.set('2026-11-15T15:01:00Z'); // 21:01 Dhaka
     expect(await autoClose()).toBe(2); // fs1 and fs2 both still open

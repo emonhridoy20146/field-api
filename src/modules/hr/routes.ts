@@ -1,6 +1,7 @@
 import { defineRoutes, perm, requestMeta, requireUser } from '../../core/http/router.js';
 import { parse } from '../../core/http/index.js';
 import { ctx } from '../../core/context/index.js';
+import { businessDate } from '../../core/time/index.js';
 import { conditional } from '../../core/http/conditional.js';
 import * as s from './service.js';
 import * as q from './schemas.js';
@@ -23,7 +24,7 @@ export const hrRoutes = defineRoutes((r) => {
   // ---- admin (scope-checked, out of scope → 404) ----
   r.get('/hr/users/:id/attendance', { access: perm('attendance.view') }, async (req) => s.userAttendance(requireUser(req), idOf(req), parse(q.monthQuery, req.query).month));
   r.get('/hr/settings', { access: perm('attendance.manage') }, async (req) =>
-    s.hrSettings(parse(q.yearQuery, req.query).year ?? Number(ctx().clock.now().toISOString().slice(0, 4))),
+    s.hrSettings(parse(q.yearQuery, req.query).year ?? Number(businessDate(ctx().clock.now()).slice(0, 4))),
   );
   r.get('/hr/users/:id/rules', { access: perm('attendance.manage') }, async (req) => s.userRules(requireUser(req), idOf(req)));
   r.put('/hr/users/:id/rules', { access: perm('attendance.manage') }, async (req) => s.setUserRules(requireUser(req), idOf(req), parse(q.rulesBody, req.body), requestMeta(req)));
