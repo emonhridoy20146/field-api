@@ -270,6 +270,8 @@ export async function refreshCustomer(erpCustomerId: string, opts: { nudge?: boo
 
 export interface PostPaymentJob {
   collectionId: string;
+  /** The ERP may already hold this payment (an earlier answer was lost): look it up by key before posting. */
+  checkFirst?: boolean;
   input: Omit<PostPaymentInput, 'collectedAt'> & { collectedAt: string };
 }
 
@@ -286,7 +288,7 @@ export async function handlePostPayment(payload: Record<string, unknown>, attemp
   await bus.emit('erp.payment.posting', { collectionId: job.collectionId, attempt });
   try {
     // After an ambiguous failure, ask Laravel first so a stored payment is never posted twice.
-    if (attempt > 1) {
+    if (attempt > 1 || job.checkFirst) {
       const found = await c.getPaymentByKey(job.input.idempotencyKey);
       if (found) {
         await bus.emit('erp.payment.posted', { collectionId: job.collectionId, result: found });

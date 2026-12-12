@@ -206,6 +206,48 @@ describe('ERP failures (07-test-plan §3)', () => {
     expect(t.erp.postCalls).toBe(calls + 1);
   });
 
+  it('a collection left in `posting` after a lost ERP answer is settled by the requeue job without posting twice', async () => {
+    const fs = await as(t, '01700000003');
+    const r = await post(fs, body({ amountPoisha: 2700 }));
+    await dispatchOutbox();
+    const posted = await fs.get(`/collections/${r.res.body.id}`);
+    expect(posted.body.status).toBe('posted');
+    // The ERP stored the payment, but applying its answer failed: the outbox item is done, the row still `posting`.
+    const { CollectionModel } = await import('../../src/modules/collections/models/collection.model.js');
+    await CollectionModel.updateOne({ _id: r.res.body.id }, { $set: { status: 'posting' }, $unset: { 'erp.paymentId': 1, 'erp.receiptNo': 1, 'erp.postedAt': 1 } });
+    const { requeueStuck } = await import('../../src/modules/collections/service.js');
+    // Too fresh: a post that is simply running is left alone.
+    t.clock.advance(11 * 60_000);
+    await CollectionModel.updateOne({ _id: r.res.body.id }, { $push: { statusHistory: { status: 'posting', at: t.clock.now(), by: 'system' } } });
+    expect(await requeueStuck()).toBe(0);
+    t.clock.advance(16 * 60_000);
+    const calls = t.erp.postCalls;
+    expect(await requeueStuck()).toBe(1);
+    expect(await requeueStuck()).toBe(0); // a live job exists now
+    await dispatchOutbox();
+    const done = await (await as(t, '01700000003')).get(`/collections/${r.res.body.id}`);
+    expect(done.body.status).toBe('posted');
+    expect(done.body.erpReceiptNo).toBe(posted.body.erpReceiptNo);
+    expect(t.erp.postCalls).toBe(calls); // found by its key, not posted again
+  });
+
+  it('a `posting` collection the ERP never received is posted once by the requeue job', async () => {
+    await setSystem('erp.recordOnly', true);
+    const fs = await as(t, '01700000003');
+    const r = await post(fs, body({ amountPoisha: 2800 }));
+    await dispatchOutbox();
+    await setSystem('erp.recordOnly', false);
+    const { CollectionModel } = await import('../../src/modules/collections/models/collection.model.js');
+    await CollectionModel.updateOne({ _id: r.res.body.id }, { $set: { status: 'posting' } });
+    t.clock.advance(16 * 60_000);
+    const calls = t.erp.postCalls;
+    const { requeueStuck } = await import('../../src/modules/collections/service.js');
+    expect(await requeueStuck()).toBeGreaterThanOrEqual(1);
+    await dispatchOutbox();
+    expect((await (await as(t, '01700000003')).get(`/collections/${r.res.body.id}`)).body.status).toBe('posted');
+    expect(t.erp.postCalls).toBe(calls + 1);
+  });
+
   it('office reversal of a field payment is reflected after sync', async () => {
     const bm = await as(t, '01700000002');
     const list = await bm.get('/collections?status=posted');
