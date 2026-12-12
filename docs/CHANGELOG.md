@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — exports stuck "running" for ever; the nightly overdue snapshot was easy to miss (FR-REP-004, FR-REP-003; no contract change)
+- Exports: `reports.exports` claimed an export (`running`) and built up to five per run with no regard for the call's time. A build stopped with its function (60 s) stayed `running` for ever and the admin's page polled it without end. An export `running` for 5 minutes is queued again and fails after three starts (`exports.startedAt`, `exports.attempts`, no migration); the job is `heavy` (runs after the quick jobs, so it no longer takes the outbox's time) and starts no further export with less than 12 s of the call left.
+- Overdue snapshot: `reports.overdue-snapshot` had the 9 minutes after 23:50 as its only window, while cron calls come every 5 minutes and often later; a late night left a hole in the branch overdue history that cannot be rebuilt. It is now scheduled at 23:30 with the half hour to midnight as its window, and a run that starts just after Dhaka midnight writes under the day that closed (`snapshotDate`), not under the new day (where the next night overwrote it).
+- Tests: `test/integration/reports.test.ts`.
 ### Security — the account lock could be walked around by writing the phone differently (FR-AUTH-005; no contract change)
 - The lock key of a login was built from the phone as typed (spaces removed), while the user lookup also accepts `88…`, `+88…` and dashes anywhere. Each spelling of the same number had its own five attempts, so the 5-failures-in-15-minutes lock did not limit password guessing on one account. The key is now the normalised number (`+8801…`); usernames as before. Locks counted under an old spelling run out by themselves (15 minutes).
 - Tests: `test/integration/login-lock.test.ts` (five spellings, then locked for a sixth and for the plain one).

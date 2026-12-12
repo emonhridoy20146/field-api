@@ -25,6 +25,9 @@ const exportSchema = new Schema(
     params: { type: Schema.Types.Mixed, default: {} },
     locale: { type: String, default: 'bn' },
     status: { type: String, enum: ['queued', 'running', 'ready', 'failed'], default: 'queued' },
+    /** When the current build started, and how many times a build was started (a cut one is queued again). */
+    startedAt: { type: Date, default: null },
+    attempts: { type: Number, default: 0 },
     storageKey: { type: String, default: null },
     rows: { type: Number, default: null },
     error: { type: String, default: null },

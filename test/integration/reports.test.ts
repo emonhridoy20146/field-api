@@ -6,7 +6,7 @@ import { deltaSync } from '../../src/modules/erp-gateway/index.js';
 import { applyAssignments, getByErpId } from '../../src/modules/customers/index.js';
 import { dispatchOutbox } from '../../src/core/events/outbox.js';
 import { storage, type MemoryStorage } from '../../src/core/storage/index.js';
-import { snapshotOverdue } from '../../src/modules/reports/trends.js';
+import { snapshotDate, snapshotOverdue } from '../../src/modules/reports/trends.js';
 import { processExports } from '../../src/modules/reports/exports.js';
 import { ExportModel } from '../../src/modules/reports/models/report.model.js';
 import { AuditLogModel } from '../../src/modules/audit/models/audit-log.model.js';
@@ -262,5 +262,42 @@ describe('exports (FR-REP-003/004)', () => {
     t.clock.advance(8 * 86_400_000);
     const later = await as(t, BM);
     expect((await later.get(`/reports/exports/${id}`)).status).toBe(404);
+  });
+});
+
+describe('report jobs on a host that stops a call at 60 s', () => {
+  it('an export whose build was cut is queued again, and fails after three starts instead of running for ever', async () => {
+    const bm = await as(t, '01700000002');
+    const r = await bm.post('/reports/exports', { type: 'cash_positions', format: 'csv' });
+    expect(r.status).toBe(202);
+    // the function was stopped under the build: claimed, never finished
+    await ExportModel.updateOne({ _id: r.body.id }, { $set: { status: 'running', startedAt: t.clock.now(), attempts: 1 } });
+    expect(await processExports()).toBe(0); // may still be running
+    expect((await ExportModel.findById(r.body.id).lean())!.status).toBe('running');
+    t.clock.advance(6 * 60_000);
+    expect(await processExports()).toBe(1);
+    expect(await ExportModel.findById(r.body.id).lean()).toMatchObject({ status: 'ready', attempts: 2 });
+
+    const again = await (await as(t, '01700000002')).post('/reports/exports', { type: 'cash_positions', format: 'csv' });
+    await ExportModel.updateOne({ _id: again.body.id }, { $set: { status: 'running', startedAt: t.clock.now(), attempts: 3 } });
+    t.clock.advance(6 * 60_000);
+    expect(await processExports()).toBe(0);
+    expect(await ExportModel.findById(again.body.id).lean()).toMatchObject({ status: 'failed', error: 'could not be built in time' });
+  });
+
+  it('no further export is started when the call has little time left', async () => {
+    const bm = await as(t, '01700000002');
+    await bm.post('/reports/exports', { type: 'cash_positions', format: 'csv' });
+    await bm.post('/reports/exports', { type: 'cash_positions', format: 'csv' });
+    expect(await processExports(5, 1_000)).toBe(1); // the first always runs; the second waits for the next call
+    expect(await ExportModel.countDocuments({ status: 'queued' })).toBe(1);
+    expect(await processExports(5, 40_000)).toBe(1);
+  });
+
+  it('the nightly overdue snapshot belongs to the day that is closing, also when it runs just after Dhaka midnight', () => {
+    expect(snapshotDate(new Date('2026-11-15T17:31:00Z'))).toBe('2026-11-15'); // 23:31 Dhaka
+    expect(snapshotDate(new Date('2026-11-15T17:59:59Z'))).toBe('2026-11-15');
+    expect(snapshotDate(new Date('2026-11-15T18:00:20Z'))).toBe('2026-11-15'); // 00:00:20 Dhaka on the 16th
+    expect(snapshotDate(new Date('2026-11-16T17:30:00Z'))).toBe('2026-11-16');
   });
 });
