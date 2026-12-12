@@ -4,7 +4,7 @@ import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid } from '../../core/db/index.js';
 import { hashPassword, normalizeBdPhone, randomToken, sha256, verifyPassword } from '../../core/security/crypto.js';
 import { signAccessToken } from '../../core/security/jwt.js';
-import { sharesBranch, type AuthUser } from '../../core/security/types.js';
+import { OFFICE_ADMIN_ROLES, isSuperAdmin, sharesBranch, type AuthUser, type Role } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { changeOwnPassword, findForLogin, getUser, loadAuthUser, markLogin, type UserView } from '../users/index.js';
@@ -325,13 +325,25 @@ export async function listSessions(userId: string, currentSessionId: string) {
   }));
 }
 
+/**
+ * Whose sessions an actor may list and end besides their own (needs `device.manage`): people who share a branch, and
+ * never an office admin role (super admin, area manager, branch manager) unless the actor is a super admin. The same
+ * rule the users module has (ADR-065); without it the manager of a super admin's home branch could read that
+ * person's IPs and device ids and sign them out at will.
+ */
+export function maySeeSessionsOf(actor: AuthUser, target: { id: string; role: Role; branchIds: string[] }): boolean {
+  if (actor.id === target.id) return true;
+  if (!sharesBranch(actor, target)) return false;
+  return isSuperAdmin(actor) || !OFFICE_ADMIN_ROLES.includes(target.role);
+}
+
 export async function revokeSession(actor: AuthUser, sessionId: string, canManageOthers: boolean, meta: RequestMeta) {
   if (!isOid(sessionId)) throw notFound('session');
   const s = await SessionModel.findById(sessionId).lean();
   if (!s) throw notFound('session');
   if (s.userId !== actor.id) {
     const target = await getUser(s.userId);
-    const inScope = target && sharesBranch(actor, target);
+    const inScope = !!target && maySeeSessionsOf(actor, target);
     if (!canManageOthers || !inScope) throw notFound('session');
   }
   await revoke(sessionId, s.userId === actor.id ? 'self_revoked' : 'admin_revoked', actor, meta);

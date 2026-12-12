@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Security — managers no longer reach above or beside themselves: sessions and permission overrides (FR-AUTH-006, FR-RBAC-003, ADR-065; no contract change)
+- Sessions: `GET /auth/sessions?userId=` and `DELETE /auth/sessions/{id}` for someone else needed only `device.manage` and a shared branch, so the manager of a super admin's (or an area manager's, or another manager's) home branch could read that person's IPs and device ids and sign them out at will. An office admin role (super admin, area manager, branch manager) is now out of reach unless the actor is a super admin: the list is empty and the delete is 404, as for another branch. Same rule as the users module.
+- Permission overrides (`PUT /rbac/overrides/user/{id}`, `PUT /rbac/overrides/branch/{id}`) by someone who is not a super admin (a holder of `rbac.manage` by override): only for users whose branches are all the actor's own and for the actor's own branches (else 404); never their own permissions or their own role, never an office admin role, and only keys they hold themselves, for allow, deny and inherit alike (403 `FORBIDDEN` with `details.reason` `OWN_PERMISSIONS` | `ROLE_ABOVE_YOURS` | `PERMISSION_NOT_HELD` and `keys`). Before, such a holder could allow themselves any key and change other branches. Super admins are not limited.
+- Tests: `test/integration/permission-scope.test.ts`.
 ### Added — small additions for the admin panel (contract 1.84.0; admin-web requests)
 - Visits: `VisitCreate.note` (optional, trimmed, max 500), returned as `note` on `Visit` and `VisitListItem` (null when none, and for visits before 1.84.0; `visits.note`, no migration). New `GET /visits/{id}` (`visit.view`, the list's read scope, 404 outside it).
 - Promises: new `GET /promises/{id}` (`promise.view`, the list's read scope, 404 outside it).

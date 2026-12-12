@@ -5,7 +5,7 @@ import { isOid, withTransaction } from '../../core/db/index.js';
 import { nextSeq, CounterModel } from '../../core/changefeed/index.js';
 import type { PermissionDef } from '../../core/module/types.js';
 import type { AuthUser, Role } from '../../core/security/types.js';
-import { ALL_BRANCH_ROLES, ROLES, canSeeBranch, hasAllBranches } from '../../core/security/types.js';
+import { ALL_BRANCH_ROLES, OFFICE_ADMIN_ROLES, ROLES, canSeeBranch, hasAllBranches, isSuperAdmin } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getUser, listByRole } from '../users/index.js';
@@ -122,8 +122,27 @@ async function applyChanges(
   await ctx().bus.emit('rbac.changed', scope.level === 'user' ? { userIds: [scope.userId] } : { branchId: scope.branchId, role: scope.role });
 }
 
+/**
+ * What someone who is not a super admin may change with `rbac.manage` (a key they only hold by override): never more
+ * than they have themselves, and never outside their own branches. Without this a manager given `rbac.manage` could
+ * allow themselves every other key, or change the permissions of other branches and of the roles above them.
+ * - only keys the actor holds (allow, deny and inherit alike: removing a deny is granting too);
+ * - never the actor's own permissions, and never an office admin role (super admin, area manager, branch manager).
+ */
+async function assertMayChange(actor: AuthUser, target: { role: Role; userId?: string }, changes: OverrideChange[]): Promise<void> {
+  if (isSuperAdmin(actor)) return;
+  if (target.userId === actor.id || target.role === actor.role) throw new AppError('FORBIDDEN', { reason: 'OWN_PERMISSIONS' });
+  if (OFFICE_ADMIN_ROLES.includes(target.role)) throw new AppError('FORBIDDEN', { reason: 'ROLE_ABOVE_YOURS', role: target.role });
+  const mine = await effectivePermissions(actor);
+  const missing = changes.map((c) => c.key).filter((k) => !mine.has(k));
+  if (missing.length) throw new AppError('FORBIDDEN', { reason: 'PERMISSION_NOT_HELD', keys: missing });
+}
+
 export async function setBranchOverrides(actor: AuthUser, branchId: string, role: Role, changes: OverrideChange[], reason: string, meta: RequestMeta) {
   if (role === 'super_admin') throw businessRule('SUPER_ADMIN_NOT_OVERRIDABLE');
+  // Another branch answers like a branch that does not exist.
+  if (!canSeeBranch(actor, branchId)) throw notFound('branch');
+  await assertMayChange(actor, { role }, changes);
   await applyChanges(actor, { level: 'branch', branchId, role }, changes, reason, meta);
   return { ok: true };
 }
@@ -131,7 +150,10 @@ export async function setBranchOverrides(actor: AuthUser, branchId: string, role
 export async function setUserOverrides(actor: AuthUser, userId: string, changes: OverrideChange[], reason: string, meta: RequestMeta) {
   const u = await getUser(userId);
   if (!u) throw notFound('user');
+  // Out of the actor's branches: like a user that does not exist (the read routes answer the same).
+  if (!hasAllBranches(actor) && !(u.branchIds.length > 0 && u.branchIds.every((b) => actor.branchIds.includes(b)))) throw notFound('user');
   if (u.role === 'super_admin') throw businessRule('SUPER_ADMIN_NOT_OVERRIDABLE');
+  await assertMayChange(actor, { role: u.role, userId }, changes);
   await applyChanges(actor, { level: 'user', userId, branchId: u.branchIds[0] ?? null, role: u.role }, changes, reason, meta);
   return { ok: true };
 }
