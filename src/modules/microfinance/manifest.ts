@@ -100,7 +100,7 @@ const mfAttIndexes: Migration = {
       { $match: { cnt: { $gt: 1 } } },
     ]).toArray();
     for (const g of dups) {
-      const [, ...rest] = g.ids as unknown[];
+      const [, ...rest] = g.ids;
       if (rest.length) await col.deleteMany({ _id: { $in: rest } });
     }
     await col.createIndex({ clientId: 1 }, { unique: true });
