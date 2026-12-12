@@ -322,7 +322,7 @@ app batches ≤500 points → POST /location/points (gzip)
 ```
 
 ### 7.6 ERP delta sync
-Every 5 min per branch: `GET changes since cursor` → upsert `erp_customers` (with `erpFetchedAt`, `erpVersion`) → recompute status → change-feed entries for affected assignees → store cursor. Nightly 02:00 Dhaka: full reconcile per branch (paged) to catch missed deltas; mark customers missing from ERP as `erpStatus=missing` (never delete).
+Every 5 min per branch: `GET changes since cursor` → upsert `erp_customers` (with `erpFetchedAt`, `erpVersion`) → recompute status → change-feed entries for affected assignees → store cursor. Nightly 02:00 Dhaka: full reconcile per branch (paged) to catch missed deltas; mark customers missing from ERP as `erpStatus=missing` (never delete). On the serverless host the reconcile runs in parts (every 5 minutes 02:00–05:55, each inside the cron call's budget, resumed from `erp_sync_state` `reconcile`.`resume`) until the night's run is finished.
 
 ## 8. Environments
 `local` (docker-compose: mongo replica set, minio, mock-erp) · `staging` (Atlas M10, Laravel staging or mock-erp) · `production` (Atlas M10→M20, region close to Bangladesh, see OD-08). Same image, config via env.
