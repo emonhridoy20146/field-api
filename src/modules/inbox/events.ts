@@ -170,6 +170,7 @@ const RESOLVE: [string, string, (p: P) => string][] = [
   ['collection.withdrawn', 'collection.conflict', (p) => str(p.collectionId)],
   ['collection.withdrawn', 'collection.posting_failed', (p) => str(p.collectionId)],
   ['cash.deposit.verified', 'cash.over_limit', (p) => str(p.userId)],
+  ['cash.limit_cleared', 'cash.over_limit', (p) => str(p.userId)],
   ['handover.accepted', 'handover.unaccepted', (p) => str(p.handoverId)],
   ['handover.rejected', 'handover.unaccepted', (p) => str(p.handoverId)],
   ['handover.expired', 'handover.unaccepted', (p) => str(p.handoverId)],

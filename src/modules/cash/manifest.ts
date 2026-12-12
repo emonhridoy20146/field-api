@@ -25,7 +25,7 @@ export const manifest: ModuleManifest = {
     { key: 'cash.limit.manage', description: { en: 'Set cash-on-hand limits per user/branch', bn: 'নগদ সীমা নির্ধারণ' }, defaults: { super_admin: true } },
   ],
   routes: cashRoutes,
-  events: { emits: ['cash.deposit.recorded', 'cash.deposit.verified', 'cash.deposit.rejected', 'cash.deposit.deleted', 'cash.limit_reached'], consumes: ['collection.received'] },
+  events: { emits: ['cash.deposit.submitted', 'cash.deposit.recorded', 'cash.deposit.verified', 'cash.deposit.rejected', 'cash.deposit.deleted', 'cash.limit_reached', 'cash.limit_cleared'], consumes: ['collection.received'] },
   settings: [
     { key: 'cash.limitPoisha', label: { en: 'Cash in hand limit', bn: 'হাতে নগদের সীমা' }, help: { en: 'Most cash a staff member should hold before depositing.', bn: 'জমা দেওয়ার আগে একজন স্টাফ সর্বোচ্চ কত নগদ রাখতে পারে।' }, group: 'collections', unit: 'poisha', min: 0, type: 'int', default: 5_000_000, branchOverridable: true, exposeToApp: true, description: 'FR-CASH-002 default limit (50,000 BDT); OD confirmation pending' },
     { key: 'cash.limitMode', label: { en: 'At the cash limit', bn: 'নগদ সীমায় পৌঁছালে' }, help: { en: 'Warn the staff member, or block new cash collections in the app.', bn: 'স্টাফকে সতর্ক করা, নাকি অ্যাপে নতুন নগদ কালেকশন বন্ধ।' }, group: 'collections', optionLabels: { warn: { en: 'Warn', bn: 'সতর্ক' }, block: { en: 'Block', bn: 'বন্ধ' } }, type: 'enum', enum: ['warn', 'block'], default: 'warn', branchOverridable: true, exposeToApp: true, description: 'App behaviour at 100 % (server never rejects collections)' },
