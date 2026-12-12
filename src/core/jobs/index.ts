@@ -32,10 +32,17 @@ const jobSchema = new Schema(
     lastFinishedAt: Date,
     lastError: { type: String, default: null },
     runs: { type: Number, default: 0 },
+    /** The claimed slot (`lastRunKey`) has not finished: its handler threw, or the process was stopped under it. */
+    pending: { type: Boolean, default: false },
+    /** Times the claimed slot was started. */
+    attempts: { type: Number, default: 0 },
   },
   { collection: 'jobs', versionKey: false },
 );
 export const JobModel = model('Job', jobSchema);
+
+/** A slot whose run failed or was cut is started at most this many times. */
+export const MAX_SLOT_ATTEMPTS = 3;
 
 const minuteKey = (d: Date) => d.toISOString().slice(0, 16);
 
@@ -94,20 +101,30 @@ export class JobScheduler {
     await job.handler(opts);
   }
 
+  /**
+   * A slot is claimed before its handler runs, so two workers never run it together. A slot whose handler threw, or
+   * whose process was stopped under it (a serverless function ends at 60 s; the lease then runs out), is started
+   * again on a later tick while it is still the job's latest slot, at most MAX_SLOT_ATTEMPTS times. Before, such a
+   * slot counted as run: a daily job that failed once (a database hiccup at 00:15) was skipped until the next day.
+   */
   private async runIfFree(job: JobDef, key: string, budgetMs?: number): Promise<boolean> {
     const now = ctx().clock.now();
     await this.store.updateOne({ _id: job.name }, { $setOnInsert: { lastRunKey: null } }, { upsert: true });
-    const claimed = await this.store.findOneAndUpdate(
-      {
-        _id: job.name,
-        $and: [{ $or: [{ lastRunKey: null }, { lastRunKey: { $lt: key } }] }, { $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] }],
-      },
-      { $set: { lastRunKey: key, lockedUntil: new Date(now.getTime() + 15 * 60_000), lastStartedAt: now } },
-    );
+    const free = { $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] };
+    const lease = { lockedUntil: new Date(now.getTime() + 15 * 60_000), lastStartedAt: now };
+    const claimed =
+      (await this.store.findOneAndUpdate(
+        { _id: job.name, $and: [{ $or: [{ lastRunKey: null }, { lastRunKey: { $lt: key } }] }, free] },
+        { $set: { lastRunKey: key, pending: true, attempts: 1, ...lease } },
+      )) ??
+      (await this.store.findOneAndUpdate(
+        { _id: job.name, lastRunKey: key, pending: true, attempts: { $lt: MAX_SLOT_ATTEMPTS }, ...free },
+        { $set: lease, $inc: { attempts: 1 } },
+      ));
     if (!claimed) return false;
     try {
       await job.handler(budgetMs !== undefined ? { budgetMs } : {});
-      await this.store.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastFinishedAt: ctx().clock.now(), lastError: null }, $inc: { runs: 1 } });
+      await this.store.updateOne({ _id: job.name }, { $set: { lockedUntil: null, pending: false, lastFinishedAt: ctx().clock.now(), lastError: null }, $inc: { runs: 1 } });
     } catch (err) {
       ctx().logger.error({ err, job: job.name }, 'job failed');
       await this.store.updateOne({ _id: job.name }, { $set: { lockedUntil: null, lastError: String(err) } });
