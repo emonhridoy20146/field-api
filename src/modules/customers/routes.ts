@@ -181,7 +181,12 @@ export const customerRoutes = defineRoutes((r) => {
   );
   r.get('/customers/:id/secondary-address/history', { access: VIEW }, async (req) => sa.history(requireUser(req), idOf(req)));
   // Plain array, as the contract has declared since 1.4.0.
-  r.get('/location-proposals', { access: perm('customer.location.approve') }, async (req) => s.listProposals(requireUser(req), parse(proposalsQuery, req.query)));
+  r.get('/location-proposals', { access: perm('customer.location.approve') }, async (req, reply) => {
+    const q = parse(proposalsQuery, req.query);
+    // 1.84.0: the answer is an array (the newest 200), so the full count travels in a header.
+    reply.header('X-Total-Count', String(await s.countProposals(requireUser(req), q)));
+    return s.listProposals(requireUser(req), q);
+  });
   r.get('/location-proposals/mine', { access: perm('customer.location.propose') }, async (req) =>
     s.myProposals(requireUser(req), parse(z.object({ status: z.enum(['pending', 'approved', 'rejected']).optional() }), req.query).status),
   );

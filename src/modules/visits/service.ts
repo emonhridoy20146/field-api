@@ -34,6 +34,8 @@ export const createSchema = z.object({
   photoMediaIds: z.array(z.string().max(64)).max(5).default([]),
   source: z.enum(['manual', 'suggested']).default('manual'),
   coWorkSessionId: z.string().max(64).optional(),
+  // 1.84.0: a short note on the visit (the office's "New visit" dialog, or the app).
+  note: z.string().trim().max(500).optional(),
 });
 
 /** Port filled by the cowork module: the other session members working with the recorder at that instant, or null when the recorder was not one. */
@@ -78,6 +80,7 @@ function view(v: Lean, customerPin: LatLng | null = null) {
     ...(v.geo?.point ? {} : { geoUnavailableReason: (v.geoUnavailableReason as string | null) ?? 'no_fix' }),
     customerPin,
     photoMediaIds: v.photoMediaIds ?? [],
+    note: (v.note as string | null | undefined) ?? null,
     source: v.source,
     distanceToPinM: v.geo?.distanceToPinM ?? null,
     flags: v.flags ?? [],
@@ -135,6 +138,7 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
       geo: geo ? { point: { type: 'Point', coordinates: [geo.lng, geo.lat] }, accuracyM: geo.accuracyM, mock: geo.mock, distanceToPinM, fixAt: geo.fixAt ? new Date(geo.fixAt) : null, pin: c.location ?? null } : null,
       geoUnavailableReason: geo ? null : offDuty ? 'off_duty' : (input.geoUnavailableReason ?? 'no_fix'),
       photoMediaIds: input.photoMediaIds,
+      note: input.note || null,
       source: input.source,
       flags,
       coWork,

@@ -145,6 +145,12 @@ export const listQuery = z
     branchId: z.string().max(64).optional(),
     status: z.enum(['open', 'snoozed', 'resolved']).default('open'),
     type: z.string().max(60).optional(),
+    // 1.84.0: one severity or several, comma separated (`high,critical`).
+    severity: z
+      .string()
+      .max(40)
+      .refine((v) => v.split(',').every((x) => x in RANK), { message: 'low, medium, high or critical' })
+      .optional(),
     from: day.optional(),
     to: day.optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -164,7 +170,7 @@ export async function list(user: AuthUser, q: z.infer<typeof listQuery>) {
   // `counts` follow the same dates as the items (contract 1.45.0).
   const scope = { ...(await visibleTo(user, q.branchId)), visibleFrom: { $lte: now() }, ...raisedBetween(q.from, q.to) };
   const cur = decodeCursor<{ r: number; id: string }>(q.cursor);
-  const f: Record<string, unknown> = { ...scope, status: q.status, ...(q.type ? { type: q.type } : {}) };
+  const f: Record<string, unknown> = { ...scope, status: q.status, ...(q.type ? { type: q.type } : {}), ...(q.severity ? { severity: { $in: q.severity.split(',') } } : {}) };
   if (cur) f.$and = [{ $or: [{ severityRank: { $lt: cur.r } }, { severityRank: cur.r, _id: { $lt: cur.id } }] }];
   const rows = (await InboxItemModel.find(f).sort({ severityRank: -1, _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
   const items = rows.slice(0, q.limit);

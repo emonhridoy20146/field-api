@@ -3,6 +3,14 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — small additions for the admin panel (contract 1.84.0; admin-web requests)
+- Visits: `VisitCreate.note` (optional, trimmed, max 500), returned as `note` on `Visit` and `VisitListItem` (null when none, and for visits before 1.84.0; `visits.note`, no migration). New `GET /visits/{id}` (`visit.view`, the list's read scope, 404 outside it).
+- Promises: new `GET /promises/{id}` (`promise.view`, the list's read scope, 404 outside it).
+- `GET /collections`: `method` takes several methods separated by commas (`bkash,nagad,rocket`); new `nonCash=true` (every method but cash). `totals` follow the same filter. An unknown method is 400.
+- `GET /users`: `total` on the page (users matching the filters in the caller's scope).
+- `GET /location-proposals`: the answer stays a plain array (newest 200), so the full count is the response header `X-Total-Count` (exposed to browsers).
+- `GET /inbox`: `severity` filter, one or several separated by commas (`high,critical`); `counts` are not narrowed by it.
+- Additive only; no new permission key, no migration. Tests: `test/integration/admin-web-asks.test.ts` (200, 400, 401, out-of-scope 404, conformance).
 ### Added — visit photos through sync, cash position in the push answer (contract 1.83.0, FR-VIS-003, FR-SYNC-002; staff-app requests)
 - **Bug behind "rejected visits":** after a visit's photo finished uploading the app pushed a second `visit` item (op `update`, payload `{clientId, photoMediaIds}`). Every `visit` item was validated as a new visit, so it was refused (`VALIDATION_FAILED`) every time and no photo was ever linked to a visit made offline.
 - New sync mutation **`visit_photo`** `{ visitClientId: uuid, photoMediaIds: string[1..5] }` (permission `visit.record`): adds the photos to the caller's own visit. Ids already linked are skipped (replay-safe), a visit holds 5 at most (400), each photo must be the caller's own upload (400), an unknown or someone else's visit is 404. The visit goes out on the change feed again.

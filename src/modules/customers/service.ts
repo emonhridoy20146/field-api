@@ -1963,6 +1963,11 @@ export async function editPhone(user: AuthUser, customerId: string, rawOld: stri
   return { changed: true, ...phonesView(after) };
 }
 
+/** 1.84.0: how many proposals match (the list itself is the newest 200). */
+export async function countProposals(user: AuthUser, q: { branchId?: string; status?: string }): Promise<number> {
+  return LocationProposalModel.countDocuments({ ...branchQuery(user, q.branchId), status: q.status ?? 'pending' });
+}
+
 export async function listProposals(user: AuthUser, q: { branchId?: string; status?: string }) {
   const rows = await LocationProposalModel.find({ ...branchQuery(user, q.branchId), status: q.status ?? 'pending' })
     .sort({ createdAt: -1 })
