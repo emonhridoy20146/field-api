@@ -92,8 +92,19 @@ const mfAttIndexes: Migration = {
   id: '20261204-0005-mf-attendance-indexes',
   async up() {
     const d = mfConn().db!;
-    await d.collection('mf_attendance_events').createIndex({ clientId: 1 }, { unique: true });
-    await d.collection('mf_attendance_events').createIndex({ userId: 1, businessDate: 1, at: 1 });
+    const col = d.collection('mf_attendance_events');
+    // Deduplicate auto-close rows that were inserted while this unique index didn't exist.
+    // Keep the earliest document per clientId, delete the rest.
+    const dups = await col.aggregate([
+      { $group: { _id: '$clientId', ids: { $push: '$_id' }, cnt: { $sum: 1 } } },
+      { $match: { cnt: { $gt: 1 } } },
+    ]).toArray();
+    for (const g of dups) {
+      const [, ...rest] = g.ids as unknown[];
+      if (rest.length) await col.deleteMany({ _id: { $in: rest } });
+    }
+    await col.createIndex({ clientId: 1 }, { unique: true });
+    await col.createIndex({ userId: 1, businessDate: 1, at: 1 });
     await d.collection('mf_attendance_overrides').createIndex({ userId: 1, date: 1 }, { unique: true });
     await d.collection('mf_leave_requests').createIndex({ userId: 1, status: 1, from: 1 });
   },
