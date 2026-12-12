@@ -236,27 +236,51 @@ export async function recomputeBranch(branchId: string, only?: string[], opts: {
 export interface TransferResult {
   ended: string[];
   created: string[];
+  /** What the giver no longer held when the transfer was applied: left with whoever holds it now. */
+  skipped?: { areaIds: string[]; customerIds: string[] };
 }
 
 /**
  * Move areas/customers from one staff to another (handover acceptance). Runs inside the caller's transaction;
  * the caller must call recomputeBranch(branchId) after commit.
+ *
+ * Holdings are checked again here, not only when the handover was made: a handover waits up to 72 h for acceptance
+ * and may take effect on a later date. An area or customer the giver no longer holds by then (a manager gave it to
+ * someone else meanwhile, or another handover took it) is skipped. Before, the receiver got a new assignment anyway
+ * and, being the newest, silently took the customer from that third person.
  */
 export async function transfer(p: { branchId: string; fromUserId: string; toUserId: string; areaIds: string[]; customerIds: string[]; source: string; by: string }, session: ClientSession): Promise<TransferResult> {
   const now = ctx().clock.now();
   const ended: string[] = [];
   const docs: Record<string, unknown>[] = [];
+  const skipped = { areaIds: [] as string[], customerIds: [] as string[] };
   for (const areaId of p.areaIds) {
-    ended.push(...(await endTargets({ type: 'area', areaId, userId: p.fromUserId }, p.by, session)));
+    const was = await endTargets({ type: 'area', areaId, userId: p.fromUserId }, p.by, session);
+    if (!was.length) {
+      skipped.areaIds.push(areaId);
+      continue;
+    }
+    ended.push(...was);
     docs.push({ branchId: p.branchId, userId: p.toUserId, type: 'area', areaId, effectiveFrom: now, source: p.source, createdBy: p.by });
   }
-  for (const customerId of p.customerIds) {
-    // Direct assignment of from-user ends; a customer held via an area gets a direct override for the receiver.
-    ended.push(...(await endTargets({ type: 'customer', customerId, userId: p.fromUserId }, p.by, session)));
-    docs.push({ branchId: p.branchId, userId: p.toUserId, type: 'customer', customerId, effectiveFrom: now, source: p.source, createdBy: p.by });
+  if (p.customerIds.length) {
+    // Direct assignments of the giver end (one read and one write for all of them); a customer the giver holds
+    // through an area gets a direct override for the receiver.
+    const direct = await AssignmentModel.find({ type: 'customer', customerId: { $in: p.customerIds }, userId: p.fromUserId, effectiveTo: null }).select('_id customerId').session(session).lean();
+    if (direct.length) await AssignmentModel.updateMany({ _id: { $in: direct.map((d) => d._id) } }, { $set: { effectiveTo: now, endedBy: p.by } }, { session });
+    ended.push(...direct.map((d) => d._id.toHexString()));
+    const hadDirect = new Set(direct.map((d) => d.customerId));
+    const refs = await getCustomerRefs(p.customerIds);
+    for (const customerId of p.customerIds) {
+      if (!hadDirect.has(customerId) && refs.get(customerId)?.assigneeId !== p.fromUserId) {
+        skipped.customerIds.push(customerId);
+        continue;
+      }
+      docs.push({ branchId: p.branchId, userId: p.toUserId, type: 'customer', customerId, effectiveFrom: now, source: p.source, createdBy: p.by });
+    }
   }
   const created = docs.length ? await AssignmentModel.insertMany(docs, { session }) : [];
-  return { ended, created: created.map((d) => d._id.toHexString()) };
+  return { ended, created: created.map((d) => d._id.toHexString()), ...(skipped.areaIds.length || skipped.customerIds.length ? { skipped } : {}) };
 }
 
 /** Temporary cover end (FR-HO-006): end what the transfer created and restore what it ended. */

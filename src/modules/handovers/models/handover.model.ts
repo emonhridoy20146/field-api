@@ -17,7 +17,7 @@ const handoverSchema = new Schema(
     decisionNote: { type: String, default: null },
     appliedAt: { type: Date, default: null },
     revertedAt: { type: Date, default: null },
-    transfer: { type: { ended: [String], created: [String], _id: false }, default: null },
+    transfer: { type: { ended: [String], created: [String], skipped: { type: { areaIds: [String], customerIds: [String], _id: false }, default: undefined }, _id: false }, default: null },
     summary: { type: Schema.Types.Mixed, default: {} },
     remindedAt: { type: Date, default: null },
   },
