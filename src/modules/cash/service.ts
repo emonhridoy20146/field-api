@@ -154,6 +154,10 @@ export async function depositCollections(user: AuthUser, id: string) {
       deposit: { ...deposit, userName: u0?.name.en || u0?.name.bn || '' },
       coveredPoisha: linked.filter((c) => c.method === 'cash').reduce((n, c) => n + c.amountPoisha, 0),
       unmatchedPoisha: 0,
+      // 1.82.0: what this deposit handed in that no longer counts (voided, refunded or removed in the ERP afterwards).
+      // The deposit itself is not changed: it records what was handed over.
+      notCountedPoisha: linked.filter((c) => !c.counted).reduce((n, c) => n + c.amountPoisha, 0),
+      notCountedCount: linked.filter((c) => !c.counted).length,
       items: await withPromises(linked.map((c) => ({ ...c, coveredPoisha: c.amountPoisha, inHandPoisha: 0 }))),
       generatedAt: ctx().clock.now().toISOString(),
     };

@@ -55,7 +55,7 @@ export const manifest: ModuleManifest = {
     { type: 'collection.posting_failed', severity: 'critical', label: { en: 'Not posted to ERP', bn: 'ERP-তে পোস্ট হয়নি' } },
     { type: 'collection.flagged', severity: 'medium', label: { en: 'Suspicious collection', bn: 'সন্দেহজনক আদায়' } },
   ],
-  notificationTypes: [{ type: 'collection.conflict' }, { type: 'collection.resolved' }, { type: 'collection.voided' }],
+  notificationTypes: [{ type: 'collection.conflict' }, { type: 'collection.resolved' }, { type: 'collection.voided' }, { type: 'collection.reversed' }],
   syncEntities: [
     {
       entity: 'collection',

@@ -30,11 +30,13 @@ import {
   METHODS,
   normalizeTxnRef,
   PENDING_STATUSES,
-  POSTED_STATUSES,
   RESOLVABLE,
   VOIDABLE,
   type Status,
   CASH_COUNTED_STATUSES,
+  COUNTED_FILTER,
+  POSTED_COUNTED_FILTER,
+  notCountedReason,
   receiptPrefix,
 } from './domain/rules.js';
 import { CollectionModel } from './models/collection.model.js';
@@ -117,7 +119,10 @@ async function views(rows: Lean[]) {
       resolution: c.resolution ? { action: c.resolution.action, by: c.resolution.by, at: (c.resolution.at as Date).toISOString(), reason: c.resolution.reason } : null,
       flags: c.flags ?? [],
       distanceToPinM: c.geo?.distanceToPinM ?? null,
-      ...(c.erp?.reversed ? { erpReversed: true } : {}),
+      ...(c.erp?.reversed ? { erpReversed: true, erpReversedAt: (c.erp.reversedAt as string | undefined) ?? null } : {}),
+      // 1.82.0: the one answer to "does this count as money" (cash in hand and every total use the same rule).
+      counted: notCountedReason(c) === null,
+      notCountedReason: notCountedReason(c),
       // 1.35.0: the deposit that handed this collection in; from then on it goes to the ERP and cannot be changed.
       depositId: (c.deposit?.id as string | undefined) ?? null,
       depositedAt: c.deposit?.at ? (c.deposit.at as Date).toISOString() : null,
@@ -359,7 +364,7 @@ export async function list(user: AuthUser, q: z.infer<typeof listSchema>) {
   const rows = (await CollectionModel.find({ ...f, ...page }).sort({ recordedAt: -1, _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
   const items = rows.slice(0, q.limit);
   const last = items[items.length - 1];
-  const totalsAgg = await CollectionModel.aggregate([{ $match: { ...f, status: { $nin: ['voided', 'resolved_voided', 'resolved_refund'] } } }, { $group: { _id: '$method', sum: { $sum: '$amountPoisha' } } }]);
+  const totalsAgg = await CollectionModel.aggregate([{ $match: { $and: [f, COUNTED_FILTER] } }, { $group: { _id: '$method', sum: { $sum: '$amountPoisha' } } }]);
   return {
     items: await views(items),
     nextCursor: rows.length > q.limit && last ? encodeCursor({ at: (last.recordedAt as Date).toISOString(), id: last._id.toHexString() }) : null,
@@ -660,7 +665,7 @@ export async function onPaymentsSynced(p: { customerId: string; payments: ErpPay
     await CollectionModel.updateOne({ _id: c._id }, { $set: { 'erp.reversed': true, 'erp.reversedAt': pay.reversedAt }, $inc: { version: 1 } });
     await recordChange({ entity: 'collection', entityId: c._id.toHexString(), userIds: [c.collectorId], branchId: c.branchId, fanoutBranchId: c.branchId });
     await audit.record({ actor: null, action: 'collection.reversed_in_erp', entity: 'collection', entityId: c._id.toHexString(), branchId: c.branchId, after: { erpPaymentId: pay.erpPaymentId }, money: true });
-    await ctx().bus.emit('collection.reversed', { collectionId: c._id.toHexString(), branchId: c.branchId, collectorId: c.collectorId });
+    await ctx().bus.emit('collection.reversed', { collectionId: c._id.toHexString(), branchId: c.branchId, collectorId: c.collectorId, customerId: c.customerId, amountPoisha: c.amountPoisha, method: c.method, receiptNo: c.receiptNo });
   }
 }
 
@@ -668,9 +673,8 @@ export async function onPaymentsSynced(p: { customerId: string; payments: ErpPay
 
 /** Sums for cash positions (FR-CASH-001). */
 export async function cashSums(userIds: string[], today: string) {
-  const counted = ['received', 'posting', 'posted', 'conflict', 'posting_failed', 'resolved_posted'];
   const rows = await CollectionModel.aggregate([
-    { $match: { collectorId: { $in: userIds }, status: { $in: counted } } },
+    { $match: { collectorId: { $in: userIds }, ...COUNTED_FILTER } },
     {
       $group: {
         _id: '$collectorId',
@@ -737,12 +741,15 @@ export async function depositRows(depositId: string) {
     status: c.status as Status,
     erpReceiptNo: (c.erp?.receiptNo as string | undefined) ?? null,
     branchId: c.branchId as string,
+    // 1.82.0: a collection voided or removed in the ERP after the deposit stays on the deposit, marked
+    counted: notCountedReason(c) === null,
+    notCountedReason: notCountedReason(c),
   }));
 }
 
 /** Cash collections of a user ordered oldest first (for "oldest undeposited" after FIFO netting of deposits). */
 export async function cashCollectionsOf(userId: string): Promise<{ at: Date; amountPoisha: number }[]> {
-  const rows = await CollectionModel.find({ collectorId: userId, method: 'cash', status: { $in: ['received', 'posting', 'posted', 'conflict', 'posting_failed', 'resolved_posted'] } }).select('recordedAt amountPoisha').sort({ recordedAt: 1 }).lean();
+  const rows = await CollectionModel.find({ collectorId: userId, method: 'cash', ...COUNTED_FILTER }).select('recordedAt amountPoisha').sort({ recordedAt: 1 }).lean();
   return rows.map((r) => ({ at: r.recordedAt, amountPoisha: r.amountPoisha }));
 }
 
@@ -751,7 +758,7 @@ export async function cashCollectionsOf(userId: string): Promise<{ at: Date; amo
  * invoice), oldest first. Same statuses as `cashCollectionsOf`, so the two always agree.
  */
 export async function cashCollectionRows(userId: string) {
-  const rows = (await CollectionModel.find({ collectorId: userId, method: 'cash', status: { $in: CASH_COUNTED_STATUSES } }).sort({ recordedAt: 1, _id: 1 }).lean()) as Lean[];
+  const rows = (await CollectionModel.find({ collectorId: userId, method: 'cash', ...COUNTED_FILTER }).sort({ recordedAt: 1, _id: 1 }).lean()) as Lean[];
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
   return rows.map((c) => ({
     collectionId: c._id.toHexString() as string,
@@ -802,7 +809,7 @@ export interface CustomerCollectionRef {
  * ones are left out), oldest first, for the promise history's "who collected".
  */
 export async function collectionsOfCustomer(customerId: string): Promise<CustomerCollectionRef[]> {
-  const rows = (await CollectionModel.find({ customerId, status: { $nin: ['voided', 'resolved_voided', 'resolved_refund'] } })
+  const rows = (await CollectionModel.find({ customerId, ...COUNTED_FILTER })
     .select('amountPoisha businessDate recordedAt erpPlanId collectorId status idempotencyKey erp')
     .sort({ recordedAt: 1, _id: 1 })
     .limit(2000)
@@ -841,7 +848,7 @@ export async function monthPendingByCustomer(customerIds: string[]): Promise<Map
  */
 export async function monthCollectionsByCustomer(customerIds: string[]): Promise<Map<string, MonthCollectionRef[]>> {
   const from = `${businessDate(ctx().clock.now()).slice(0, 7)}-01`;
-  const rows = (await CollectionModel.find({ customerId: { $in: customerIds }, businessDate: { $gte: from }, status: { $nin: ['voided', 'resolved_voided'] } })
+  const rows = (await CollectionModel.find({ customerId: { $in: customerIds }, businessDate: { $gte: from }, ...COUNTED_FILTER })
     .select('customerId idempotencyKey collectorId amountPoisha businessDate status')
     .lean()) as Lean[];
   const users = await getUsers([...new Set(rows.map((r) => r.collectorId as string))]);
@@ -900,7 +907,7 @@ const MOBILE_METHODS = ['bkash', 'nagad', 'rocket'];
 /** Collected money per Dhaka business day in the caller's scope; voided and rejected records are not counted. */
 export async function collectedByDay(user: AuthUser, branchId: string | undefined, from: string, to: string) {
   const rows = await CollectionModel.aggregate<{ _id: { d: string; m: string }; s: number; n: number }>([
-    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, status: { $in: CASH_COUNTED_STATUSES } } },
+    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, ...COUNTED_FILTER } },
     { $group: { _id: { d: '$businessDate', m: '$method' }, s: { $sum: '$amountPoisha' }, n: { $sum: 1 } } },
   ]);
   const out = new Map<string, { totalPoisha: number; cashPoisha: number; mobilePoisha: number; count: number }>();
@@ -925,7 +932,7 @@ export async function searchReceipts(user: AuthUser, term: string, limit = 5) {
 /** Per-collector totals for reports (FR-REP-001): counted statuses only, amounts split by method. */
 export async function collectedByUser(user: AuthUser, branchId: string | undefined, from: string, to: string) {
   const rows = await CollectionModel.aggregate<{ _id: { u: string; m: string }; s: number; n: number }>([
-    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, status: { $in: CASH_COUNTED_STATUSES } } },
+    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, ...COUNTED_FILTER } },
     { $group: { _id: { u: '$collectorId', m: '$method' }, s: { $sum: '$amountPoisha' }, n: { $sum: 1 } } },
   ]);
   const out = new Map<string, { count: number; byMethod: Record<string, number> }>();
@@ -979,7 +986,7 @@ export async function collectionRows(user: AuthUser, branchId: string | undefine
 
 /** One collector's counted collections of a business date, oldest first (route-history overlay). */
 export async function collectionsOfUserDay(userId: string, date: string) {
-  const rows = (await CollectionModel.find({ collectorId: userId, businessDate: date, status: { $in: CASH_COUNTED_STATUSES } }).sort({ recordedAt: 1 }).lean()) as Lean[];
+  const rows = (await CollectionModel.find({ collectorId: userId, businessDate: date, ...COUNTED_FILTER }).sort({ recordedAt: 1 }).lean()) as Lean[];
   return rows.map((c) => ({
     id: c._id.toHexString() as string,
     customerId: c.customerId as string,
@@ -995,7 +1002,7 @@ export async function collectionsOfUserDay(userId: string, date: string) {
 /** Total collected on a business date per collector (live-map marker). FOS activity, not a balance. */
 export async function collectedOfDay(userIds: string[], date: string): Promise<Map<string, number>> {
   const rows = await CollectionModel.aggregate<{ _id: string; s: number }>([
-    { $match: { collectorId: { $in: userIds }, businessDate: date, status: { $in: CASH_COUNTED_STATUSES } } },
+    { $match: { collectorId: { $in: userIds }, businessDate: date, ...COUNTED_FILTER } },
     { $group: { _id: '$collectorId', s: { $sum: '$amountPoisha' } } },
   ]);
   return new Map(rows.map((r) => [r._id, r.s]));
@@ -1007,7 +1014,7 @@ export async function collectedOfDay(userIds: string[], date: string): Promise<M
  * one total per collector, never a customer or a receipt.
  */
 export async function postedByCollector(q: { from?: string; to?: string; branchIds?: string[] }): Promise<Map<string, { postedPoisha: number; count: number }>> {
-  const match: Record<string, unknown> = { status: { $in: POSTED_STATUSES } };
+  const match: Record<string, unknown> = { ...POSTED_COUNTED_FILTER };
   if (q.from && q.to) match.businessDate = { $gte: q.from, $lte: q.to };
   if (q.branchIds) match.branchId = { $in: q.branchIds };
   const rows = await CollectionModel.aggregate<{ _id: string; s: number; n: number }>([{ $match: match }, { $group: { _id: '$collectorId', s: { $sum: '$amountPoisha' }, n: { $sum: 1 } } }]);
@@ -1017,7 +1024,7 @@ export async function postedByCollector(q: { from?: string; to?: string; branchI
 /** FR-REP-005 self-view: one collector's recorded money of a period, split by whether the ERP has it yet. */
 export async function postedSplitOf(userId: string, from: string, to: string): Promise<{ postedPoisha: number; pendingPoisha: number }> {
   const rows = await CollectionModel.aggregate<{ _id: string; s: number }>([
-    { $match: { collectorId: userId, businessDate: { $gte: from, $lte: to }, status: { $in: CASH_COUNTED_STATUSES } } },
+    { $match: { collectorId: userId, businessDate: { $gte: from, $lte: to }, ...COUNTED_FILTER } },
     { $group: { _id: '$status', s: { $sum: '$amountPoisha' } } },
   ]);
   let postedPoisha = 0;
@@ -1047,7 +1054,7 @@ export interface CollectionDayCell {
  */
 export async function collectionDayCells(user: AuthUser, branchId: string | undefined, from: string, to: string): Promise<CollectionDayCell[]> {
   const rows = await CollectionModel.aggregate<{ _id: { d: string; m: string; p: boolean }; s: number; n: number }>([
-    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, status: { $in: CASH_COUNTED_STATUSES } } },
+    { $match: { ...scopeFilter(user), ...(branchId ? branchQuery(user, branchId) : {}), businessDate: { $gte: from, $lte: to }, ...COUNTED_FILTER } },
     { $group: { _id: { d: '$businessDate', m: '$method', p: { $in: ['$status', PENDING_STATUSES] } }, s: { $sum: '$amountPoisha' }, n: { $sum: 1 } } },
   ]);
   return rows.map((r) => ({ date: r._id.d, method: r._id.m, erp: r._id.p ? 'pending' : 'posted', amountPoisha: r.s, count: r.n }));
