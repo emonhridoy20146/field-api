@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid } from '../../core/db/index.js';
-import { hashPassword, randomToken, sha256, verifyPassword } from '../../core/security/crypto.js';
+import { hashPassword, normalizeBdPhone, randomToken, sha256, verifyPassword } from '../../core/security/crypto.js';
 import { signAccessToken } from '../../core/security/jwt.js';
 import { sharesBranch, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
@@ -147,7 +147,9 @@ async function issueTokens(user: UserView, client: 'app' | 'web', meta: RequestM
 
 export async function login(input: LoginInput, meta: RequestMeta, deviceInfo: DeviceInfo) {
   const ident = input.phone ?? input.username ?? '';
-  const acctKey = `acct:${ident.replace(/\s/g, '').toLowerCase()}`;
+  // One key per account however the phone is written: the lookup below accepts 017…, 88017…, +88017… and dashes
+  // anywhere, and a key built from the raw text gave each spelling its own five attempts (no lock at all).
+  const acctKey = `acct:${(input.phone ? normalizeBdPhone(input.phone) : null) ?? ident.replace(/\s/g, '').toLowerCase()}`;
   const ipKey = `ip:${meta.ip}`;
   // FR-AUTH-005: the account lock (5 / 15 min) always applies. The IP lock has a much higher threshold (setting
   // auth.ipLockFailures, default 50) and does not stop a known device or browser of the user (ADR-064).
