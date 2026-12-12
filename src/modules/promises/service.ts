@@ -207,12 +207,33 @@ async function refreshFollowUpId(parentId: string): Promise<void> {
   if (next) await resolveInboxItem(noFollowUpKey(parentId));
 }
 
+/**
+ * What follows the insert of a new promise, done again for a retry of the same clientId. The insert comes first and
+ * the rest is not in a transaction, so a request that died in between left the promise saved and the older open one
+ * not superseded (later judged `broken` on its own: a false broken promise, with its inbox item and break count), no
+ * feed entry and no cycle; the retry used to answer 200 and leave it so. Every step is safe to repeat.
+ */
+async function finishCreate(p: Lean): Promise<void> {
+  if (p.status === 'open') {
+    const older = (await PromiseModel.find({ customerId: p.customerId, status: 'open', _id: { $ne: p._id }, createdAt: { $lte: p.createdAt }, ...(p.erpPlanId ? { erpPlanId: { $in: [p.erpPlanId, null] } } : {}) }).lean()) as Lean[];
+    for (const o of older) {
+      const r = await PromiseModel.updateOne({ _id: o._id, status: 'open' }, { $set: { status: 'superseded', closedAt: ctx().clock.now(), closeReason: `superseded by ${p._id.toHexString()}` } });
+      if (r.modifiedCount === 1) await touch(o);
+    }
+  }
+  await syncOverlay(p.customerId);
+  await touch(p);
+  if (p.followUpOf) await refreshFollowUpId(p.followUpOf as string);
+  await recomputeCycle(p.customerId as string);
+}
+
 /** FR-PRM-001: one open promise per plan; a new one supersedes the old (history kept). Idempotent by clientId. */
 export async function create(user: AuthUser, input: z.infer<typeof createSchema>, meta?: RequestMeta): Promise<{ statusCode: 200 | 201; body: Awaited<ReturnType<typeof named>> }> {
   const prior = (await PromiseModel.findOne({ clientId: input.clientId }).lean()) as Lean | null;
   if (prior) {
     if (prior.createdBy !== user.id) throw new AppError('IDEMPOTENCY_MISMATCH', { clientId: input.clientId });
-    return { statusCode: 200, body: await named(prior) };
+    await finishCreate(prior);
+    return { statusCode: 200, body: await named((await PromiseModel.findById(prior._id).lean()) as Lean) };
   }
   const c = await getCustomerRef(user, input.customerId);
   if (!c?.branchId) throw notFound('customer');
