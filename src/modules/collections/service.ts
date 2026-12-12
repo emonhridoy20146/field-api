@@ -619,16 +619,32 @@ export async function onDeferred(p: { collectionId: string }) {
   await CollectionModel.updateOne({ _id: p.collectionId }, { $set: { 'erp.deferred': true } });
 }
 
-/** Record-only mode ended (or outbox lost an item): re-enqueue `received` collections that have no live job. */
+/** A collection still `posting` this long after its last status change, with no live ERP job, lost its answer. */
+const POSTING_STUCK_MS = 15 * 60_000;
+
+/**
+ * Record-only mode ended (or outbox lost an item): re-enqueue `received` collections that have no live job.
+ *
+ * Also `posting` ones whose ERP answer was lost: the outcome reaches us as an in-process event, and when applying it
+ * failed (a database error at that moment) the outbox item was already finished, so the collection stayed `posting`
+ * for good although the ERP had the money (or had refused it). The new job asks the ERP by the same key first
+ * (`checkFirst`) and only posts when the ERP does not know it, so nothing is posted twice.
+ */
 export async function requeueStuck(): Promise<number> {
-  const cutoff = new Date(ctx().clock.now().getTime() - 10 * 60_000);
+  const now = ctx().clock.now().getTime();
+  const cutoff = new Date(now - 10 * 60_000);
   // 1.35.0: only what a deposit handed in; a collection still in hand waits for its deposit.
-  const rows = (await CollectionModel.find({ status: 'received', receivedAt: { $lt: cutoff }, 'deposit.id': { $ne: null } }).limit(500).lean()) as Lean[];
+  const received = (await CollectionModel.find({ status: 'received', receivedAt: { $lt: cutoff }, 'deposit.id': { $ne: null } }).limit(500).lean()) as Lean[];
+  const posting = ((await CollectionModel.find({ status: 'posting', receivedAt: { $lt: cutoff } }).limit(500).lean()) as Lean[]).filter((c) => {
+    const last = (c.statusHistory as { at: Date }[] | undefined)?.at(-1)?.at;
+    return !last || now - last.getTime() >= POSTING_STUCK_MS;
+  });
   let n = 0;
-  for (const c of rows) {
+  for (const c of [...received, ...posting]) {
     if (await hasActive(OUTBOX, { collectionId: c._id.toHexString() })) continue;
     const u = await getUser(c.collectorId);
-    await enqueue(OUTBOX, jobFor(c, u?.erpEmployeeId ?? null, c.erp?.key ?? c.idempotencyKey, u ? u.name.en || u.name.bn : null) as unknown as Record<string, unknown>);
+    const job = jobFor(c, u?.erpEmployeeId ?? null, c.erp?.key ?? c.idempotencyKey, u ? u.name.en || u.name.bn : null);
+    await enqueue(OUTBOX, { ...job, ...(c.status === 'posting' ? { checkFirst: true } : {}) } as unknown as Record<string, unknown>);
     await CollectionModel.updateOne({ _id: c._id }, { $set: { 'erp.deferred': false } });
     n++;
   }
