@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — a promise sent again after a request that died stayed half done (FR-PRM-001; no contract change)
+- `POST /promises` (and the `promise` sync item) inserts the promise first; superseding the older open promise, the change-feed entry, the customer's open-promise dates and the promise cycle follow outside a transaction. A request that died in between left all of that undone, and the retry with the same `clientId` answered 200 and left it so: the older promise stayed open and was later judged `broken` on its own (a false broken promise with its inbox item and break count), and other phones never saw the new promise. A retry now finishes those steps (each is safe to repeat); it supersedes only promises older than itself, so a late retry of an old promise never closes a newer one.
+- Tests: `test/integration/promise-replay.test.ts`.
 ### Security — a push token could make an unapproved phone active (FR-AUTH-007; no contract change)
 - `POST /devices/push-token` inserted an `active` device row when the named device had none. A person whose role needs an approved phone could sign in as a browser (no device on the session), register a token for a second phone, and then sign in on that phone without a manager's approval; the first phone was then unbound as "over the limit". The route now only stores the token on a device the caller already has; for a role that needs approval no row is ever created here (the answer stays 204). Roles without the phone rule (`devices.multiDeviceRoles`) and deployments with `module.devices` off are unchanged.
 - Tests: `test/integration/devices.test.ts`.
