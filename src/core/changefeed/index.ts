@@ -1,5 +1,6 @@
 import { Schema, model, type ClientSession } from 'mongoose';
 import { ctx } from '../context/index.js';
+import { withTransaction } from '../db/index.js';
 
 /**
  * Mobile change feed (FR-SYNC-001). Lives in core because every module writes to it inside its own
@@ -48,11 +49,24 @@ export interface ChangeInput {
   reason?: string;
 }
 
+/**
+ * Writes feed entries. Howlader's feed is always written in a transaction (the caller's, or one of its own): the seq
+ * counter and the rows become visible together. Before, a write without a session raised the counter first and
+ * inserted the rows a moment later; a pull in between read the new head, found no row for it and moved the device's
+ * cursor past it, so that phone never received the change (a posted collection, a new balance) until the record
+ * changed again. In a transaction the counter is also held until commit, so seqs become visible in order.
+ */
 export async function recordChanges(changes: ChangeInput[], session?: ClientSession, target: FeedTarget = howlader): Promise<void> {
   const real = changes
     .map((c) => ({ ...c, userIds: c.userIds.filter((u): u is string => !!u) }))
     .filter((c) => c.userIds.length > 0 || !!c.fanoutBranchId);
   if (!real.length) return;
+  // Another feed target (Microfinance, own connection) keeps its own session handling.
+  if (!session && target === howlader) return withTransaction((own) => writeChanges(real, own, target));
+  return writeChanges(real, session, target);
+}
+
+async function writeChanges(real: ChangeInput[], session: ClientSession | undefined, target: FeedTarget): Promise<void> {
   const last = await nextSeq('sync_seq', session, real.length, target);
   const first = last - real.length + 1;
   const at = ctx().clock.now();
