@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Security — a push token could make an unapproved phone active (FR-AUTH-007; no contract change)
+- `POST /devices/push-token` inserted an `active` device row when the named device had none. A person whose role needs an approved phone could sign in as a browser (no device on the session), register a token for a second phone, and then sign in on that phone without a manager's approval; the first phone was then unbound as "over the limit". The route now only stores the token on a device the caller already has; for a role that needs approval no row is ever created here (the answer stays 204). Roles without the phone rule (`devices.multiDeviceRoles`) and deployments with `module.devices` off are unchanged.
+- Tests: `test/integration/devices.test.ts`.
 ### Fixed — three records that stayed wrong: "cash over limit" item, a pin decided twice, a customer missing in the ERP (FR-CASH-002, FR-CUS-008, FR-ERP-003; no contract change)
 - Inbox `cash.over_limit` closed only on `cash.deposit.verified`, an event that no longer exists since deposits are final (1.35.0, ADR-049): the high-severity item stayed open after the person had handed everything in and kept the dashboard's attention count up. The cash module now emits `cash.limit_cleared` when a deposit takes the person from over the limit back under it, and the item closes on that. The cash manifest's `emits` now names `cash.deposit.submitted` and `cash.limit_cleared`.
 - `POST /location-proposals/{id}/decision`: the write was not conditioned on `pending`, so two decisions at the same moment (two managers, a double tap) both went through: a pin applied while the proposal ended `rejected`, the proposer told both. The decision is claimed on `pending`; the loser gets 409 `INVALID_STATE` `ALREADY_DECIDED` (the code it already gave for a later repeat).

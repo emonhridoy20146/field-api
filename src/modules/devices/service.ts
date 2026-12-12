@@ -226,6 +226,16 @@ export async function registerPushToken(user: AuthUser, deviceId: string, fcmTok
   await DeviceModel.updateMany({ fcmToken, deviceId: { $ne: deviceId } }, { $set: { fcmToken: null } });
   const existing = await DeviceModel.findOne({ deviceId }).lean();
   if (existing && existing.userId !== user.id) throw notFound('device');
+  if (existing) {
+    await DeviceModel.updateOne({ deviceId, userId: user.id }, { $set: { fcmToken, lastSeenAt: now } });
+    return;
+  }
+  // No row yet. A role that needs an approved phone (FR-AUTH-007) never gets one here: this used to insert an
+  // `active` device for whatever id the caller named, so a web session (no device) could register a second phone
+  // and then sign in on it without a manager's approval. Their phone gets its row at login (`loginGuard`).
+  if (await isEnabledForUser('module.devices', user)) {
+    if (isDeviceBound(user.role, await getSetting<string[]>('devices.multiDeviceRoles'))) return;
+  }
   await DeviceModel.updateOne(
     { deviceId },
     { $set: { fcmToken, lastSeenAt: now }, $setOnInsert: { userId: user.id, branchId: user.branchIds[0] ?? null, status: 'active', boundAt: now } },
