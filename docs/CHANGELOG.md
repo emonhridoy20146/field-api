@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — a deposit or sync item whose request died could never be sent again (FR-SYNC-002, FR-CASH-003; no contract change)
+- `withIdempotency` (every `/sync/push` item and `POST /cash/deposits`) writes a `pending` record before the work. A request stopped in the middle (the host ends a function at 60 s) left it `pending` for good, and every retry answered 409 `INVALID_STATE` `REQUEST_IN_PROGRESS`: the phone's queue never emptied and staff saw "not sent" although the deposit could already be saved. A retry now takes over a `pending` record older than 2 minutes (`STALE_PENDING_MS`; one retry wins) and runs the item again. Howlader's store only; Microfinance's own store is unchanged.
+- `POST /cash/deposits`: when the deposit of that `clientId` is already saved (an earlier run saved it but its answer was never stored), the saved deposit is answered instead of a 500 on the unique `clientId`; the same `clientId` with another amount or destination is 409 `IDEMPOTENCY_MISMATCH`. Never a second deposit.
+- No contract, model or migration change. Tests: `test/integration/idempotency-stale.test.ts`.
 ### Fixed — a collection could stay "posting" for good after the ERP had answered (FR-COL-008; no contract change)
 - The ERP outcome of a post (`erp.payment.posted` / `rejected` / `failed`) reaches the collections module as an in-process event whose handler errors are only logged. When applying it failed (a database error at that moment) the outbox item was already finished, so the collection stayed `posting` although the ERP had the money or had refused it, and nothing looked at it again (`collections.requeue-stuck` only took `received`).
 - `collections.requeue-stuck` (every 10 minutes) now also takes a collection that is `posting` for 15 minutes since its last status change and has no live ERP job. The new job carries `checkFirst`: the ERP is asked by the collection's own idempotency key first and the payment is posted only when the ERP does not know it, so nothing is posted twice and no new key is made.

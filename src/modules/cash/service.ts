@@ -213,6 +213,14 @@ function view(d: Lean, userName?: string) {
  */
 export async function createDeposit(user: AuthUser, key: string, input: z.infer<typeof depositSchema>, meta: RequestMeta) {
   return withIdempotency('deposit', `${user.id}:${key}`, payloadHash(input as unknown as Record<string, unknown>, ['clientId', 'amountPoisha', 'destination', 'depositedAt']), async () => {
+    // An earlier run of this same request saved the deposit but died before its answer was stored (the idempotency
+    // record was left `pending`, or its last write failed): answer with that deposit instead of failing on the
+    // unique clientId, which left the phone retrying for ever although the money was handed in.
+    const saved = (await DepositModel.findOne({ clientId: input.clientId }).lean()) as Lean | null;
+    if (saved) {
+      if (saved.userId !== user.id || saved.amountPoisha !== input.amountPoisha || saved.destination !== input.destination) throw new AppError('IDEMPOTENCY_MISMATCH', { idempotencyKey: key });
+      return { statusCode: 200, body: view(saved), entityId: saved._id.toHexString() };
+    }
     if (input.destination === 'bank' && !input.slipMediaId) throw businessRule('SLIP_REQUIRED');
     const pos = await positionOf(user.id);
     if (input.amountPoisha > pos.onHandPoisha) throw businessRule('DEPOSIT_EXCEEDS_ON_HAND', { onHandPoisha: pos.onHandPoisha });
