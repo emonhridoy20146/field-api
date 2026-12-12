@@ -1,6 +1,7 @@
 import { Schema, model, type ClientSession } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
+import { withTransaction } from '../../core/db/index.js';
 import { canonicalJson } from '../../core/idempotency/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
@@ -48,6 +49,10 @@ export function computeHash(prevHash: string, body: Record<string, unknown>): st
  * commits atomically with the change it describes.
  */
 export async function record(entry: AuditEntryInput, session?: ClientSession): Promise<void> {
+  // Without a caller transaction the entry still gets one of its own: the chain head and the log row are two
+  // writes, and a process stopped between them left a head whose row does not exist, so every later entry failed
+  // chain verification (FR-AUD-004) from then on.
+  if (!session) return withTransaction((own) => record(entry, own));
   const base = {
     at: ctx().clock.now(),
     ...actorFields(entry.actor),

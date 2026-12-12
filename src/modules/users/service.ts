@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
-import { isDuplicateKey, isOid } from '../../core/db/index.js';
+import { isDuplicateKey, isOid, withTransaction } from '../../core/db/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import { hashPassword, normalizeBdPhone, temporaryPassword, verifyPassword } from '../../core/security/crypto.js';
 import { OFFICE_ADMIN_ROLES, ROLES, hasAllBranches, isSuperAdmin, type AuthUser, type Role } from '../../core/security/types.js';
@@ -247,14 +247,14 @@ export async function create(actor: AuthUser, input: z.infer<typeof createSchema
   if (!canManageTarget(actor, input)) throw new AppError('FORBIDDEN', { permission: 'user.manage', reason: 'role_or_branch_out_of_scope' });
   const temp = temporaryPassword();
   try {
-    const doc = await UserModel.create({
-      ...input,
-      phone: phoneOrFail(input.phone),
-      passwordHash: await hashPassword(temp),
-      mustChangePassword: true,
+    const fields = { ...input, phone: phoneOrFail(input.phone), passwordHash: await hashPassword(temp), mustChangePassword: true };
+    // The change and its audit entry commit together (CLAUDE.md §3): never a user without the record of who made them.
+    const view = await withTransaction(async (session) => {
+      const [doc] = await UserModel.create([fields], { session });
+      const v = toView(doc as unknown as UserDoc);
+      await audit.record({ actor, action: 'user.created', entity: 'user', entityId: v.id, branchId: v.branchIds[0] ?? null, after: v, meta }, session);
+      return v;
     });
-    const view = toView(doc as unknown as UserDoc);
-    await audit.record({ actor, action: 'user.created', entity: 'user', entityId: view.id, branchId: view.branchIds[0] ?? null, after: view, meta });
     await ctx().bus.emit('user.created', { userId: view.id });
     return { user: view, temporaryPassword: temp };
   } catch (e) {
@@ -279,10 +279,13 @@ export async function update(actor: AuthUser, id: string, input: z.infer<typeof 
   const set: Record<string, unknown> = { ...rest };
   if (rest.phone) set.phone = phoneOrFail(rest.phone);
   try {
-    const doc = await UserModel.findOneAndUpdate({ _id: id, version: before.version }, { $set: set, $inc: { version: 1 } }, { new: true }).lean();
-    if (!doc) throw new AppError('PRECONDITION_FAILED');
-    const after = toView(doc as unknown as Lean);
-    await audit.record({ actor, action: 'user.updated', entity: 'user', entityId: id, branchId: after.branchIds[0] ?? null, before, after, reason: reason ?? null, meta });
+    const after = await withTransaction(async (session) => {
+      const doc = await UserModel.findOneAndUpdate({ _id: id, version: before.version }, { $set: set, $inc: { version: 1 } }, { new: true, session }).lean();
+      if (!doc) throw new AppError('PRECONDITION_FAILED');
+      const a = toView(doc as unknown as Lean);
+      await audit.record({ actor, action: 'user.updated', entity: 'user', entityId: id, branchId: a.branchIds[0] ?? null, before, after: a, reason: reason ?? null, meta }, session);
+      return a;
+    });
     await ctx().bus.emit('user.updated', {
       userId: id,
       roleChanged: before.role !== after.role,
@@ -302,8 +305,11 @@ export async function resetPassword(actor: AuthUser, id: string, meta: RequestMe
   if (!u || !inViewScope(actor, u)) throw notFound('user');
   if (!canManageTarget(actor, u)) throw new AppError('FORBIDDEN', { permission: 'user.manage' });
   const temp = temporaryPassword();
-  await UserModel.updateOne({ _id: id }, { $set: { passwordHash: await hashPassword(temp), mustChangePassword: true }, $inc: { version: 1 } });
-  await audit.record({ actor, action: 'user.password_reset', entity: 'user', entityId: id, branchId: u.branchIds[0] ?? null, meta });
+  const passwordHash = await hashPassword(temp);
+  await withTransaction(async (session) => {
+    await UserModel.updateOne({ _id: id }, { $set: { passwordHash, mustChangePassword: true }, $inc: { version: 1 } }, { session });
+    await audit.record({ actor, action: 'user.password_reset', entity: 'user', entityId: id, branchId: u.branchIds[0] ?? null, meta }, session);
+  });
   await ctx().bus.emit('user.password_reset', { userId: id });
   return { temporaryPassword: temp };
 }
@@ -316,12 +322,14 @@ export async function setActive(actor: AuthUser, id: string, active: boolean, re
   if (!active && u.role === 'super_admin' && (await activeSuperAdmins(id)) === 0) throw businessRule('LAST_SUPER_ADMIN');
   if (!active && !reason) throw businessRule('REASON_REQUIRED');
   const now = ctx().clock.now();
-  await UserModel.updateOne({ _id: id }, { $set: { active }, $inc: { version: 1 } });
-  // 1.79.0 (ADR-082): the deactivated span, so a collection recorded in it (offline, before the phone heard) is held
-  // for a manager when it arrives after a re-activation. Only on a real change.
-  if (!active && u.active) await UserModel.updateOne({ _id: id }, { $push: { inactivePeriods: { $each: [{ from: now, to: null }], $slice: -20 } } });
-  if (active && !u.active) await UserModel.updateOne({ _id: id, inactivePeriods: { $elemMatch: { to: null } } }, { $set: { 'inactivePeriods.$.to': now } });
-  await audit.record({ actor, action: active ? 'user.activated' : 'user.deactivated', entity: 'user', entityId: id, branchId: u.branchIds[0] ?? null, before: { active: u.active }, after: { active }, reason, meta });
+  await withTransaction(async (session) => {
+    await UserModel.updateOne({ _id: id }, { $set: { active }, $inc: { version: 1 } }, { session });
+    // 1.79.0 (ADR-082): the deactivated span, so a collection recorded in it (offline, before the phone heard) is held
+    // for a manager when it arrives after a re-activation. Only on a real change.
+    if (!active && u.active) await UserModel.updateOne({ _id: id }, { $push: { inactivePeriods: { $each: [{ from: now, to: null }], $slice: -20 } } }, { session });
+    if (active && !u.active) await UserModel.updateOne({ _id: id, inactivePeriods: { $elemMatch: { to: null } } }, { $set: { 'inactivePeriods.$.to': now } }, { session });
+    await audit.record({ actor, action: active ? 'user.activated' : 'user.deactivated', entity: 'user', entityId: id, branchId: u.branchIds[0] ?? null, before: { active: u.active }, after: { active }, reason, meta }, session);
+  });
   await ctx().bus.emit(active ? 'user.activated' : 'user.deactivated', { userId: id, branchIds: u.branchIds, actorId: actor.id });
   return { id, active };
 }
