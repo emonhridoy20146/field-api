@@ -228,12 +228,13 @@ export async function recordEvent(user: AuthUser, input: z.infer<typeof eventSch
   const u = await getUser(user.id);
   if (!u) throw notFound('user');
   const at = new Date(input.at);
-  const date = businessDate(at);
   const prior = await AttendanceEventModel.findOne({ clientId: input.clientId }).lean();
   if (prior) {
     if (prior.userId !== user.id) throw new AppError('IDEMPOTENCY_MISMATCH', { clientId: input.clientId });
     return { statusCode: 200 as const, body: await recompute(u, prior.businessDate) };
   }
+  // A break or a work-out after Dhaka midnight belongs to the day that is still open from yesterday.
+  const date = (await openDayCarriedInto(u, at, input.type)) ?? businessDate(at);
   const now = ctx().clock.now();
   const flags: string[] = [];
   if (input.geo?.mock) flags.push('mock_location');
@@ -432,12 +433,25 @@ export async function todayCounts(user: AuthUser, branchId?: string) {
   };
 }
 
+/**
+ * Yesterday's business date when that day is still open at `at` (work-in yesterday, no work-out yet, before its
+ * auto-close time), else null. A late shift (ending after 21:00) runs past Dhaka midnight: its break and work-out
+ * events were filed under the new date, where they were "invalid sequence" events of a day that never started, and
+ * the real day never got its work-out. A work-in always starts the day it is made on.
+ */
+async function openDayCarriedInto(u: Pick<UserView, 'id' | 'branchIds' | 'shiftId'>, at: Date, type: string): Promise<string | null> {
+  if (type === 'work_in') return null;
+  const y = addDays(businessDate(at), -1);
+  const rows = (await AttendanceEventModel.find({ userId: u.id, businessDate: y, replacedBy: null }).lean()) as Lean[];
+  if (!rows.length) return null;
+  const shift = await resolveShift(u.shiftId, u.branchIds[0] ?? null);
+  const open = dutyIntervals(rows.map((e) => ({ id: e._id.toHexString(), type: e.type as EventType, at: e.at })), autoCloseAt(dhakaInstant(y, shift.end)));
+  return dutyStateAt(open, at) !== 'off_duty' ? y : null;
+}
+
 /** Is the user on duty (work-in, not on break / out) at this instant? Used to refuse off-duty location points. */
 export async function isOnDuty(userId: string, at: Date): Promise<boolean> {
-  const date = businessDate(at);
-  const rows = (await AttendanceEventModel.find({ userId, businessDate: date, replacedBy: null, at: { $lte: at } }).lean()) as Lean[];
-  const r = deriveDay({ events: rows.map((e) => ({ id: e._id.toHexString(), type: e.type, at: e.at })), shiftStart: at, shiftEnd: at, lateGraceMin: 0, maxBreakMin: 0, kind: 'working', now: at, closed: false });
-  return r.state === 'on_duty';
+  return dutyStateAt(await dutyWindows(userId, at, at), at) === 'on_duty';
 }
 
 /**
@@ -449,7 +463,10 @@ export async function dutyWindows(userId: string, from: Date, to: Date): Promise
   const out: DutyIntervals = { duty: [], breaks: [] };
   if (!u) return out;
   const shift = await resolveShift(u.shiftId, u.branchIds[0] ?? null);
-  const rows = (await AttendanceEventModel.find({ userId, businessDate: { $gte: businessDate(from), $lte: businessDate(to) }, replacedBy: null }).lean()) as Lean[];
+  // From the day before: a day that is still open (until its auto-close time) reaches into the next date. Reading
+  // only the dates of [from, to] made everyone working past Dhaka midnight "off duty" at 00:00, so their points
+  // were refused and they vanished from the live map.
+  const rows = (await AttendanceEventModel.find({ userId, businessDate: { $gte: addDays(businessDate(from), -1), $lte: businessDate(to) }, replacedBy: null }).lean()) as Lean[];
   const byDate = new Map<string, DayEvent[]>();
   for (const e of rows) byDate.set(e.businessDate, [...(byDate.get(e.businessDate) ?? []), { id: e._id.toHexString(), type: e.type as EventType, at: e.at }]);
   for (const [date, events] of byDate) {

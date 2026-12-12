@@ -54,3 +54,45 @@ describe('a day still open after Dhaka midnight', () => {
     expect(absences).toHaveLength(before);
   });
 });
+
+describe('a late shift that runs past Dhaka midnight (shift 13:00–22:00, open until 01:00)', () => {
+  const geo = { lat: 22.7, lng: 90.37, accuracyM: 8 };
+  it('stays on duty after 00:00, its work-out closes the day it started, and it is off duty after the auto-close time', async () => {
+    const { isOnDuty, dutyWindows } = await import('../../src/modules/attendance/service.js');
+    const { dutyStateAt } = await import('../../src/modules/attendance/domain/day.js');
+    t.clock.set('2026-11-17T08:00:00Z'); // Tuesday 14:00 Dhaka
+    const fs = await as(t, '01700000003');
+    expect((await fs.post('/attendance/events', { clientId: randomUUID(), type: 'work_in', at: '2026-11-17T08:00:00Z', geo })).status).toBe(201);
+
+    t.clock.set('2026-11-17T18:10:00Z'); // 00:10 Dhaka on the 18th: still working
+    const at = t.clock.now();
+    expect(await isOnDuty(s.fs1.id, at)).toBe(true);
+    expect(dutyStateAt(await dutyWindows(s.fs1.id, at, at), at)).toBe('on_duty');
+    // a colleague who never came is not on duty
+    expect(await isOnDuty(s.fs2.id, at)).toBe(false);
+
+    // work-out at 00:20: filed under the 17th, the day it ends
+    const again = await as(t, '01700000003');
+    const out = await again.post('/attendance/events', { clientId: randomUUID(), type: 'work_out', at: '2026-11-17T18:20:00Z', geo });
+    expect(out.status).toBe(201);
+    expect(out.body).toMatchObject({ businessDate: '2026-11-17', lastOut: '2026-11-17T18:20:00.000Z' });
+    expect(out.body.flags ?? []).not.toContain('invalid_sequence');
+    expect(await isOnDuty(s.fs1.id, new Date('2026-11-17T18:25:00Z'))).toBe(false);
+    const bm = await as(t, '01700000002');
+    const days = await bm.get(`/attendance/days?from=2026-11-17&to=2026-11-18&userId=${s.fs1.id}`);
+    expect(days.body[0]).toMatchObject({ businessDate: '2026-11-17', dutyMin: 10 * 60 + 20 });
+    expect(days.body[1]).toMatchObject({ businessDate: '2026-11-18', status: 'not_started', firstIn: null });
+  });
+
+  it('without a work-out the day stops counting as duty at its auto-close time, and a new work-in starts the new day', async () => {
+    const { isOnDuty } = await import('../../src/modules/attendance/service.js');
+    t.clock.set('2026-11-18T08:00:00Z'); // Wednesday 14:00 Dhaka
+    const fs = await as(t, '01700000004');
+    await fs.post('/attendance/events', { clientId: randomUUID(), type: 'work_in', at: '2026-11-18T08:00:00Z', geo });
+    expect(await isOnDuty(s.fs2.id, new Date('2026-11-18T18:59:00Z'))).toBe(true); // 00:59
+    expect(await isOnDuty(s.fs2.id, new Date('2026-11-18T19:01:00Z'))).toBe(false); // 01:01, past shift end + 3 h
+    t.clock.set('2026-11-19T07:00:00Z');
+    const next = await (await as(t, '01700000004')).post('/attendance/events', { clientId: randomUUID(), type: 'work_in', at: '2026-11-19T07:00:00Z', geo });
+    expect(next.body.businessDate).toBe('2026-11-19');
+  });
+});

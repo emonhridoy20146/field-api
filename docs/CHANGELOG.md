@@ -3,6 +3,11 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — staff working past Dhaka midnight are on duty until they check out or the day auto-closes (FR-LOC-001, FR-ATT-001, CLAUDE.md §2.12; no contract change)
+- `dutyWindows` read the attendance events of the asked dates only. A day that is still open reaches into the next date (it is open until shift end + 3 h, so past midnight for every shift ending after 21:00), but at 00:00 everyone was "off duty": their location points and state reports were refused (`OFF_DUTY`), they vanished from the live map and tracking status, and a visit's point was dropped. It now also reads the day before; an open day still counts only until its auto-close time, so no point outside duty hours is accepted.
+- `POST /attendance/events` (and sync `attendance_event`): a break or a work-out sent after midnight while yesterday's day is still open is filed under that day. It used to be filed under the new date as an invalid event of a day that never started, and the real day never got its work-out. A work-in always starts the day it is made on.
+- `isOnDuty` uses the same duty windows as everything else.
+- The default 09:00–21:00 shift (auto-close at 00:00) is unchanged. Tests: `test/integration/attendance-night.test.ts`.
 ### Fixed — a handover no longer takes customers from someone the manager gave them to meanwhile; one failing handover no longer blocks the rest (contract 1.85.0, FR-HO-003, FR-HO-006)
 - Holdings were checked only when the handover was made. It then waits up to 72 h for acceptance and may take effect on a later date; when it did, the receiver got a new assignment for every area and customer on it, and, being the newest, took them from whoever held them by then (a manager's reassignment in between, or another handover). The transfer now checks again when it is applied: an area the giver no longer holds, and a customer the giver holds neither directly nor as its current assignee, is left where it is. `Handover.skipped { areaIds, customerIds }` says what was left (also in the `handover.applied` audit entry).
 - The giver's direct customer assignments are ended with one read and one write for the whole handover (were two per customer inside the transaction).
