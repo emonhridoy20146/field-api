@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — "due today" stayed on yesterday's status (owner report 2026-12-12, FR-CUS-026; no contract change)
+- A customer's status (due today, overdue, missed) is stored and re-derived by `customers.recompute-derived`, which ran only at 00:05 Dhaka with a 6-hour catch-up. On 2026-12-12 no cron call came between 23:10 and 12:42, so the slot was missed and every customer kept yesterday's status: the phones' "আজকের কিস্তি" showed 1 customer instead of 3, and a customer appeared only after its page was refreshed (a fresh fetch re-derives that one customer). A run cut by the 60 s function limit had the same effect.
+- The job now runs every 10 minutes (`heavy`, so quick jobs go first) and stops at the call's budget; it only touches documents not yet derived for today, so a run with nothing to do is one query, and the next call finishes what a cut run left. Changed statuses go through the change feed as before, so phones get them on their next pull. New index `{ 'derived.computedFor': 1 }` (migration `customers/20261212-0001-customers-derived-computed-for`).
 ### Changed — the scheduled worker call follows the new live address (owner 2026-12-11; no code or contract change)
 - `.github/workflows/cron.yml` calls `https://field-api-one.vercel.app/api/cron` (the old `howlader-apps-api.vercel.app` deployment is disabled, so the 5-minute schedule reached nothing and the delta sync, outbox and daily jobs waited for an admin page). README owner steps updated to the same address.
 ### Added — where a visit was recorded (contract 1.81.0, FR-VIS-007)
