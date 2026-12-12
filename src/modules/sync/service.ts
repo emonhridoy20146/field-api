@@ -225,7 +225,10 @@ export async function push(user: AuthUser, input: z.infer<typeof pushSchema>, me
   // Without deviceState.outboxPending, the older pendingCount is the outbox count.
   const state = input.deviceState?.outboxPending === undefined && input.pendingCount !== undefined ? { ...input.deviceState, outboxPending: input.pendingCount } : input.deviceState;
   await touchState(user, { lastPushAt: now(), ...(input.pendingCount !== undefined ? { pendingReported: input.pendingCount } : {}), ...(input.mutations.length ? { lastError } : {}) }, meta, state);
-  return { serverTime: now().toISOString(), results };
+  // 1.83.0: the cash position after the batch, as a pull gives it. A push that succeeded followed by a pull that
+  // failed on a weak network left the phone's cash in hand wrong until the next good pull. Never fails the push.
+  const cash = (await effectivePermissions(user)).has('cash.deposit.record') && (await flagsFor(user))['module.cash'] ? await cashPositionOf(user.id).catch(() => undefined) : undefined;
+  return { serverTime: now().toISOString(), results, ...(cash ? { cash } : {}) };
 }
 
 // ---------------- health (FR-SYNC-005) ----------------
