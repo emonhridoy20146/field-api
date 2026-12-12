@@ -4,6 +4,7 @@ import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
+import { HybridRateLimitStore } from '../core/http/rate-limit-store.js';
 import { v7 as uuidv7 } from 'uuid';
 import type { Config } from '../core/config/index.js';
 import { setContext, type AppContext } from '../core/context/index.js';
@@ -99,6 +100,8 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
   await app.register(cookie);
   await app.register(rateLimit, {
     global: true,
+    // Shared counters for routes with their own limit (auth, ingest), per instance for the rest.
+    store: HybridRateLimitStore as never,
     max: 100,
     timeWindow: '1 minute',
     keyGenerator: (req) => req.user?.id ?? req.ip,

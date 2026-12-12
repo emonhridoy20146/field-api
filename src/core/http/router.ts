@@ -43,7 +43,7 @@ export interface RouteOpts {
   allowPasswordChangeRequired?: boolean;
   bodyLimit?: number;
   /** 1.56.0: a limit of its own instead of the global 100 per minute (e.g. the ERP webhook, keyed by IP). */
-  rateLimit?: { max: number; timeWindow: string };
+  rateLimit?: { max: number | (() => number); timeWindow: string };
 }
 
 export type Handler = (req: FastifyRequest, reply: FastifyReply) => Promise<unknown>;

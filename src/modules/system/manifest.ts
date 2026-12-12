@@ -19,6 +19,8 @@ export const manifest: ModuleManifest = {
       { collection: 'outbox', key: { status: 1, nextAttemptAt: 1 } },
       { collection: 'outbox', key: { type: 1, status: 1, nextAttemptAt: 1 } },
     ]),
+    // Shared rate-limit counters: a counter is useless an hour after its window ended.
+    indexMigration('20261212-0002-rate-limits-ttl', [{ collection: 'rate_limits', key: { resetAt: 1 }, options: { expireAfterSeconds: 3600 } }]),
   ],
   init() {
     ctx().ports.minAppVersion = () => getSetting<string>('app.minVersion');

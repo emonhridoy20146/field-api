@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { defineRoutes, perm, requestMeta, requireUser } from '../../core/http/router.js';
 import { parse } from '../../core/http/index.js';
+import { ctx } from '../../core/context/index.js';
 import * as s from './service.js';
 import * as tracking from './tracking.js';
 
@@ -9,7 +10,7 @@ const who = { userId: z.string().max(64), date: z.string().max(10) };
 export const locationRoutes = defineRoutes((r) => {
   // Only people who record attendance (field staff) send points; the global rate limit stays in force (CLAUDE.md §3).
   // 1.49.0 (ADR-067): also accepts `Authorization: Tracking <token>` from the native service; no other route does.
-  r.post('/location/points', { access: perm('attendance.record'), bodyLimit: 512 * 1024, trackingAuth: s.trackingUser }, async (req, reply) => {
+  r.post('/location/points', { access: perm('attendance.record'), bodyLimit: 512 * 1024, trackingAuth: s.trackingUser, rateLimit: { max: () => ctx().config.RATE_LIMIT_INGEST_PER_MIN, timeWindow: '1 minute' } }, async (req, reply) => {
     reply.code(200);
     return s.ingest(requireUser(req), parse(s.ingestSchema, req.body));
   });
