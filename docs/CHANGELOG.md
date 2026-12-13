@@ -3,7 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
-### Added — read one broadcast; broadcasts in the phone bootstrap (contract 1.93.0, FR-NOT-005, owner report)
+### Changed — one visit / one promise carry the list row's display refs (contract 1.92.0, admin-web request)
+- `GET /visits/{id}` answers `VisitListItem` (adds `customer {id,name,code}`, `user {id,name}`, `businessDate`, `checkInLocalTime`, co-work participant names) and `GET /promises/{id}` answers `PromiseListItem` (adds `customer`, `owner`, `maker` and the names). Both are supersets of the earlier `Visit` / `Promise`, so existing callers keep working; same scope and 404 as before. The sync loaders are unchanged. Tests extended in `test/integration/admin-web-asks.test.ts`.
+### Added — read one broadcast; broadcasts in the phone bootstrap (contract 1.93.0, FR-NOT-005, owner report; builds on #158 / 1.92.0)
 - `GET /broadcasts/{id}`: same scope as `GET /broadcasts`. Holders of notification.broadcast (office roles) read those in their scope, all for users who see every branch, without becoming recipients, so no acknowledgement is counted for them; everyone else reads those sent to them; else 404.
 - Sync entity `broadcast`: the loader follows the same rule (senders in scope too), and a fresh phone receives the last 60 days in its bootstrap (there was no snapshot, so a new phone had no notices). Default recipients are unchanged (field staff unless the sender picks other roles).
 - Test: `test/integration/broadcast-read.test.ts`.

@@ -11,7 +11,7 @@ export const visitRoutes = defineRoutes((r) => {
     s.list(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional(), userId: z.string().max(64).optional(), customerId: z.string().max(64).optional(), date: day.optional(), from: day.optional(), to: day.optional(), outcome: z.enum(s.OUTCOMES).optional(), coWork: z.enum(['true', 'false']).optional(), coWorkSessionId: z.string().max(64).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), cursor: z.string().max(200).optional() }), req.query)),
   );
   // 1.84.0: one visit by id (a shared link opens it even when it is not on the first page); out of scope is 404.
-  r.get('/visits/:id', { access: perm('visit.view') }, async (req) => s.get(requireUser(req), idOf(req)));
+  r.get('/visits/:id', { access: perm('visit.view') }, async (req) => s.getDetail(requireUser(req), idOf(req)));
   r.post('/visits', { access: perm('visit.record') }, async (req, reply) => {
     const res = await s.create(requireUser(req), parse(s.createSchema, req.body));
     reply.code(res.statusCode);
