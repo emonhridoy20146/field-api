@@ -38,3 +38,18 @@ describe('GET /customers?sort=distance (audit item 1)', () => {
     expect(r.body.nextCursor).toBeNull();
   });
 });
+
+describe('GET /customers/map over more than 5000 customers (audit item 9)', () => {
+  it('says the box was cut and how many it really holds', async () => {
+    const doc = (i: number) => ({ ...seedDoc(i, s.branchA, 'M', s.fs1.id), plans: [], location: { type: 'Point', coordinates: [90.6 + (i % 60) / 10_000, 22.85 + Math.floor(i / 60) / 10_000] } });
+    await CustomerModel.insertMany(Array.from({ length: 3000 }, (_, i) => doc(i))); // 2,053 + 3,000 > 5,000
+    const bm = await as(t, '01700000002');
+    const big = await bm.get('/customers/map?bbox=90.30,22.60,90.70,22.95&zoom=9');
+    expect(big.status).toBe(200);
+    expect(big.body).toMatchObject({ truncated: true, totalInBox: 5053 });
+    const drawn = big.body.clusters.reduce((n: number, c: { count: number }) => n + c.count, 0);
+    expect(drawn).toBe(5000);
+    const small = await bm.get(`/customers/map?bbox=90.36,22.70,90.38,22.72&zoom=16`);
+    expect(small.body).toMatchObject({ truncated: false, totalInBox: 3 });
+  });
+});

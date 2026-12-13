@@ -29,7 +29,7 @@ async function walk(path: string, limit: number) {
   let pages = 0;
   do {
     const sep = path.includes('?') ? '&' : '?';
-    const r = await c.get(`${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    const r: { status: number; body: unknown; headers: Record<string, unknown> } = await c.get(`${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
     expect(r.status).toBe(200);
     all.push(...(r.body as { id: string }[]).map((x) => x.id));
     cursor = (r.headers['x-next-cursor'] as string | undefined) ?? null;

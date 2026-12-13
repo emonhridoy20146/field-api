@@ -1021,6 +1021,9 @@ export const LIST_PROJECTION = {
   'fos.secondaryAddressPending': 1,
 } as const;
 
+/** Most customers one map request draws (pins or clusters). */
+export const MAP_MAX = 5000;
+
 /** Before the 2026-12-13 audit sort=distance sorted at most this many rows in memory; kept for callers that read it. */
 export const DISTANCE_SORT_MAX = 2000;
 
@@ -1449,7 +1452,12 @@ export async function map(
       },
     },
   });
-  const rows = (await CustomerModel.find(filter).select('name location derived fos plans.status returnedPlans.erpPlanId').limit(5000).lean()) as Doc[];
+  // Audit 2026-12-13 (item 9): at most MAP_MAX customers are drawn; when the box holds more the answer says so
+  // (`truncated`, `totalInBox`) instead of showing clusters that silently under-count.
+  const found = (await CustomerModel.find(filter).select('name location derived fos plans.status returnedPlans.erpPlanId').limit(MAP_MAX + 1).lean()) as Doc[];
+  const truncated = found.length > MAP_MAX;
+  const rows = truncated ? found.slice(0, MAP_MAX) : found;
+  const box2 = { truncated, totalInBox: truncated ? await CustomerModel.countDocuments(filter) : rows.length };
   const date = today();
   const pins = rows.map((c) => ({
     id: c._id.toHexString(),
@@ -1467,7 +1475,7 @@ export async function map(
     // 1.54.0 (FR-PRM-007)
     promiseState: ((c.fos?.promiseCycle as PromiseCycleOverlay | null | undefined)?.state ?? 'none') as string,
   }));
-  if ((q.zoom ?? 15) >= 13 && pins.length <= 2000) return { pins, clusters: [] };
+  if ((q.zoom ?? 15) >= 13 && pins.length <= 2000) return { pins, clusters: [], ...box2 };
   // Grid clustering: cell ≈ 1/8 of a tile at this zoom.
   const cell = 360 / 2 ** (q.zoom ?? 10) / 8;
   const cells = new Map<string, { lat: number; lng: number; count: number; statuses: CustomerStatus[]; pay: Partial<Record<PayState, number>> }>();
@@ -1482,6 +1490,7 @@ export async function map(
     cells.set(k, g);
   }
   return {
+    ...box2,
     pins: [],
     clusters: [...cells.values()].map((g) => ({
       lat: g.lat / g.count,

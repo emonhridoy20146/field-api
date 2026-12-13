@@ -949,6 +949,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  truncated: { type: boolean, description: 'Added in 1.102.0 (audit 2026-12-13): true when the box holds more than 5000 matching customers; only 5000 are drawn (pins or clusters). Zoom in or filter.' }
+                  totalInBox: { type: integer, description: 'Added in 1.102.0: how many customers match in the box (all of them, also when truncated)' }
                   pins: { type: array, items: { $ref: '#/components/schemas/MapPin' } }
                   clusters:
                     type: array
