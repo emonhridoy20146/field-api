@@ -1,6 +1,6 @@
 import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
-import { businessDate } from '../../core/time/index.js';
+import { addDays, businessDate, dhakaParts } from '../../core/time/index.js';
 import type { MfActor } from './auth.js';
 import { allDays, month as myAttendanceMonth, summarise } from './attendance.js';
 import { scopeFilter as customerScope } from './customers.js';
@@ -85,7 +85,11 @@ export async function portfolio(actor: MfActor, q: { branchId?: string }, opts: 
 /** FR-MF-209: one row per branch for today's business date; an upsert on (branchId, date), so a re-run overwrites the same row. */
 export async function snapshotPortfolio(): Promise<number> {
   const now = ctx().clock.now();
-  const date = businessDate(now);
+  // Scheduled at 23:55: a run that starts after Dhaka midnight (late cron call, or the runner starting a failed or cut
+  // run again) still belongs to the day that just closed, not to the new one.
+  const today = businessDate(now);
+  // (the slot's catch-up window is 6 hours, so before 06:00 Dhaka a run is the previous night's)
+  const date = dhakaParts(now).hour < 6 ? addDays(today, -1) : today;
   const live = statsByBranch(await activeLoanFacts({}));
   const ids = new Set([...(await MfBranch().find({}, { _id: 1 }).lean()).map((b) => String(b._id)), ...live.keys()]);
   for (const branchId of ids) {
