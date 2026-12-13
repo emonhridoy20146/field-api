@@ -29,10 +29,14 @@ describe('idempotency record left pending by a request that died', () => {
     expect(runs).toBe(0);
 
     t.clock.advance(1000);
-    // Two retries at once: one takes the record over, the other is told it is in progress.
+    // Two retries at once: one takes the record over and runs; the other is told it is in progress or, if it looked
+    // after the first had finished, gets the stored answer. Never a second run.
     const both = await Promise.allSettled([withIdempotency('test', key, hash, fn), withIdempotency('test', key, hash, fn)]);
-    expect(both.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(runs).toBe(1);
+    const ok = both.filter((r) => r.status === 'fulfilled').map((r) => (r as PromiseFulfilledResult<{ replayed: boolean; body: unknown }>).value);
+    expect(ok.filter((v) => !v.replayed)).toHaveLength(1);
+    for (const v of ok) expect(v.body).toEqual({ n: 1 });
+    for (const r of both) if (r.status === 'rejected') expect(r.reason).toMatchObject({ code: 'INVALID_STATE', details: { reason: 'REQUEST_IN_PROGRESS' } });
     const again = await withIdempotency('test', key, hash, fn);
     expect(again).toMatchObject({ replayed: true, body: { n: 1 } });
     // A different payload under the same key is still a mismatch, stale or not.
