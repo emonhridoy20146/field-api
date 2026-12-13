@@ -72,6 +72,16 @@ describe('GET /maps/config (1.95.0)', () => {
     expect((await config('web')).body.offline.allowed).toBe(false); // OSM public tiles: never
     await set({ 'map.providers': { admin: { provider: 'osm' }, app: { provider: 'custom', url: 'https://tiles.example.com/{z}/{x}/{y}.png', attribution: 'Own tiles' } } });
     expect((await config('app')).body).toMatchObject({ provider: 'custom', attribution: 'Own tiles', offline: { allowed: true, maxAreaKm2: 50, maxZoom: 17 } });
+    // 1.101.0: what may be saved, how much, how fast, for how long, and the terms note
+    const app = (await config('app')).body;
+    expectConforms('GET', '/maps/config', 200, app);
+    expect(app.offline).toMatchObject({ downloadUrl: 'https://tiles.example.com/{z}/{x}/{y}.png', maxTiles: 20_000, maxRequestsPerSecond: 2, refreshDays: 30 });
+    expect(app.offline.termsNote.en).toContain('own map server');
+    const web = (await config('web')).body;
+    expect(web.offline).toMatchObject({ allowed: false, downloadUrl: null });
+    expect(web.offline.termsNote.en).toContain('OpenStreetMap');
+    expect((await set({ 'map.offline': { allowed: true, maxAreaKm2: 50, maxZoom: 17, maxTiles: 5000, maxRequestsPerSecond: 4, refreshDays: 14 } })).status).toBe(200);
+    expect((await config('app')).body.offline).toMatchObject({ maxTiles: 5000, maxRequestsPerSecond: 4, refreshDays: 14 });
   });
 
   it('settings validate the shapes and key formats', async () => {
@@ -79,6 +89,7 @@ describe('GET /maps/config (1.95.0)', () => {
     expect((await set({ 'map.providers': { admin: { provider: 'custom' }, app: { provider: 'osm' } } })).status).toBe(400); // custom needs url
     expect((await set({ 'map.providers': { admin: { provider: 'osm', url: 'http://plain.example.com/{z}/{x}/{y}.png' }, app: { provider: 'osm' } } })).status).toBe(400);
     expect((await set({ 'map.offline': { allowed: true, maxAreaKm2: 0, maxZoom: 16 } })).status).toBe(400);
+    expect((await set({ 'map.offline': { allowed: true, maxAreaKm2: 10, maxZoom: 16, maxTiles: 10 } })).status).toBe(400);
   });
 });
 

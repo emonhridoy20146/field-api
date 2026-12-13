@@ -44,5 +44,13 @@ export const MAP_KEYS_SCHEMA = z
   .strict();
 
 export const MAP_OFFLINE_SCHEMA = z
-  .object({ allowed: z.boolean(), maxAreaKm2: z.number().int().min(1).max(5000), maxZoom: z.number().int().min(10).max(18) })
+  .object({
+    allowed: z.boolean(),
+    maxAreaKm2: z.number().int().min(1).max(5000),
+    maxZoom: z.number().int().min(10).max(18),
+    // 1.101.0 (optional, defaults in core/maps): how much one saved area may hold, how fast it may be fetched, when to refresh it.
+    maxTiles: z.number().int().min(100).max(200_000).optional(),
+    maxRequestsPerSecond: z.number().int().min(1).max(20).optional(),
+    refreshDays: z.number().int().min(1).max(365).optional(),
+  })
   .strict();

@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — offline map rules the app can follow (contract 1.101.0, FR-SET-005, staff-app request)
+- `MapConfig.offline` adds `downloadUrl` (the only URL that may be saved in bulk: the raster tile template, null when saving is not allowed), `maxTiles` (default 20000), `maxRequestsPerSecond` (2), `refreshDays` (30) and `termsNote` (a short Bangla/English note on the drawn provider's terms). `map.offline` accepts the three numbers as optional fields; old values stay valid.
+- No migration. Test: `test/integration/map-providers.test.ts`.
 ### Added — conflict hints and approver context on leave (contract 1.100.0, FR-SYNC-007, FR-ATT-020, staff-app request)
 - Sync push `conflict` and `Collection.conflict` add `resolutionHint` (`manager_review` | `office_fix` | `sent_for_approval`, a stable code the app translates; unknown conflict codes → manager_review) and `notifiedAt` (when the office was alerted; its inbox item is raised with the conflict, so for collections it equals `raisedAt`).
 - `GET /leave-requests` for attendance.manage callers adds `overlapsWith[]` (other pending/approved leave in the same branch on overlapping dates: id, user, dates, status) and `takenDaysThisYear` (days of the person's other approved leave in the calendar year of `from`). **No `balanceDays`:** FOS and the ERP HR API we read have no leave allowance, so a balance would invent a policy; it needs an owner decision (OD-43). Staff reading their own requests see neither field.

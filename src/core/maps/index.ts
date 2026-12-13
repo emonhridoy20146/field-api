@@ -24,6 +24,16 @@ interface ProviderInfo {
   offlineAllowed: boolean;
 }
 
+/** 1.101.0: what each provider's terms say about saving maps, shown next to the offline switch. Not legal advice; re-check the terms. */
+export const OFFLINE_TERMS: Record<MapProviderId, { en: string; bn: string }> = {
+  osm: { en: 'OpenStreetMap public tiles may not be bulk-downloaded or saved for offline use.', bn: 'ওপেনস্ট্রিটম্যাপের পাবলিক টাইল একসাথে নামানো বা অফলাইনে রাখা যাবে না।' },
+  barikoi: { en: 'Barikoi serves vector maps; saving them offline needs a plan that allows it.', bn: 'বারিকই ভেক্টর ম্যাপ দেয়; অফলাইনে রাখতে সেই সুবিধাসহ প্ল্যান লাগবে।' },
+  google: { en: 'Google Maps terms do not allow saving map tiles for offline use.', bn: 'গুগল ম্যাপের শর্তে টাইল অফলাইনে রাখা যায় না।' },
+  maptiler: { en: 'MapTiler allows offline use only on plans that include it.', bn: 'ম্যাপটাইলার শুধু সেই সুবিধাসহ প্ল্যানে অফলাইন ব্যবহার দেয়।' },
+  custom: { en: "Your own map server: follow its terms and keep the request rate low.", bn: 'নিজের ম্যাপ সার্ভার: তার শর্ত মানুন এবং কম হারে অনুরোধ পাঠান।' },
+};
+const OFFLINE_DEFAULTS = { maxTiles: 20_000, maxRequestsPerSecond: 2, refreshDays: 30 };
+
 export const PROVIDERS: Record<MapProviderId, ProviderInfo> = {
   // Public OSM tiles: light use, attribution, no bulk or offline download (OSMF tile usage policy).
   osm: { tile: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', style: null, attribution: '© OpenStreetMap contributors', maxZoom: 19, needsKey: false, offlineAllowed: false },
@@ -82,7 +92,7 @@ export const mapConfigQuery = z.object({ client: z.enum(['web', 'app']) });
 export interface MapSettings {
   choices: { admin: ClientChoice; app: ClientChoice };
   keys: Record<string, string>;
-  offline: { allowed: boolean; maxAreaKm2: number; maxZoom: number };
+  offline: { allowed: boolean; maxAreaKm2: number; maxZoom: number; maxTiles?: number; maxRequestsPerSecond?: number; refreshDays?: number };
 }
 const DEFAULT_SETTINGS: MapSettings = { choices: { admin: { provider: 'osm' }, app: { provider: 'osm' } }, keys: {}, offline: { allowed: false, maxAreaKm2: 100, maxZoom: 16 } };
 
@@ -137,7 +147,17 @@ export async function mapConfig(client: 'web' | 'app') {
     configuredProvider: c.provider,
     ...resolved,
     problem,
-    offline: { allowed: offlineOk, maxAreaKm2: offline.maxAreaKm2, maxZoom: Math.min(offline.maxZoom, resolved.maxZoom) },
+    offline: {
+      allowed: offlineOk,
+      maxAreaKm2: offline.maxAreaKm2,
+      maxZoom: Math.min(offline.maxZoom, resolved.maxZoom),
+      // 1.101.0: the only URL that may be saved in bulk (the raster tile template), or null when saving is not allowed
+      downloadUrl: offlineOk ? resolved.tileUrl : null,
+      maxTiles: offline.maxTiles ?? OFFLINE_DEFAULTS.maxTiles,
+      maxRequestsPerSecond: offline.maxRequestsPerSecond ?? OFFLINE_DEFAULTS.maxRequestsPerSecond,
+      refreshDays: offline.refreshDays ?? OFFLINE_DEFAULTS.refreshDays,
+      termsNote: OFFLINE_TERMS[resolved.provider],
+    },
     fallback: osmFallback(),
   };
 }

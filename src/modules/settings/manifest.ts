@@ -53,7 +53,7 @@ export const manifest: ModuleManifest = {
     {
       key: 'map.offline', label: { en: 'Offline maps', bn: 'অফলাইন ম্যাপ' }, help: { en: 'Whether the staff app may save map areas for offline use, and how large. Only providers whose terms allow it (never OSM public tiles or Google).', bn: 'স্টাফ অ্যাপ অফলাইনে ব্যবহারের জন্য ম্যাপের এলাকা রাখতে পারবে কিনা, আর কত বড়। শুধু যে সার্ভিসের শর্তে অনুমতি আছে (OSM পাবলিক টাইল বা Google কখনো নয়)।' }, group: 'map',
       type: 'json', default: { allowed: false, maxAreaKm2: 100, maxZoom: 16 }, schema: MAP_OFFLINE_SCHEMA,
-      description: 'FR-SET-005 (1.95.0) {allowed, maxAreaKm2 1..5000, maxZoom 10..18}; GET /maps/config reports allowed only for a provider whose terms permit offline use',
+      description: 'FR-SET-005 (1.95.0) {allowed, maxAreaKm2 1..5000, maxZoom 10..18; 1.101.0 optional maxTiles 100..200000 (20000), maxRequestsPerSecond 1..20 (2), refreshDays 1..365 (30)}; GET /maps/config reports allowed only for a provider whose terms permit offline use',
     },
     // Background location plugin choice (decision 2026-11-15: free now, paid switchable later from admin settings).
     // The paid plugin's licence key is bound to the app id and ships in the app build, never in this DB.

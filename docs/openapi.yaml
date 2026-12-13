@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.100.0
+  version: 1.101.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.101.0 (additive; FR-SET-005): `MapConfig.offline` adds `downloadUrl`, `maxTiles`, `maxRequestsPerSecond`, `refreshDays`, `termsNote`.
     1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
     GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
     1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
@@ -11419,7 +11420,18 @@ components:
         minZoom: { type: integer }
         maxZoom: { type: integer }
         problem: { type: [string, 'null'], enum: [KEY_MISSING, PROVIDER_UNAVAILABLE, null] }
-        offline: { type: object, required: [allowed, maxAreaKm2, maxZoom], properties: { allowed: { type: boolean }, maxAreaKm2: { type: integer }, maxZoom: { type: integer } } }
+        offline:
+          type: object
+          required: [allowed, maxAreaKm2, maxZoom]
+          properties:
+            allowed: { type: boolean }
+            maxAreaKm2: { type: integer }
+            maxZoom: { type: integer }
+            downloadUrl: { type: [string, 'null'], description: 'Added in 1.101.0. The only URL that may be saved in bulk (the raster tile template, {z}/{x}/{y}); null when saving is not allowed or the provider has no raster tiles' }
+            maxTiles: { type: integer, description: 'Added in 1.101.0. Most tiles one saved area may hold (owner setting map.offline.maxTiles, default 20000)' }
+            maxRequestsPerSecond: { type: integer, description: 'Added in 1.101.0. Download rate limit while saving (default 2)' }
+            refreshDays: { type: integer, description: 'Added in 1.101.0. Re-download (or drop) a saved area older than this (default 30)' }
+            termsNote: { allOf: [ { $ref: '#/components/schemas/I18nText' } ], description: 'Added in 1.101.0. A short note on the drawn provider''s terms for offline use' }
         fallback:
           type: object
           description: 'OpenStreetMap: draw this when the provider cannot be used or its tiles fail'
