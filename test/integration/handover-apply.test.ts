@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { as, createTestApp, seedBasics, type Seeded, type TestApp } from '../helpers/app.js';
 import { expectConforms } from '../helpers/openapi.js';
@@ -68,5 +69,29 @@ describe('handover taking effect', () => {
     expect(await assignee('100247')).toBe(s.fs2.id);
     expect(await assignee('100248')).toBe(s.fs2.id);
     expect(first).not.toBe(second);
+  });
+});
+
+describe('promises follow the customer when a temporary cover ends (option A)', () => {
+  it('open promises go back to whoever holds the customer; who promised and closed promises stay', async () => {
+    const { tick: run } = await import('../../src/modules/handovers/service.js');
+    const promises = db().collection('promises');
+    t.clock.set('2026-11-20T04:00:00Z');
+    const bm = await as(t, BM);
+    // fs2 holds 100246 since the first test; a two-day cover by fs1
+    const h = await bm.post('/handovers', { fromUserId: s.fs2.id, toUserId: s.fs1.id, customerIds: [ids['100246']], reason: 'Two-day leave cover', endDate: '2026-11-21' });
+    expect(h.status).toBe(201);
+    expect((await (await as(t, '01700000003')).post(`/handovers/${h.body.id}/accept`)).status).toBe(200);
+    expect(await assignee('100246')).toBe(s.fs1.id);
+    // during the cover fs1 takes a promise, and an older one of fs2 is closed
+    const p = await (await as(t, '01700000003')).post('/promises', { clientId: crypto.randomUUID(), customerId: ids['100246'], promisedDate: '2026-11-25', promisedAmountPoisha: 50_000 });
+    expect(p.status).toBe(201);
+    expect((await promises.findOne({ clientId: { $exists: true }, customerId: ids['100246'], status: 'open' }))!.ownerId).toBe(s.fs1.id);
+
+    t.clock.set('2026-11-22T04:00:00Z'); // the cover is over
+    expect((await run()).reverted).toBe(1);
+    expect(await assignee('100246')).toBe(s.fs2.id);
+    const open = await promises.findOne({ customerId: ids['100246'], status: 'open' });
+    expect(open).toMatchObject({ ownerId: s.fs2.id, createdBy: s.fs1.id });
   });
 });

@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — open promises go back with the customer when a temporary cover ends (FR-HO-006, FR-PRM-001; owner decision 2026-12-12, option A; no contract change)
+- When a cover ended, the customers went back to their staff member but their open promises stayed owned by the cover staff: the cover staff got the reminders and the kept / broken result, and the original staff member could not cancel them. Now `handover.reverted` carries the customers that went back and every open promise of them is owned again by whoever holds the customer. `createdBy` (who promised) and closed promises are never touched; the same rule as a handover, which already moves open promises to the receiver.
+- The change-feed entry of a moved promise goes to the old and the new owner and the branch (was a delete tombstone for the old owner, who can still read branch promises, ADR-046).
+- Tests: `test/integration/handover-apply.test.ts`.
 ### Fixed — staff working past Dhaka midnight are on duty until they check out or the day auto-closes (FR-LOC-001, FR-ATT-001, CLAUDE.md §2.12; no contract change)
 - `dutyWindows` read the attendance events of the asked dates only. A day that is still open reaches into the next date (it is open until shift end + 3 h, so past midnight for every shift ending after 21:00), but at 00:00 everyone was "off duty": their location points and state reports were refused (`OFF_DUTY`), they vanished from the live map and tracking status, and a visit's point was dropped. It now also reads the day before; an open day still counts only until its auto-close time, so no point outside duty hours is accepted.
 - `POST /attendance/events` (and sync `attendance_event`): a break or a work-out sent after midnight while yesterday's day is still open is filed under that day. It used to be filed under the new date as an invalid event of a day that never started, and the real day never got its work-out. A work-in always starts the day it is made on.
