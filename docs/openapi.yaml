@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.89.0
+  version: 1.90.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -3267,6 +3267,20 @@ paths:
       responses:
         '200': { description: OK, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/ReconciliationReport' } } } }
         '304': { description: Not modified (If-None-Match matched; 1.63.0) }
+  /reports/money-day:
+    get:
+      tags: [reports]
+      operationId: moneyDay
+      summary: Where the money of one business date is now, per branch and collector (1.90.0)
+      description: 'report.view (D3, 1.90.0, FR-REP-013). One row per branch in scope with collections or ERP field payments that day (a branchId outside the caller''s scope is 404), and a row per collector inside. `collected` counts only what counts as money (the #136 rule); `notCounted` is withdrawn, voided, refunded or ERP-reversed. Each counted collection is in exactly one of `handedIn` (a deposit took it) / `notHandedIn` (a part payment may already cover some of it, see /cash), and in one ERP state: `posted`, `waiting` (not sent yet or being sent) or `problem` (conflict or failed). `erpReported` is what the ERP reported as field payments for the day (cached copy; `erpFetchedAt` is its oldest fetch), and `balanced` / `mismatchCount` are the same comparison as /reports/reconciliation, which lists the mismatches. The field figures and the ERP figures are separate; never add them. Read-only; nothing is stored.'
+      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: date, in: query, required: true, schema: { type: string, format: date } }, { name: If-None-Match, in: header, schema: { type: string } } ]
+      responses:
+        '200': { description: OK, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/MoneyDayReport' } } } }
+        '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /reports/me/performance:
     get:
       tags: [reports]
@@ -11290,6 +11304,49 @@ components:
               totalOverdue: { $ref: '#/components/schemas/OverdueBucket' }
               badSuggested: { type: integer }
               tagged: { type: integer }
+    MoneyAmount:
+      type: object
+      required: [poisha, count]
+      properties: { poisha: { type: integer }, count: { type: integer, minimum: 0 } }
+    MoneyBuckets:
+      type: object
+      description: 'Added in 1.90.0 (D3). Field-system figures only.'
+      required: [collected, notCounted, handedIn, notHandedIn, erp]
+      properties:
+        collected: { type: object, required: [cashPoisha, nonCashPoisha, count], properties: { cashPoisha: { type: integer }, nonCashPoisha: { type: integer }, count: { type: integer, minimum: 0 } } }
+        notCounted: { $ref: '#/components/schemas/MoneyAmount' }
+        handedIn: { $ref: '#/components/schemas/MoneyAmount' }
+        notHandedIn: { $ref: '#/components/schemas/MoneyAmount' }
+        erp:
+          type: object
+          required: [posted, waiting, problem]
+          properties: { posted: { $ref: '#/components/schemas/MoneyAmount' }, waiting: { $ref: '#/components/schemas/MoneyAmount' }, problem: { $ref: '#/components/schemas/MoneyAmount' } }
+    MoneyDayReport:
+      type: object
+      description: 'Added in 1.90.0 (D3). GET /reports/money-day.'
+      required: [date, generatedAt, branches, totals]
+      properties:
+        date: { type: string, format: date }
+        generatedAt: { type: string, format: date-time }
+        totals: { $ref: '#/components/schemas/MoneyBuckets' }
+        branches:
+          type: array
+          items:
+            allOf:
+              - { $ref: '#/components/schemas/MoneyBuckets' }
+              - type: object
+                required: [branch, erpReported, balanced, mismatchCount, collectors]
+                properties:
+                  branch: { type: object, required: [id, code, name], properties: { id: { type: string }, code: { type: string }, name: { $ref: '#/components/schemas/I18nText' } } }
+                  erpReported: { type: object, required: [poisha, count, erpFetchedAt], properties: { poisha: { type: integer }, count: { type: integer, minimum: 0 }, erpFetchedAt: { type: [string, 'null'], format: date-time } }, description: 'What the ERP reported as field payments that day (not reversed); a cached copy, never added to the field figures' }
+                  balanced: { type: boolean }
+                  mismatchCount: { type: integer, minimum: 0 }
+                  collectors:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: '#/components/schemas/MoneyBuckets' }
+                        - { type: object, required: [collectorId, name], properties: { collectorId: { type: string }, name: { type: string } } }
     ReconciliationReport:
       type: object
       properties:
