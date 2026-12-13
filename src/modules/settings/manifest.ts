@@ -1,3 +1,4 @@
+import { MAP_KEYS_SCHEMA, MAP_OFFLINE_SCHEMA, MAP_PROVIDERS_SCHEMA } from './map-schemas.js';
 import type { ModuleManifest } from '../../core/module/types.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { settingsRoutes } from './routes.js';
@@ -36,6 +37,22 @@ export const manifest: ModuleManifest = {
       default: { id: 'osm-dev', urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '© OpenStreetMap contributors', maxZoom: 19, subdomains: [] },
       description: 'ADR-014 swappable tile provider; public OSM tiles are for development only',
       exposeToApp: true,
+    },
+    // 1.95.0 (FR-SET-005, ADR-085): the owner picks the map per client; keys are sensitive; OSM is always the fallback.
+    {
+      key: 'map.providers', label: { en: 'Map service', bn: 'ম্যাপ সার্ভিস' }, help: { en: 'Which map service the admin panel and the staff app use. OSM needs no key; the others need their key below. If a service fails, the map falls back to OSM.', bn: 'অ্যাডমিন প্যানেল ও স্টাফ অ্যাপ কোন ম্যাপ সার্ভিস ব্যবহার করবে। OSM-এ চাবি লাগে না; অন্যগুলোর জন্য নিচে চাবি দিন। সার্ভিস কাজ না করলে ম্যাপ OSM-এ ফিরে যাবে।' }, group: 'map',
+      type: 'json', default: { admin: { provider: 'osm' }, app: { provider: 'osm' } }, schema: MAP_PROVIDERS_SCHEMA,
+      description: 'FR-SET-005 (1.95.0) per client: provider osm | barikoi | google | maptiler | custom, optional url (tile template {z}/{x}/{y} or style.json, may contain {key}), attribution, minZoom, maxZoom. Read through GET /maps/config.',
+    },
+    {
+      key: 'map.keys', label: { en: 'Map service keys', bn: 'ম্যাপ সার্ভিসের চাবি' }, help: { en: 'The key of each map service. Hidden from everyone who cannot change settings, never shown in the audit log. Restrict each key to your domains and app in the provider\'s dashboard.', bn: 'প্রতিটি ম্যাপ সার্ভিসের চাবি। সেটিংস বদলাতে পারেন না এমন কেউ দেখবেন না, অডিট লগেও দেখা যাবে না। প্রোভাইডারের ড্যাশবোর্ডে চাবিটি আপনার ডোমেইন ও অ্যাপে সীমিত রাখুন।' }, group: 'map',
+      type: 'json', default: {}, sensitive: true, schema: MAP_KEYS_SCHEMA,
+      description: 'FR-SET-005 (1.95.0) {barikoi?, google?, maptiler?, custom?}; format checked per provider; sensitive (masked for non-managers and in audit)',
+    },
+    {
+      key: 'map.offline', label: { en: 'Offline maps', bn: 'অফলাইন ম্যাপ' }, help: { en: 'Whether the staff app may save map areas for offline use, and how large. Only providers whose terms allow it (never OSM public tiles or Google).', bn: 'স্টাফ অ্যাপ অফলাইনে ব্যবহারের জন্য ম্যাপের এলাকা রাখতে পারবে কিনা, আর কত বড়। শুধু যে সার্ভিসের শর্তে অনুমতি আছে (OSM পাবলিক টাইল বা Google কখনো নয়)।' }, group: 'map',
+      type: 'json', default: { allowed: false, maxAreaKm2: 100, maxZoom: 16 }, schema: MAP_OFFLINE_SCHEMA,
+      description: 'FR-SET-005 (1.95.0) {allowed, maxAreaKm2 1..5000, maxZoom 10..18}; GET /maps/config reports allowed only for a provider whose terms permit offline use',
     },
     // Background location plugin choice (decision 2026-11-15: free now, paid switchable later from admin settings).
     // The paid plugin's licence key is bound to the app id and ships in the app build, never in this DB.

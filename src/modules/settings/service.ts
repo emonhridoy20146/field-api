@@ -90,6 +90,16 @@ export function describe(d: SettingDef): { label: I18n; help: I18n; group: strin
 }
 
 /**
+ * 1.95.0: a sensitive setting (a map key) is never written to the audit log in clear: the entry says that it changed
+ * (`[hidden]`), not the value. Before, before/after carried the raw value.
+ */
+function auditValue(key: string, value: unknown): unknown {
+  const d = definitions().find((x) => x.key === key);
+  if (!d?.sensitive) return value;
+  return value === null || value === undefined ? null : '[hidden]';
+}
+
+/**
  * GET /settings/catalog: every setting the caller may read (the same set as GET /settings) with label, help, group,
  * unit, bounds, option labels, the value in force for the branch and that value in words. `source` says where the
  * value comes from (default, global, branch). A sensitive value is hidden from callers without settings.manage.
@@ -171,7 +181,7 @@ export async function update(
     await withTransaction(async (session) => {
       for (const c of checked) {
         await SettingModel.updateOne({ key: c.key, scope, branchId: input.branchId ?? null }, { $set: { value: c.value, updatedBy: user.id, updatedAt: ctx().clock.now() } }, { upsert: true, session });
-        await audit.record({ actor: user, action: 'settings.changed', entity: 'setting', entityId: c.key, branchId: input.branchId ?? null, before: { value: c.before }, after: { value: c.value }, reason: input.reason, meta }, session);
+        await audit.record({ actor: user, action: 'settings.changed', entity: 'setting', entityId: c.key, branchId: input.branchId ?? null, before: { value: auditValue(c.key, c.before) }, after: { value: auditValue(c.key, c.value) }, reason: input.reason, meta }, session);
       }
     });
   } finally {
@@ -188,7 +198,7 @@ export async function setSystem(key: string, value: unknown, branchId?: string):
   const v = validateValue(d, value);
   await withTransaction(async (session) => {
     await SettingModel.updateOne({ key, scope: branchId ? 'branch' : 'global', branchId: branchId ?? null }, { $set: { value: v, updatedAt: ctx().clock.now() } }, { upsert: true, session });
-    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: branchId ?? null, after: { value: v }, reason: 'system' }, session);
+    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: branchId ?? null, after: { value: auditValue(key, v) }, reason: 'system' }, session);
   });
   clearSettingsCache();
 }
@@ -204,7 +214,7 @@ export async function replaceUntouchedGlobal(key: string, from: unknown, to: unk
   const changed = await withTransaction(async (session) => {
     const r = await SettingModel.updateOne({ key, scope: 'global', value: from, updatedBy: null }, { $set: { value: v, updatedAt: ctx().clock.now() } }, { session });
     if (r.modifiedCount !== 1) return false;
-    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: null, before: { value: from }, after: { value: v }, reason: 'system' }, session);
+    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: null, before: { value: auditValue(key, from) }, after: { value: auditValue(key, v) }, reason: 'system' }, session);
     return true;
   });
   if (!changed) return 0;

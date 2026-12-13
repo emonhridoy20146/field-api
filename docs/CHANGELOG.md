@@ -3,6 +3,12 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — the owner chooses the map service; keys stay secret (contract 1.95.0, FR-SET-005, ADR-085)
+- Settings `map.providers` (per client — admin panel and staff app: `osm` | `barikoi` | `google` | `maptiler` | `custom`, optional url / attribution / zooms), `map.keys` (sensitive) and `map.offline` ({allowed, maxAreaKm2, maxZoom}). Shapes and key formats are validated.
+- `GET /maps/config?client=web|app` (any signed-in user): the tile template and/or style URL with the key, attribution, zooms, the offline rule and an OpenStreetMap `fallback`. No key, or a Google Map Tiles session that cannot be created → OSM with `problem`. Clients must draw the fallback when the provider fails. Offline is allowed only when the owner allows it and the provider's terms do (never OSM public tiles or Google).
+- `POST /maps/test-key` (settings.manage): loads one Dhaka tile server-side with a 5 s timeout and says OK / KEY_REFUSED / …; never returns the key.
+- **Fixed:** a setting marked sensitive was written to the audit log with its raw value (before and after). It is now `[hidden]` there. No setting was sensitive before, so nothing leaked.
+- `map.tileProvider` and `/meta/app-config.tileProvider` are unchanged. No migration. Test: `test/integration/map-providers.test.ts`.
 ### Fixed — server-changed attendance days reach the phone; `exempt` on my month (contract 1.94.0, owner report)
 - The phone's attendance history only learned of a day when something recorded a change for it, and three things did not: the nightly finalize (a no-show day that turned **absent** never reached a phone that had bootstrapped before), an **approved leave**, and a **holiday** added or removed. Now: finalize records every finalized day; an approved leave records each of its days up to today; settings emits `holiday.changed` and attendance records that day for the field staff it applies to (only days the phone holds: from the 1st of the previous month to today; later days come with `upcoming`). Changes go to the person's own phone only.
 - `GET /attendance/me/month` returns `exempt` (true for a user exempt from attendance, the reason `days` is empty). Additive.
