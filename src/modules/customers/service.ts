@@ -1021,7 +1021,7 @@ export const LIST_PROJECTION = {
   'fos.secondaryAddressPending': 1,
 } as const;
 
-/** sort=distance sorts in memory; it only ever covers the nearest this many in the radius. */
+/** Before the 2026-12-13 audit sort=distance sorted at most this many rows in memory; kept for callers that read it. */
 export const DISTANCE_SORT_MAX = 2000;
 
 /**
@@ -1038,12 +1038,19 @@ export async function list(user: AuthUser, q: ListQuery) {
       throw new AppError('VALIDATION_FAILED', {
         fields: [{ path: 'near', message: 'near is required for sort=distance' }],
       });
-    const all = (await CustomerModel.find(filter).select(LIST_PROJECTION).limit(DISTANCE_SORT_MAX).lean()) as Doc[];
+    // Audit 2026-12-13: the database orders by distance ($geoNear on the 2dsphere index). Before, up to 2000 rows of the
+    // radius were read in no order and sorted here, so in a dense area the nearest customers could be missing.
     const near = q.near;
-    const dist = (c: Doc) => haversineM(near, { lat: c.location.coordinates[1], lng: c.location.coordinates[0] });
-    all.sort((a, b) => dist(a) - dist(b) || a._id.toHexString().localeCompare(b._id.toHexString()));
-    rows = all.slice(offset, offset + q.limit);
-    hasMore = all.length > offset + q.limit;
+    const base = await buildFilter(user, { ...q, near: undefined } as ListQuery); // the radius is $geoNear's maxDistance
+    const found = (await CustomerModel.aggregate([
+      { $geoNear: { near: { type: 'Point', coordinates: [near.lng, near.lat] }, key: 'location', distanceField: '_distanceM', maxDistance: q.radiusM, spherical: true, query: base } },
+      { $sort: { _distanceM: 1, _id: 1 } },
+      { $skip: offset },
+      { $limit: q.limit + 1 },
+      { $project: LIST_PROJECTION },
+    ])) as Doc[];
+    hasMore = found.length > q.limit;
+    rows = found.slice(0, q.limit);
   } else {
     const found = (await CustomerModel.find(filter)
       .select(LIST_PROJECTION)
