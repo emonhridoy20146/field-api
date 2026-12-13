@@ -88,6 +88,11 @@ export const manifest: ModuleManifest = {
     ]),
     // C1: the cash in hand reads only a person's cash not handed in yet (works without it, only slower)
     indexMigration('20261213-0001-cash-in-hand-index', [{ collection: 'collections', key: { collectorId: 1, 'deposit.id': 1, method: 1, recordedAt: 1 } }]),
+    // Audit 2026-12-13 (item 6): GET /collections' default order, per branch and for all-branch users (works without them).
+    indexMigration('20261213-0002-collections-list-order', [
+      { collection: 'collections', key: { branchId: 1, recordedAt: -1, _id: -1 } },
+      { collection: 'collections', key: { recordedAt: -1, _id: -1 } },
+    ]),
   ],
   async init() {
     // ADR-046: phones that took their snapshot when staff held only their own records reload once.
