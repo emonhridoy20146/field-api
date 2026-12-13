@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — server-changed attendance days reach the phone; `exempt` on my month (contract 1.94.0, owner report)
+- The phone's attendance history only learned of a day when something recorded a change for it, and three things did not: the nightly finalize (a no-show day that turned **absent** never reached a phone that had bootstrapped before), an **approved leave**, and a **holiday** added or removed. Now: finalize records every finalized day; an approved leave records each of its days up to today; settings emits `holiday.changed` and attendance records that day for the field staff it applies to (only days the phone holds: from the 1st of the previous month to today; later days come with `upcoming`). Changes go to the person's own phone only.
+- `GET /attendance/me/month` returns `exempt` (true for a user exempt from attendance, the reason `days` is empty). Additive.
+- No migration. Test: `test/integration/attendance-feed.test.ts` (all four cases fail on the old code).
 ### Changed — one visit / one promise carry the list row's display refs (contract 1.92.0, admin-web request)
 - `GET /visits/{id}` answers `VisitListItem` (adds `customer {id,name,code}`, `user {id,name}`, `businessDate`, `checkInLocalTime`, co-work participant names) and `GET /promises/{id}` answers `PromiseListItem` (adds `customer`, `owner`, `maker` and the names). Both are supersets of the earlier `Visit` / `Promise`, so existing callers keep working; same scope and 404 as before. The sync loaders are unchanged. Tests extended in `test/integration/admin-web-asks.test.ts`.
 ### Added — read one broadcast; broadcasts in the phone bootstrap (contract 1.93.0, FR-NOT-005, owner report; builds on #158 / 1.92.0)

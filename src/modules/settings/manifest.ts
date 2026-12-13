@@ -23,7 +23,7 @@ export const manifest: ModuleManifest = {
     { key: 'settings.manage', description: { en: 'Org settings, duty hours, thresholds, holidays', bn: 'সেটিংস, ডিউটি সময়, ছুটি' }, defaults: { super_admin: true }, neverFor: ['area_manager'] },
   ],
   routes: settingsRoutes,
-  events: { emits: ['settings.changed'], consumes: [] },
+  events: { emits: ['settings.changed', 'holiday.changed'], consumes: [] },
   settings: [
     { key: 'app.minVersion', label: { en: 'Minimum app version', bn: 'সর্বনিম্ন অ্যাপ সংস্করণ' }, help: { en: 'Phones with an older staff app must update before they can sign in.', bn: 'এর চেয়ে পুরনো অ্যাপে লগইন করা যাবে না; আপডেট করতে হবে।' }, group: 'app', type: 'string', default: '1.0.0', description: 'FR-AUTH-009 version gate' },
     { key: 'app.latestVersion', label: { en: 'Latest app version', bn: 'সর্বশেষ অ্যাপ সংস্করণ' }, help: { en: 'The newest staff app; older phones are asked (not forced) to update.', bn: 'নতুন অ্যাপ সংস্করণ; পুরনো ফোনকে আপডেট করতে বলা হয় (বাধ্য নয়)।' }, group: 'app', type: 'string', default: '1.0.0' },

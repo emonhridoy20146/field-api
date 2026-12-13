@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.93.0
+  version: 1.94.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -2675,6 +2675,7 @@ paths:
         no days and `summary` null. Bad `month` → 400.
         1.80.0 (FR-ATT-019): `today` and `upcoming` (the dates after today with the kind of day they will be; an exempt user
         gets none). Past dates and today stay in `days`.
+        1.94.0: `exempt` is true for a user exempt from attendance (why `days` is empty). Days the server finalises at night, days covered by an approved leave and days a holiday is added to or removed from now reach the phone through the sync entity `attendance_day`, so the history on a phone matches this answer.
       parameters: [ { name: month, in: query, required: true, schema: { type: string, example: 2026-11 } } ]
       responses:
         '200':
@@ -2685,6 +2686,7 @@ paths:
                 type: object
                 required: [month, today, days, upcoming, summary, rules]
                 properties:
+                  exempt: { type: boolean, description: 'Added in 1.94.0. The caller is exempt from attendance; `days` is empty for that reason.' }
                   month: { type: string }
                   today: { type: string, format: date, description: 'Added in 1.80.0 (FR-ATT-019). The server''s Asia/Dhaka business date: `days` end here, `upcoming` starts the day after.' }
                   days: { type: array, items: { $ref: '#/components/schemas/AttendanceDay' } }
