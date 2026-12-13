@@ -186,8 +186,10 @@ export async function update(
 export async function setSystem(key: string, value: unknown, branchId?: string): Promise<void> {
   const d = def(key);
   const v = validateValue(d, value);
-  await SettingModel.updateOne({ key, scope: branchId ? 'branch' : 'global', branchId: branchId ?? null }, { $set: { value: v, updatedAt: ctx().clock.now() } }, { upsert: true });
-  await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: branchId ?? null, after: { value: v }, reason: 'system' });
+  await withTransaction(async (session) => {
+    await SettingModel.updateOne({ key, scope: branchId ? 'branch' : 'global', branchId: branchId ?? null }, { $set: { value: v, updatedAt: ctx().clock.now() } }, { upsert: true, session });
+    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: branchId ?? null, after: { value: v }, reason: 'system' }, session);
+  });
   clearSettingsCache();
 }
 
@@ -199,9 +201,13 @@ export async function setSystem(key: string, value: unknown, branchId?: string):
 export async function replaceUntouchedGlobal(key: string, from: unknown, to: unknown): Promise<number> {
   const d = def(key);
   const v = validateValue(d, to);
-  const r = await SettingModel.updateOne({ key, scope: 'global', value: from, updatedBy: null }, { $set: { value: v, updatedAt: ctx().clock.now() } });
-  if (r.modifiedCount !== 1) return 0;
-  await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: null, before: { value: from }, after: { value: v }, reason: 'system' });
+  const changed = await withTransaction(async (session) => {
+    const r = await SettingModel.updateOne({ key, scope: 'global', value: from, updatedBy: null }, { $set: { value: v, updatedAt: ctx().clock.now() } }, { session });
+    if (r.modifiedCount !== 1) return false;
+    await audit.record({ actor: null, action: 'settings.changed', entity: 'setting', entityId: key, branchId: null, before: { value: from }, after: { value: v }, reason: 'system' }, session);
+    return true;
+  });
+  if (!changed) return 0;
   clearSettingsCache();
   return 1;
 }
@@ -238,17 +244,22 @@ export async function createHoliday(user: AuthUser, input: z.infer<typeof holida
   // The same day twice for an overlapping set of branches is a mistake, not two holidays.
   const clash = await HolidayModel.exists({ date: input.date, $or: [{ branchIds: { $size: 0 } }, ...(input.branchIds.length ? [{ branchIds: { $in: input.branchIds } }] : [{}])] });
   if (clash) throw new AppError('INVALID_STATE', { reason: 'HOLIDAY_EXISTS', date: input.date });
-  const doc = await HolidayModel.create({ ...input, createdBy: user.id });
-  await audit.record({ actor: user, action: 'holiday.created', entity: 'holiday', entityId: doc._id.toHexString(), after: input, meta });
+  const doc = await withTransaction(async (session) => {
+    const [h] = await HolidayModel.create([{ ...input, createdBy: user.id }], { session });
+    await audit.record({ actor: user, action: 'holiday.created', entity: 'holiday', entityId: h!._id.toHexString(), after: input, meta }, session);
+    return h!;
+  });
   return holidayView(doc);
 }
 
 /** Remove a holiday entered by mistake (1.12.0). Days already finalised are not re-derived. */
 export async function deleteHoliday(user: AuthUser, id: string, meta: RequestMeta): Promise<void> {
   if (!isOid(id)) throw notFound('holiday');
-  const before = await HolidayModel.findByIdAndDelete(id).lean();
-  if (!before) throw notFound('holiday');
-  await audit.record({ actor: user, action: 'holiday.deleted', entity: 'holiday', entityId: id, before: holidayView(before), meta });
+  await withTransaction(async (session) => {
+    const before = await HolidayModel.findByIdAndDelete(id, { session }).lean();
+    if (!before) throw notFound('holiday');
+    await audit.record({ actor: user, action: 'holiday.deleted', entity: 'holiday', entityId: id, before: holidayView(before), meta }, session);
+  });
 }
 
 export async function isHoliday(date: string, branchId: string | null): Promise<boolean> {
@@ -287,8 +298,11 @@ export async function listShifts(): Promise<ShiftView[]> {
 
 export async function createShift(user: AuthUser, input: z.infer<typeof shiftSchema>, meta: RequestMeta) {
   if (input.start >= input.end) throw businessRule('SHIFT_END_BEFORE_START');
-  const doc = await ShiftModel.create(input);
-  await audit.record({ actor: user, action: 'shift.created', entity: 'shift', entityId: doc._id.toHexString(), after: input, meta });
+  const doc = await withTransaction(async (session) => {
+    const [sh] = await ShiftModel.create([input], { session });
+    await audit.record({ actor: user, action: 'shift.created', entity: 'shift', entityId: sh!._id.toHexString(), after: input, meta }, session);
+    return sh!;
+  });
   return shiftView(doc);
 }
 
@@ -298,8 +312,11 @@ export async function updateShift(user: AuthUser, id: string, input: Partial<z.i
   if (!before) throw notFound('shift');
   const next = { ...before, ...input };
   if (next.start >= next.end) throw businessRule('SHIFT_END_BEFORE_START');
-  const doc = await ShiftModel.findByIdAndUpdate(id, { $set: input, $inc: { version: 1 } }, { new: true }).lean();
-  await audit.record({ actor: user, action: 'shift.updated', entity: 'shift', entityId: id, before: shiftView(before), after: input, meta });
+  const doc = await withTransaction(async (session) => {
+    const d = await ShiftModel.findByIdAndUpdate(id, { $set: input, $inc: { version: 1 } }, { new: true, session }).lean();
+    await audit.record({ actor: user, action: 'shift.updated', entity: 'shift', entityId: id, before: shiftView(before), after: input, meta }, session);
+    return d;
+  });
   return shiftView(doc!);
 }
 

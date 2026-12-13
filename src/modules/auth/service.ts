@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
-import { isOid } from '../../core/db/index.js';
+import { isOid, withTransaction } from '../../core/db/index.js';
+import type { ClientSession } from 'mongoose';
 import { hashPassword, normalizeBdPhone, randomToken, sha256, verifyPassword } from '../../core/security/crypto.js';
 import { signAccessToken } from '../../core/security/jwt.js';
 import { OFFICE_ADMIN_ROLES, isSuperAdmin, sharesBranch, type AuthUser, type Role } from '../../core/security/types.js';
@@ -280,14 +281,17 @@ async function graceAnswer(hash: string, token: string, now: Date, meta: Request
 export async function logout(user: AuthUser, meta: RequestMeta) {
   // ADR-067 / ADR-069 (1.51.0): logging out stops the native location service of this session and this device only.
   // A super admin's other phones keep their sessions and tracking tokens.
-  await revoke(user.sessionId, 'logout', user, meta);
-  if (user.deviceId) await revokeTrackingTokens({ userId: user.id, deviceId: user.deviceId }, 'logout', user, meta);
-  await audit.record({ actor: user, action: 'auth.logout', entity: 'session', entityId: user.sessionId, meta });
+  // the revocations and their audit entries commit together (FR-AUD-001)
+  await withTransaction(async (session) => {
+    await revoke(user.sessionId, 'logout', user, meta, session);
+    if (user.deviceId) await revokeTrackingTokens({ userId: user.id, deviceId: user.deviceId }, 'logout', user, meta, session);
+    await audit.record({ actor: user, action: 'auth.logout', entity: 'session', entityId: user.sessionId, meta }, session);
+  });
 }
 
-async function revoke(sessionId: string, reason: string, actor?: AuthUser, meta?: RequestMeta) {
-  await SessionModel.updateOne({ _id: sessionId, revokedAt: null }, { $set: { revokedAt: ctx().clock.now(), revokedReason: reason } });
-  await revokeTrackingTokens({ sessionId }, reason, actor, meta);
+async function revoke(sessionId: string, reason: string, actor?: AuthUser, meta?: RequestMeta, session?: ClientSession) {
+  await SessionModel.updateOne({ _id: sessionId, revokedAt: null }, { $set: { revokedAt: ctx().clock.now(), revokedReason: reason } }, { session });
+  await revokeTrackingTokens({ sessionId }, reason, actor, meta, session);
 }
 
 export async function revokeAllForUser(userId: string, reason: string, exceptSessionId?: string): Promise<number> {
@@ -313,15 +317,19 @@ const trackingError = (reason: TrackingTokenProblem) => new AppError('UNAUTHENTI
 const TRACKING_TOKEN_RE = /^trk_[A-Za-z0-9_-]{40,60}$/;
 
 /** Revokes the live tracking tokens matching `filter` and audits it once per affected user. */
-async function revokeTrackingTokens(filter: Record<string, unknown>, reason: string, actor?: AuthUser, meta?: RequestMeta): Promise<number> {
-  const rows = await TrackingTokenModel.find({ ...filter, revokedAt: null }, { userId: 1 }).lean();
-  if (!rows.length) return 0;
-  await TrackingTokenModel.updateMany({ _id: { $in: rows.map((r) => r._id) }, revokedAt: null }, { $set: { revokedAt: ctx().clock.now(), revokedReason: reason } });
-  const perUser = new Map<string, number>();
-  for (const r of rows) perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1);
-  for (const [userId, count] of perUser)
-    await audit.record({ actor: actor ?? null, action: 'auth.tracking_token_revoked', entity: 'user', entityId: userId, after: { reason, count }, ...(meta ? { meta } : {}) });
-  return rows.length;
+async function revokeTrackingTokens(filter: Record<string, unknown>, reason: string, actor?: AuthUser, meta?: RequestMeta, session?: ClientSession): Promise<number> {
+  const run = async (tx: ClientSession) => {
+    const rows = await TrackingTokenModel.find({ ...filter, revokedAt: null }, { userId: 1 }, { session: tx }).lean();
+    if (!rows.length) return 0;
+    await TrackingTokenModel.updateMany({ _id: { $in: rows.map((r) => r._id) }, revokedAt: null }, { $set: { revokedAt: ctx().clock.now(), revokedReason: reason } }, { session: tx });
+    const perUser = new Map<string, number>();
+    for (const r of rows) perUser.set(r.userId, (perUser.get(r.userId) ?? 0) + 1);
+    for (const [userId, count] of perUser)
+      await audit.record({ actor: actor ?? null, action: 'auth.tracking_token_revoked', entity: 'user', entityId: userId, after: { reason, count }, ...(meta ? { meta } : {}) }, tx);
+    return rows.length;
+  };
+  // the revocation and its audit entries commit together (FR-AUD-001); inside the caller's transaction when given
+  return session ? run(session) : withTransaction(run);
 }
 
 /**
@@ -333,9 +341,12 @@ export async function issueTrackingToken(user: AuthUser, ttlHours: number, meta:
   const now = ctx().clock.now();
   const token = `trk_${randomToken(32)}`;
   const expiresAt = new Date(now.getTime() + ttlHours * 3600_000);
-  const replaced = await TrackingTokenModel.updateMany({ userId: user.id, deviceId: user.deviceId, revokedAt: null }, { $set: { revokedAt: now, revokedReason: 'rotated' } });
-  await TrackingTokenModel.create({ userId: user.id, deviceId: user.deviceId, sessionId: user.sessionId, tokenHash: sha256(token), expiresAt });
-  await audit.record({ actor: user, action: 'auth.tracking_token_issued', entity: 'user', entityId: user.id, branchId: user.branchIds[0] ?? null, after: { deviceId: user.deviceId, expiresAt: expiresAt.toISOString(), replaced: replaced.modifiedCount }, meta });
+  const deviceId = user.deviceId;
+  await withTransaction(async (session) => {
+    const replaced = await TrackingTokenModel.updateMany({ userId: user.id, deviceId, revokedAt: null }, { $set: { revokedAt: now, revokedReason: 'rotated' } }, { session });
+    await TrackingTokenModel.create([{ userId: user.id, deviceId, sessionId: user.sessionId, tokenHash: sha256(token), expiresAt }], { session });
+    await audit.record({ actor: user, action: 'auth.tracking_token_issued', entity: 'user', entityId: user.id, branchId: user.branchIds[0] ?? null, after: { deviceId, expiresAt: expiresAt.toISOString(), replaced: replaced.modifiedCount }, meta }, session);
+  });
   return { token, expiresAt: expiresAt.toISOString() };
 }
 
@@ -423,8 +434,10 @@ export async function revokeSession(actor: AuthUser, sessionId: string, canManag
     const inScope = !!target && maySeeSessionsOf(actor, target);
     if (!canManageOthers || !inScope) throw notFound('session');
   }
-  await revoke(sessionId, s.userId === actor.id ? 'self_revoked' : 'admin_revoked', actor, meta);
-  await audit.record({ actor, action: 'auth.session_revoked', entity: 'session', entityId: sessionId, after: { userId: s.userId }, meta });
+  await withTransaction(async (session) => {
+    await revoke(sessionId, s.userId === actor.id ? 'self_revoked' : 'admin_revoked', actor, meta, session);
+    await audit.record({ actor, action: 'auth.session_revoked', entity: 'session', entityId: sessionId, after: { userId: s.userId }, meta }, session);
+  });
 }
 
 /**

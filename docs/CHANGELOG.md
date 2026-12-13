@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — more audited changes commit together with their audit entry (FR-AUD-001, after #140)
+- Device binding at login, device removal (office and over the device limit), device approval (with the phones it replaces), holiday create/delete, shift create/update, system setting writes, sign-out, session revoke, and tracking-token issue and revoke now write the change and its audit entry in one transaction: when the entry cannot be written, nothing changes (before, the change stayed without its entry). Session revocations of a removed or replaced phone run right after the commit (repeating them is harmless).
+- Not converted: password change (its write is in the users module; changing that needs a users-module function that takes a session) and the login / failed-login entries (they record an attempt, not a change).
+- Tests: three new cases in `test/integration/audit-atomic.test.ts` (each fails on the old code).
 ### Changed — nightly location summary and attendance finalize continue where they stopped (C3)
 - Both went over every field staff member in one cron call. A call has about 40 s for its jobs and is stopped at 60 s; a run cut off started the whole day again (at most three times), so with many staff the day might never finish. They now run every 5 minutes in a night window (`location.summarize` `*/5 1-6 * * *`, `attendance.finalize` `*/5 0-5 * * *` from 00:15 as before), keep within the call's time budget, and save the last staff member finished (`job_progress`); the next call continues from there, and once the day is done later calls do nothing. The windows reach as late as the old 6-hour catch-up did. `summarizeDay(date)` and `finalize(date)` are unchanged for direct use. No contract change, no migration. Test: `test/integration/resumable-jobs.test.ts`.
 ### Added — inbox alert when scheduled jobs stop running (contract 1.89.0, D2, FR-SYS-002)
