@@ -1,6 +1,7 @@
 import type { ModuleManifest } from '../../core/module/types.js';
 import { ctx } from '../../core/context/index.js';
 import { indexMigration } from '../../core/db/migrations.js';
+import { registerOutboxHandler } from '../../core/events/outbox.js';
 import type { AuthUser } from '../../core/security/types.js';
 import { CONSUMED_EVENTS, subscribe } from './events.js';
 import { notificationRoutes } from './routes.js';
@@ -41,9 +42,13 @@ export const manifest: ModuleManifest = {
       { collection: 'notifications', key: { createdAt: 1 }, options: { expireAfterSeconds: 90 * 86_400 } },
       { collection: 'broadcasts', key: { recipientIds: 1, _id: -1 } },
     ]),
+    // 1.87.0 (C4): a broadcast sent again with the same clientId is the same broadcast (works without it, see createBroadcast)
+    indexMigration('20261213-0001-broadcast-client-id', [{ collection: 'broadcasts', key: { createdBy: 1, clientId: 1 }, options: { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } } }]),
   ],
   init() {
     installPushSenderFromConfig();
+    // C4: pushes of long lists and pushes that could not be delivered
+    registerOutboxHandler(s.OUTBOX_PUSH, s.handlePushJob);
     ctx().ports.pushProvider = pushProvider;
     subscribe();
   },

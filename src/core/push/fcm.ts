@@ -84,19 +84,19 @@ export class FcmPushSender implements PushSender {
     this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
-  async send(tokens: string[], message: PushMessage): Promise<{ invalidTokens: string[] }> {
+  async send(tokens: string[], message: PushMessage): Promise<{ invalidTokens: string[]; failedTokens: string[] }> {
     const invalidTokens: string[] = [];
-    let failed = 0;
+    const failedTokens: string[] = [];
     for (let i = 0; i < tokens.length; i += CONCURRENCY) {
       const chunk = tokens.slice(i, i + CONCURRENCY);
       const outcomes = await Promise.all(chunk.map((t) => this.sendOne(t, message)));
       outcomes.forEach((o, j) => {
         if (o === 'invalid') invalidTokens.push(chunk[j]!);
-        if (o === 'failed') failed++;
+        if (o === 'failed') failedTokens.push(chunk[j]!);
       });
     }
-    ctx().logger.info({ type: message.type, tokens: tokens.length, invalid: invalidTokens.length, failed }, 'push (fcm)');
-    return { invalidTokens };
+    ctx().logger.info({ type: message.type, tokens: tokens.length, invalid: invalidTokens.length, failed: failedTokens.length }, 'push (fcm)');
+    return { invalidTokens, failedTokens };
   }
 
   /** Mints (or reuses) the OAuth2 access token; concurrent callers share one mint. */
