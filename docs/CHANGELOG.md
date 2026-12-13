@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — inbox alert when scheduled jobs stop running (contract 1.89.0, D2, FR-SYS-002)
+- Nothing runs the jobs when /api/cron is not called, so no job can report it. Reading the inbox (list or counts; at most once a minute per instance) now checks the scheduler: no activity for 20 minutes opens one `system.scheduler_stale` item (severity high, no branch, shown to holders of `settings.manage`, link `/system/jobs`) saying when jobs last ran; it resolves by itself at the first read after jobs run again. A database where nothing ever ran gets no item. Needs the inbox module on. Test: `test/integration/scheduler-stale-alert.test.ts`.
 ### Added — jobs health `GET /system/jobs` (contract 1.88.0, D1, FR-SYS-001)
 - `settings.manage`, read-only. Shows when the scheduler last ticked (`stale` after 20 minutes: on Vercel /api/cron is not being called), each scheduled job's state (`ok`, `running`, `late` = latest slot 15+ min old and not started, `failed` = latest slot failed or was cut, `never`) with its last slot, start, finish and error, and the outbox per type (pending, failed, oldest due, paused). Microfinance jobs and `mf.*` outbox types are left out (it has `/mf/system/health`).
 - The shared scheduler records each tick in `scheduler_ticks` (one document, no migration). Test: `test/integration/system-jobs.test.ts`. For admin-web: a "System" page can poll this.

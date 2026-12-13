@@ -8,6 +8,17 @@ export const TICK_STALE_MIN = 20;
 /** D1: a due slot not started this long after its time is late. */
 const LATE_AFTER_MIN = 15;
 
+/**
+ * D2 (1.89.0): when the shared scheduler last did anything: its last tick, else (a database from before 1.88.0) the
+ * last start of any job. Null on a database where nothing ever ran.
+ */
+export async function lastSchedulerActivity(): Promise<Date | null> {
+  const tick = (await SchedulerTickModel.findById('scheduler').lean()) as { lastTickAt?: Date } | null;
+  if (tick?.lastTickAt) return tick.lastTickAt;
+  const job = (await JobModel.findOne({ lastStartedAt: { $ne: null } }).sort({ lastStartedAt: -1 }).select({ lastStartedAt: 1 }).lean()) as { lastStartedAt?: Date } | null;
+  return job?.lastStartedAt ?? null;
+}
+
 export type JobState = 'ok' | 'running' | 'late' | 'failed' | 'never';
 
 const minuteKey = (d: Date) => d.toISOString().slice(0, 16);

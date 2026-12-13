@@ -6,7 +6,8 @@ import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import type { I18n } from '../../core/module/types.js';
 import { branchQuery, type AuthUser } from '../../core/security/types.js';
-import { endOfBusinessDay, isIsoDate, startOfBusinessDay } from '../../core/time/index.js';
+import { businessDate, dhakaParts, endOfBusinessDay, isIsoDate, startOfBusinessDay } from '../../core/time/index.js';
+import { TICK_STALE_MIN, lastSchedulerActivity } from '../../core/jobs/health.js';
 import * as audit from '../audit/index.js';
 import { effectivePermissions } from '../rbac/index.js';
 import { branchCodesOf, getUsers } from '../users/index.js';
@@ -135,7 +136,60 @@ async function visibleTo(user: AuthUser, branchId?: string): Promise<Record<stri
   return { $or: [byBranch, { permission: { $in: perms } }] };
 }
 
+/** D2 (1.89.0): the item about scheduled jobs not running; one for the whole system. */
+export const SCHEDULER_STALE_TYPE = 'system.scheduler_stale';
+const SCHEDULER_STALE_KEY = 'system.scheduler_stale';
+/** At most one check per process this often (performance.now() milliseconds): inbox reads are polled. */
+const SCHEDULER_CHECK_EVERY_MS = 60_000;
+let schedulerCheckedAt = -Infinity;
+
+const hhmm = (d: Date) => {
+  const p = dhakaParts(d);
+  return `${businessDate(d)} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+};
+
+/**
+ * D2 (1.89.0): nothing runs the jobs when /api/cron is not called, so nothing scheduled can report it. Reading the
+ * inbox checks it instead: no scheduler activity for TICK_STALE_MIN minutes opens one item for holders of
+ * settings.manage; activity again resolves it. Failing here never fails the inbox read.
+ */
+async function checkScheduler(): Promise<void> {
+  const t = performance.now();
+  if (t - schedulerCheckedAt < SCHEDULER_CHECK_EVERY_MS) return;
+  schedulerCheckedAt = t;
+  try {
+    const last = await lastSchedulerActivity();
+    if (!last) return;
+    const at = now();
+    if (at.getTime() - last.getTime() < TICK_STALE_MIN * 60_000) return void (await autoResolve(SCHEDULER_STALE_KEY));
+    const open = (await InboxItemModel.findOne({ key: SCHEDULER_STALE_KEY, status: { $ne: 'resolved' } }).select({ _id: 1 }).lean()) as Lean | null;
+    if (open) return;
+    const when = hhmm(last);
+    await raise({
+      key: SCHEDULER_STALE_KEY,
+      type: SCHEDULER_STALE_TYPE,
+      branchId: null,
+      permission: 'settings.manage',
+      entity: 'system',
+      entityId: 'scheduler',
+      summary: {
+        bn: `নির্ধারিত কাজ চলছে না: শেষ চলেছে ${when} (ঢাকা)। ক্রন (GitHub schedule) চালু আছে কিনা দেখুন।`,
+        en: `Scheduled jobs are not running: last ran ${when} (Dhaka). Check that the cron (GitHub schedule) is on.`,
+      },
+      link: '/system/jobs',
+    });
+  } catch (err) {
+    ctx().logger.warn({ err }, 'scheduler check failed');
+  }
+}
+
+/** Tests: run the next check now. */
+export function resetSchedulerCheck(): void {
+  schedulerCheckedAt = -Infinity;
+}
+
 async function wakeSnoozed(): Promise<void> {
+  await checkScheduler();
   await InboxItemModel.updateMany({ status: 'snoozed', snoozedUntil: { $lte: now() } }, { $set: { status: 'open', snoozedUntil: null } });
 }
 

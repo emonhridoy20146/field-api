@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.88.0
+  version: 1.89.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -3143,7 +3143,7 @@ paths:
     get:
       tags: [inbox]
       operationId: listInbox
-      description: '1.45.0: `from` / `to` (inclusive Asia/Dhaka business dates) narrow the items to those raised on those days; `counts` follow the same dates. Without them, unchanged.'
+      description: '1.45.0: `from` / `to` (inclusive Asia/Dhaka business dates) narrow the items to those raised on those days; `counts` follow the same dates. Without them, unchanged. 1.89.0 (D2, FR-SYS-002): new type `system.scheduler_stale` (severity high, no branch, shown to holders of settings.manage): reading the inbox found no scheduler activity for 20 minutes (on Vercel: /api/cron is not being called); `link` is `/system/jobs`. It resolves by itself at the first read after jobs run again.'
       parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { type: string, enum: [open, snoozed, resolved], default: open } }, { name: type, in: query, schema: { type: string } }, { name: severity, in: query, schema: { type: string }, description: 'Added in 1.84.0. One of low, medium, high, critical, or several separated by commas (`high,critical`). `counts` are not narrowed by it.' }, { $ref: '#/components/parameters/FromDate' }, { $ref: '#/components/parameters/ToDate' }, { $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' } ]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/InboxItem' } }, counts: { type: object, additionalProperties: { type: integer } }, nextCursor: { type: [string, 'null'] } } } } } }
