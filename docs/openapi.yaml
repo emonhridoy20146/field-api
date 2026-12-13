@@ -10,6 +10,14 @@ info:
     new `GET /staff/{id}/day` (one person's day as one ordered list).
     1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
     GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
+    1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
+    GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
+    1.99.0 (additive; FR-HR-013): `GET /hr/payroll?month&branchId` (payroll.view): everyone's payslips and advances in one call.
+    (1.97.0 = GET /geocode/reverse, #164; 1.98.0 = GET /collections totalsByStage, #165.)
+    1.98.0 (additive; FR-COL-018): GET /collections adds `totalsByStage` {posted, waiting, problem} ({poisha, count}) over the
+    counted collections of the same filter. (1.97.0 is GET /geocode/reverse, PR #164.)
+    1.97.0 (additive; FR-SET-006, ADR-088): `GET /geocode/reverse?lat&lng` (customer.location.propose) suggests the address at
+    a point through Barikoi with the owner's key (never returned); setting `map.reverseGeocode` (default true; off without a key).
     1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
     no_location, accuracy-aware) on visits and collections; fake-GPS points no longer count in the day summary or stops;
     a staff map pin applied from > 300 m away (or with no phone location) raises inbox item `customer.pin_far`, and
@@ -391,6 +399,50 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /geocode/reverse:
+    get:
+      tags: [system]
+      operationId: reverseGeocode
+      summary: The address at a point, for pin suggestions (1.97.0)
+      description: |
+        customer.location.propose (FR-SET-006, ADR-088). Asks Barikoi server-side with the owner's key (`map.keys.barikoi`),
+        which is never returned. `available: false` (problem KEY_MISSING or TURNED_OFF) when there is no Barikoi key or the
+        owner turned `map.reverseGeocode` off: show no suggestion. A provider failure answers 200 with `address: null` and a
+        `problem` (KEY_REFUSED, PROVIDER_ERROR, UNREACHABLE). Answers are cached by the point rounded to 4 decimals
+        (~11 m) for 30 days (`cached: true`). The address is a suggestion only: nothing is stored on a customer. 30 requests
+        per minute per user (429). A point outside Bangladesh is 400 (`details.rule: OUTSIDE_BANGLADESH`).
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lng, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+      responses:
+        '200':
+          description: The suggestion, or why there is none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, provider, address, cached, problem]
+                properties:
+                  available: { type: boolean, description: 'false = address suggestions are off (no key or turned off); hide the feature' }
+                  provider: { type: [string, 'null'], enum: [barikoi, null] }
+                  address:
+                    oneOf:
+                      - type: object
+                        required: [line, lineBn, area, city, district, postCode]
+                        properties:
+                          line: { type: [string, 'null'], description: 'Full address line (English / Latin)' }
+                          lineBn: { type: [string, 'null'], description: 'Full address line in Bangla, when the provider has it' }
+                          area: { type: [string, 'null'] }
+                          city: { type: [string, 'null'] }
+                          district: { type: [string, 'null'] }
+                          postCode: { type: [string, 'null'] }
+                      - { type: 'null' }
+                  cached: { type: boolean }
+                  problem: { type: [string, 'null'], enum: [KEY_MISSING, TURNED_OFF, KEY_REFUSED, PROVIDER_ERROR, UNREACHABLE, null], description: 'Clients must show an unknown value as its raw key' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
   /meta/app-config:
     get:
       tags: [system]
@@ -1386,6 +1438,14 @@ paths:
                   items: { type: array, items: { $ref: '#/components/schemas/Collection' } }
                   nextCursor: { type: [string, 'null'] }
                   totals: { type: object, additionalProperties: { type: integer }, description: poisha by method }
+                  totalsByStage:
+                    type: object
+                    description: 'Added in 1.98.0: counted collections of the whole filter (not only this page) by ERP stage, the same three as GET /reports/money-day: posted = in the ERP (posted, resolved_posted); waiting = on the way (received, posting); problem = stopped (conflict, posting_failed). Withdrawn, voided, refunded and removed-in-the-ERP collections are in none. These are field figures, never an ERP balance.'
+                    required: [posted, waiting, problem]
+                    properties:
+                      posted: { $ref: '#/components/schemas/MoneyAmount' }
+                      waiting: { $ref: '#/components/schemas/MoneyAmount' }
+                      problem: { $ref: '#/components/schemas/MoneyAmount' }
     post:
       tags: [collections]
       operationId: createCollection
@@ -3855,6 +3915,32 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/payroll:
+    get:
+      tags: [hr]
+      operationId: hrTeamPayroll
+      description: |
+        Added in 1.99.0 (FR-HR-013). payroll.view; branch scope (a `branchId` outside it → 404). The payslips and advances
+        of every field staff, branch and area manager in scope for one month, in one call; each item is GET
+        /users/{id}/payslips plus `user`. The ERP answers payslips per employee, so the server reads each linked person
+        through the same cache (5 at a time); a person the ERP cannot answer comes back with what is cached (or empty)
+        and `stale: true`, the others still arrive. `linked: false` = no ERP employee. Amounts are the ERP's; nothing is
+        summed. ETag / 304. 403 FEATURE_DISABLED while `erp.hrSync` is off.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/Month'
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/HrTeamPayroll' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
   /hr/performance:
     get:
@@ -8619,6 +8705,25 @@ components:
             recoveredPoisha: { type: integer }
             plannedNextDeductionPoisha: { type: integer }
             items: { type: array, items: { type: object, required: [id, date, amountPoisha, plannedMonthlyDeductionPoisha, notes], properties: { id: { type: string }, date: { type: string, format: date }, amountPoisha: { type: integer }, plannedMonthlyDeductionPoisha: { type: integer }, notes: { type: [string, 'null'] } } } }
+    HrTeamPayroll:
+      type: object
+      description: 'GET /hr/payroll (1.99.0, FR-HR-013)'
+      required: [month, branchId, erpFetchedAt, stale, linked, items]
+      properties:
+        month: { type: string }
+        branchId: { type: [string, 'null'] }
+        erpFetchedAt: { type: [string, 'null'], format: date-time, description: 'Oldest ERP answer among the items' }
+        stale: { type: boolean, description: 'At least one person could not be read from the ERP now; their last answer (or nothing) is shown' }
+        linked: { type: integer }
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/HrPayslips'
+              - type: object
+                required: [user]
+                properties:
+                  user: { type: object, required: [id, name, employeeCode, role, branchCode], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string }, role: { type: string }, branchCode: { type: [string, 'null'] } } }
     HrTeamPerformance:
       type: object
       description: 'GET /hr/performance (1.62.0, FR-HR-012)'

@@ -55,6 +55,11 @@ export const manifest: ModuleManifest = {
       type: 'json', default: { allowed: false, maxAreaKm2: 100, maxZoom: 16 }, schema: MAP_OFFLINE_SCHEMA,
       description: 'FR-SET-005 (1.95.0) {allowed, maxAreaKm2 1..5000, maxZoom 10..18; 1.101.0 optional maxTiles 100..200000 (20000), maxRequestsPerSecond 1..20 (2), refreshDays 1..365 (30)}; GET /maps/config reports allowed only for a provider whose terms permit offline use',
     },
+    {
+      key: 'map.reverseGeocode', label: { en: 'Address suggestions', bn: 'ঠিকানার পরামর্শ' }, help: { en: 'When a pin is placed, suggest the address at that point (Barikoi, needs its key above). Each new point is one Barikoi request; answers are kept for 30 days.', bn: 'পিন বসালে সেই জায়গার ঠিকানা দেখানো (বারিকই, উপরের চাবি লাগবে)। প্রতিটি নতুন জায়গা একটি বারিকই অনুরোধ; উত্তর ৩০ দিন রাখা হয়।' }, group: 'map',
+      type: 'bool', default: true,
+      description: 'FR-SET-006 (1.97.0, ADR-088): GET /geocode/reverse asks Barikoi with map.keys.barikoi; off (available: false) without that key or when false',
+    },
     // Background location plugin choice (decision 2026-11-15: free now, paid switchable later from admin settings).
     // The paid plugin's licence key is bound to the app id and ships in the app build, never in this DB.
     { key: 'location.trackingProvider', label: { en: 'Location plugin', bn: 'লোকেশন প্লাগইন' }, help: { en: 'Which background location engine the staff app uses.', bn: 'স্টাফ অ্যাপ কোন ব্যাকগ্রাউন্ড লোকেশন ইঞ্জিন ব্যবহার করবে।' }, group: 'location', optionLabels: { free: { en: 'Free', bn: 'ফ্রি' }, paid: { en: 'Paid', bn: 'পেইড' } }, type: 'enum', enum: ['free', 'paid'], default: 'free', exposeToApp: true, description: 'Which background-location plugin the staff app uses' },
