@@ -49,6 +49,8 @@ function view(h: Lean) {
     createdAt: (h.createdAt as Date).toISOString(),
     expiresAt: (h.expiresAt as Date).toISOString(),
     summary: h.summary ?? {},
+    // 1.85.0: what the giver no longer held when the handover took effect (left with whoever holds it now).
+    ...(h.transfer?.skipped ? { skipped: { areaIds: (h.transfer.skipped.areaIds ?? []) as string[], customerIds: (h.transfer.skipped.customerIds ?? []) as string[] } } : {}),
   };
 }
 
@@ -216,20 +218,31 @@ export async function tick(): Promise<{ expired: number; applied: number; revert
     await ctx().bus.emit('handover.unaccepted', { handoverId: h._id.toHexString(), branchId: h.branchId, toUserId: h.toUserId });
     out.reminded++;
   }
+  // Each handover on its own: one that cannot be applied (too large for a transaction, a database error) used to
+  // throw here, so every 15 minutes the job stopped at it and never reached the handovers and cover ends behind it.
   for (const h of (await HandoverModel.find({ status: 'accepted', appliedAt: null, effectiveDate: { $lte: date } }).lean()) as Lean[]) {
-    await apply(h, 'system');
-    out.applied++;
+    try {
+      await apply(h, 'system');
+      out.applied++;
+    } catch (err) {
+      ctx().logger.error({ err, handoverId: h._id.toHexString() }, 'handover could not be applied; the next run tries again');
+    }
   }
   for (const h of (await HandoverModel.find({ status: 'accepted', appliedAt: { $ne: null }, endDate: { $ne: null, $lt: date } }).lean()) as Lean[]) {
     if (!dueToRevert({ status: h.status, appliedAt: h.appliedAt, endDate: h.endDate }, date)) continue;
     const id = h._id.toHexString();
-    const ok = await withTransaction(async (session) => {
-      const r = await HandoverModel.updateOne({ _id: h._id, status: 'accepted' }, { $set: { status: 'reverted', revertedAt: now } }, { session });
-      if (r.modifiedCount !== 1) return false;
-      await revertTransfer({ branchId: h.branchId, source: `handover:${id}`, ended: h.transfer?.ended ?? [], by: 'system' }, session);
-      await audit.record({ actor: null, action: 'handover.reverted', entity: 'handover', entityId: id, branchId: h.branchId }, session);
-      return true;
-    });
+    let ok = false;
+    try {
+      ok = await withTransaction(async (session) => {
+        const r = await HandoverModel.updateOne({ _id: h._id, status: 'accepted' }, { $set: { status: 'reverted', revertedAt: now } }, { session });
+        if (r.modifiedCount !== 1) return false;
+        await revertTransfer({ branchId: h.branchId, source: `handover:${id}`, ended: h.transfer?.ended ?? [], by: 'system' }, session);
+        await audit.record({ actor: null, action: 'handover.reverted', entity: 'handover', entityId: id, branchId: h.branchId }, session);
+        return true;
+      });
+    } catch (err) {
+      ctx().logger.error({ err, handoverId: id }, 'cover could not be ended; the next run tries again');
+    }
     if (!ok) continue;
     await recomputeBranch(h.branchId, undefined, { silent: true });
     await ctx().bus.emit('handover.reverted', { handoverId: id, branchId: h.branchId, fromUserId: h.fromUserId, toUserId: h.toUserId });
