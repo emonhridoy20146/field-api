@@ -4,7 +4,8 @@ import { indexMigration } from '../../core/db/migrations.js';
 import { settingsRoutes } from './routes.js';
 import { defaultShiftSchema } from './domain/shift.js';
 import { registerAuditSummary, registerAuditTargets } from '../audit/index.js';
-import { definitions, describe, summarizeChange } from './service.js';
+import { definitions, describe, getSetting, summarizeChange } from './service.js';
+import { registerMapSettingsSource, type MapSettings } from '../../core/maps/index.js';
 
 export const manifest: ModuleManifest = {
   name: 'settings',
@@ -67,6 +68,12 @@ export const manifest: ModuleManifest = {
     { key: 'locale.default', label: { en: 'Default language', bn: 'ডিফল্ট ভাষা' }, help: { en: 'Language of the staff app before someone chooses their own.', bn: 'কেউ ভাষা না বাছলে অ্যাপ এই ভাষায় চলবে।' }, group: 'app', optionLabels: { bn: { en: 'Bangla', bn: 'বাংলা' }, en: { en: 'English', bn: 'ইংরেজি' } }, type: 'enum', enum: ['bn', 'en'], default: 'bn', exposeToApp: true },
   ],
   init() {
+    // 1.97.0: the owner's one map choice serves Howlader and Ashar Alo (core/maps resolves it for both).
+    registerMapSettingsSource(async () => ({
+      choices: await getSetting<MapSettings['choices']>('map.providers'),
+      keys: await getSetting<MapSettings['keys']>('map.keys'),
+      offline: await getSetting<MapSettings['offline']>('map.offline'),
+    }));
     // 1.61.0 (FR-AUD-005): audit entries name the setting and say what changed.
     registerAuditTargets('setting', async (ids) => {
       const defs = new Map(definitions().map((d) => [d.key, d]));
