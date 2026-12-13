@@ -86,6 +86,8 @@ export const manifest: ModuleManifest = {
       { collection: 'collections', key: { 'erp.paymentId': 1 }, options: { sparse: true } },
       { collection: 'receipt_blocks', key: { userId: 1, businessDate: -1 } },
     ]),
+    // C1: the cash in hand reads only a person's cash not handed in yet (works without it, only slower)
+    indexMigration('20261213-0001-cash-in-hand-index', [{ collection: 'collections', key: { collectorId: 1, 'deposit.id': 1, method: 1, recordedAt: 1 } }]),
   ],
   async init() {
     // ADR-046: phones that took their snapshot when staff held only their own records reload once.

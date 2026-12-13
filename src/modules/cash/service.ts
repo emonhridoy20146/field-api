@@ -12,7 +12,7 @@ import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
 import { getSetting } from '../settings/index.js';
 import { getUser, getUsers, listByRole, type UserView } from '../users/index.js';
-import { cashCollectionRows, cashSums, depositRows, heldNonCash, submitForDeposit } from '../collections/index.js';
+import { cashCollectionRows, cashSums, cashTakenBy, depositRows, heldNonCash, submitForDeposit } from '../collections/index.js';
 import { promisesBehind } from '../promises/index.js';
 import { depositCoverage, inHandBreakdown, stateOf } from './domain/position.js';
 import { ClosingModel, DepositGuardModel, DepositModel } from './models/cash.model.js';
@@ -42,11 +42,13 @@ type CashRows = Awaited<ReturnType<typeof cashCollectionRows>>;
  * cash, as before. So voiding a deposited collection never moves other cash in or out of hand.
  */
 async function handState(userId: string, rows?: CashRows) {
-  const all = rows ?? (await cashCollectionRows(userId));
+  // C1: without `rows`, only the cash no deposit took yet is read; what the older deposits took is one sum
+  const all = rows ?? (await cashCollectionRows(userId, { undepositedOnly: true }));
   const deps = (await DepositModel.find({ userId, status: { $in: COUNTED } }).select({ amountPoisha: 1, collectionIds: 1, legacyAbsorbedPoisha: 1, partialPoisha: 1 }).lean()) as Lean[];
-  const legacy = new Set(deps.filter((d) => !d.collectionIds).map((d) => d._id.toHexString() as string));
+  const legacyIds = deps.filter((d) => !d.collectionIds).map((d) => d._id.toHexString() as string);
+  const legacy = new Set(legacyIds);
   const legacyTotal = deps.filter((d) => !d.collectionIds).reduce((n, d) => n + (d.amountPoisha as number), 0);
-  const linkedToLegacy = all.filter((r) => r.depositId && legacy.has(r.depositId)).reduce((n, r) => n + r.amountPoisha, 0);
+  const linkedToLegacy = rows ? all.filter((r) => r.depositId && legacy.has(r.depositId)).reduce((n, r) => n + r.amountPoisha, 0) : await cashTakenBy(userId, legacyIds);
   // a 1.35.0 deposit that took a collection an older deposit had partly paid records that part, so it is not counted again
   const absorbed = deps.reduce((n, d) => n + ((d.legacyAbsorbedPoisha as number | undefined) ?? 0), 0);
   // 1.69.0: cash a partial deposit paid on a collection it did not take whole; it comes off the oldest unlinked cash
@@ -363,7 +365,8 @@ export async function linkLegacyDeposits(): Promise<number> {
 
 /** How much of a cash collection is no longer in hand: all of it once a deposit took it, else what older deposits covered. */
 export async function coveredOfCollection(collectorId: string, collectionId: string): Promise<number> {
-  const st = await handState(collectorId);
+  // the collection may be deposited already, so this one reads them all
+  const st = await handState(collectorId, await cashCollectionRows(collectorId));
   const row = st.rows.find((r) => r.collectionId === collectionId);
   if (!row) return 0;
   if (row.depositId) return row.amountPoisha;

@@ -142,6 +142,7 @@ Materialized: `assignment_scopes { _id: userId, customerIds: [...], recomputedAt
 `{ branchId, fromUserId, toUserId, areaIds, customerIds, reason, effectiveDate, endDate?, status, createdBy, decidedAt, decisionNote, summary: {customers, outstandingPoisha, overdue, openPromises, openConflicts}, expiresAt }` · `{ toUserId:1, status:1 }`, `{ fromUserId:1, createdAt:-1 }`.
 
 ### collections
+> 2026-12-13 (C1): index `{ collectorId:1, 'deposit.id':1, method:1, recordedAt:1 }` (migration `collections/20261213-0001-cash-in-hand-index`): the cash in hand reads only the cash no deposit took yet. Works without it, only slower.
 > 1.33.0 (FR-COL-017): optional `voided.kind` (`withdrawn`\|`admin`; absent on older rows, derived from who voided) and `edited { count, at, by, previousAmountPoisha }` (set by PATCH /collections/{id}). No migration: additive and optional. The activity feed's `activity_items` has an optional `byId` (who deleted a deposit).
 ```json
 { "_id": "6750…", "clientId": "0193a5e2-7c1f-7a3b-9e2d-4f6a8b1c2d3e", "idempotencyKey": "0193a5e2-7c1f-7a3b-9e2d-4f6a8b1c2d3e",

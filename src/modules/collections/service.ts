@@ -680,15 +680,18 @@ export async function onPaymentsSynced(p: { customerId: string; payments: ErpPay
 
 /** Sums for cash positions (FR-CASH-001). */
 export async function cashSums(userIds: string[], today: string) {
+  // Only today's rows and the cash not handed in yet: a person's whole history was read on every cash screen (C1).
+  const inHand = { $and: [{ $eq: ['$method', 'cash'] }, { $eq: [{ $ifNull: ['$deposit.id', null] }, null] }] };
   const rows = await CollectionModel.aggregate([
-    { $match: { collectorId: { $in: userIds }, ...COUNTED_FILTER } },
+    { $match: { collectorId: { $in: userIds }, ...COUNTED_FILTER, $or: [{ businessDate: today }, { method: 'cash', 'deposit.id': null }] } },
     {
       $group: {
         _id: '$collectorId',
-        cashPoisha: { $sum: { $cond: [{ $eq: ['$method', 'cash'] }, '$amountPoisha', 0] } },
+        // cash not taken by a deposit yet (older deposits without a list may still cover part of it, see cash)
+        cashPoisha: { $sum: { $cond: [inHand, '$amountPoisha', 0] } },
         todayCashPoisha: { $sum: { $cond: [{ $and: [{ $eq: ['$method', 'cash'] }, { $eq: ['$businessDate', today] }] }, '$amountPoisha', 0] } },
         todayMobilePoisha: { $sum: { $cond: [{ $and: [{ $ne: ['$method', 'cash'] }, { $eq: ['$businessDate', today] }] }, '$amountPoisha', 0] } },
-        oldestCashAt: { $min: { $cond: [{ $eq: ['$method', 'cash'] }, '$recordedAt', null] } },
+        oldestCashAt: { $min: { $cond: [inHand, '$recordedAt', null] } },
       },
     },
   ]);
@@ -764,8 +767,14 @@ export async function cashCollectionsOf(userId: string): Promise<{ at: Date; amo
  * FR-CASH-007: the cash collections of a user with what the reader needs to recognise them (receipt, customer,
  * invoice), oldest first. Same statuses as `cashCollectionsOf`, so the two always agree.
  */
-export async function cashCollectionRows(userId: string) {
-  const rows = (await CollectionModel.find({ collectorId: userId, method: 'cash', ...COUNTED_FILTER }).sort({ recordedAt: 1, _id: 1 }).lean()) as Lean[];
+/**
+ * A person's counted cash collections, oldest first. `undepositedOnly`: only those no deposit took yet, which is all the
+ * cash in hand needs (C1); a person's whole history was read, customer names included, on every cash screen.
+ */
+export async function cashCollectionRows(userId: string, opts: { undepositedOnly?: boolean } = {}) {
+  const rows = (await CollectionModel.find({ collectorId: userId, method: 'cash', ...COUNTED_FILTER, ...(opts.undepositedOnly ? { 'deposit.id': null } : {}) })
+    .sort({ recordedAt: 1, _id: 1 })
+    .lean()) as Lean[];
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
   return rows.map((c) => ({
     collectionId: c._id.toHexString() as string,
@@ -780,6 +789,13 @@ export async function cashCollectionRows(userId: string) {
     // 1.35.0: set once a deposit took it
     depositId: (c.deposit?.id as string | undefined) ?? null,
   }));
+}
+
+/** The counted cash a person's deposits from before 1.35.0 (no collection list) took when they were linked. */
+export async function cashTakenBy(userId: string, depositIds: string[]): Promise<number> {
+  if (!depositIds.length) return 0;
+  const [r] = await CollectionModel.aggregate([{ $match: { collectorId: userId, method: 'cash', ...COUNTED_FILTER, 'deposit.id': { $in: depositIds } } }, { $group: { _id: null, s: { $sum: '$amountPoisha' } } }]);
+  return (r as { s?: number } | undefined)?.s ?? 0;
 }
 
 export async function pendingByCustomer(customerIds: string[]): Promise<Map<string, number>> {

@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Performance — the cash in hand reads only what is not handed in yet (C1, FR-CASH-001/007)
+- Every cash screen (`/cash/me`, the branch cash list, each deposit, each cash collection's answer) read the person's whole cash history with customer names, and the branch list summed every collection ever of every staff member. Now only the cash no deposit took yet is read; what the deposits from before 1.35.0 took is one sum; the day's figures read only that day. Same numbers as before (the cash tests are unchanged and pass).
+- **Migration `collections/20261213-0001-cash-in-hand-index`** (run `pnpm db:migrate`): index `{ collectorId, 'deposit.id', method, recordedAt }` on `collections`. Without it everything works, only slower. Test: `test/integration/cash-position-reads.test.ts`.
 ### Fixed — two deposits of one person at the same moment could both spend the same cash (FR-CASH-003)
 - A deposit is worked out from the cash in hand read before it is saved. Two part payments sent together (they take no collection whole, so nothing else clashed) were both saved, together more than was in hand. A deposit now commits only if no other deposit of the same person committed since it read the cash in hand (new collection `cash_deposit_guards`, one row per person, no migration). The one that loses gets 409 INVALID_STATE `STATUS_CHANGED` (already a documented answer of this route's race with a void); sent again with the same key it is checked against what is left. No contract change beyond the 409 line in `docs/openapi.yaml`. Test: `test/integration/deposit-race.test.ts`.
 ### Security — refresh rotation is atomic, with a short grace for a lost answer (contract 1.86.0, FR-AUTH-002; staff-app and admin-web consulted)
