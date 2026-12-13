@@ -79,5 +79,8 @@ describe('Cloudinary (ADR-050)', () => {
     await c.upload(new Uint8Array([1]), 'image/jpeg', 'fos/a');
     expect(seen[0]).toBeInstanceOf(AbortSignal);
     expect(seen[1]).toBeUndefined();
+    // Audit 2026-12-13 (item 7): a delete always carries a time limit, so a hung call cannot hold the request.
+    await c.deleteMany(['fos/a']);
+    expect(seen[2]).toBeInstanceOf(AbortSignal);
   });
 });

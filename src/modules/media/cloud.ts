@@ -103,9 +103,15 @@ export async function remoteDeleteJob(payload: Record<string, unknown>): Promise
   return { status: 'done' };
 }
 
+/** How long a request may spend removing files from the cloud before leaving the rest to the outbox. */
+export const REMOVE_NOW_BUDGET_MS = 20_000;
+
 /** Tries the queued removals right away; whatever fails stays in the outbox and is retried. Never throws. */
-export async function removeNow(batches: RemovalBatch[]): Promise<void> {
+export async function removeNow(batches: RemovalBatch[], budgetMs = REMOVE_NOW_BUDGET_MS): Promise<void> {
+  // Audit 2026-12-13 (item 7): within a time budget; the batches not tried stay queued in the outbox.
+  const deadline = performance.now() + budgetMs;
   for (const { batchId, mediaIds } of batches) {
+    if (performance.now() >= deadline) return;
     try {
       await removeFiles(mediaIds);
       await cancelPending(REMOTE_DELETE_JOB, { batchId });
