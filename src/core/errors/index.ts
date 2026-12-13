@@ -6,6 +6,7 @@ export type ErrorCode =
   | 'TOKEN_AUDIENCE_MISMATCH'
   | 'INVALID_CREDENTIALS'
   | 'REFRESH_REUSED'
+  | 'REFRESH_RACE'
   | 'ACCOUNT_DISABLED'
   | 'DEVICE_REVOKED'
   | 'FORBIDDEN'
@@ -41,6 +42,7 @@ const titles: Record<ErrorCode, { en: string; bn: string }> = {
   TOKEN_AUDIENCE_MISMATCH: { en: 'This token is not valid for this service', bn: 'এই টোকেন এই সেবার জন্য বৈধ নয়' },
   INVALID_CREDENTIALS: { en: 'Invalid phone/username or password', bn: 'ফোন/ইউজারনেম বা পাসওয়ার্ড ভুল' },
   REFRESH_REUSED: { en: 'Session revoked, please log in again', bn: 'সেশন বাতিল হয়েছে, আবার লগইন করুন' },
+  REFRESH_RACE: { en: 'Session refreshed elsewhere, try again', bn: 'সেশন অন্য জায়গায় নবায়ন হয়েছে, আবার চেষ্টা করুন' },
   ACCOUNT_DISABLED: { en: 'This account has been deactivated by the office', bn: 'অফিস এই অ্যাকাউন্টটি নিষ্ক্রিয় করেছে' },
   DEVICE_REVOKED: { en: 'This phone has been removed from your account by the office', bn: 'অফিস এই ফোনটি আপনার অ্যাকাউন্ট থেকে সরিয়ে দিয়েছে' },
   FORBIDDEN: { en: 'You do not have permission for this action', bn: 'এই কাজের অনুমতি নেই' },
@@ -77,6 +79,7 @@ const defaultStatus: Record<ErrorCode, number> = {
   TOKEN_AUDIENCE_MISMATCH: 401,
   INVALID_CREDENTIALS: 401,
   REFRESH_REUSED: 401,
+  REFRESH_RACE: 409,
   ACCOUNT_DISABLED: 401,
   DEVICE_REVOKED: 401,
   FORBIDDEN: 403,

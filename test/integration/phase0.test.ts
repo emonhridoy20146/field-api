@@ -61,6 +61,9 @@ describe('auth (FR-AUTH-001..005)', () => {
     const r1 = await c.post('/auth/refresh', { refreshToken: l.refreshToken });
     expect(r1.status).toBe(200);
     expect(r1.body.refreshToken).not.toBe(l.refreshToken);
+    // 1.86.0: within the grace window the old token is answered with the same successor (lost answer); after it,
+    // using it again is theft as before.
+    t.clock.advance(61_000);
     const reuse = await c.post('/auth/refresh', { refreshToken: l.refreshToken });
     expect(reuse.status).toBe(401);
     expect(reuse.body.code).toBe('REFRESH_REUSED');

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.85.0
+  version: 1.86.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -284,6 +284,10 @@ paths:
         App sends refreshToken in body; admin-web relies on the fos_rt HttpOnly cookie.
         1.79.0 (FR-AUTH-011): 401 `ACCOUNT_DISABLED` when the user was deactivated, `DEVICE_REVOKED` when this phone was
         removed from the account (audited `auth.access_denied`); sign out, keep unsynced data. Otherwise a plain 401.
+        1.86.0: rotation is atomic. A refresh token rotated away less than 60 s ago (the answer was lost, or another
+        tab refreshed first) is answered 200 with the SAME successor token and a fresh access token, no second rotation.
+        Older than that it is reuse: 401 `REFRESH_REUSED`, family revoked. 409 `REFRESH_RACE`: another refresh won and
+        this token is not within its grace; retry once, do not sign out.
       requestBody:
         content:
           application/json:
@@ -293,6 +297,7 @@ paths:
                 refreshToken: { type: string }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LoginResponse' } } } }
+        '409': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
   /auth/logout:
     post:

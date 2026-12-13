@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid } from '../../core/db/index.js';
@@ -105,19 +105,59 @@ export interface LoginInput {
   cookieToken?: string | undefined;
 }
 
-async function issueTokens(user: UserView, client: 'app' | 'web', meta: RequestMeta, familyId?: string, prev?: { id: string; hashes: string[] }) {
+/** How long a token that was just rotated away is still answered with its successor (1.86.0). */
+export const REFRESH_GRACE_MS = 60_000;
+
+/** The successor sealed with a key only the holder of the previous token can derive (AES-256-GCM). */
+function seal(successor: string, previous: string): string {
+  const key = createHash('sha256').update(`refresh-grace:${previous}`).digest();
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', key, iv);
+  const body = Buffer.concat([c.update(successor, 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
+}
+function unseal(box: string, previous: string): string | null {
+  try {
+    const [iv, tag, body] = box.split('.').map((x) => Buffer.from(x, 'base64url'));
+    const d = createDecipheriv('aes-256-gcm', createHash('sha256').update(`refresh-grace:${previous}`).digest(), iv!);
+    d.setAuthTag(tag!);
+    return Buffer.concat([d.update(body!), d.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** Raised inside issueTokens when another refresh of the same token won; `refresh` then looks at the grace. */
+class LostRotation extends Error {}
+
+async function issueTokens(user: UserView, client: 'app' | 'web', meta: RequestMeta, familyId?: string, prev?: { id: string; hashes: string[]; token?: string }, reuse?: { refreshToken: string; expiresAt: Date }) {
   const cfg = ctx().config;
   const now = ctx().clock.now();
-  const refreshToken = `rt_${randomToken(32)}`;
+  const refreshToken = reuse?.refreshToken ?? `rt_${randomToken(32)}`;
   const ttlMs = client === 'app' ? cfg.REFRESH_TOKEN_TTL_DAYS_APP * 86400_000 : cfg.REFRESH_TOKEN_TTL_HOURS_WEB * 3600_000;
-  const expiresAt = new Date(now.getTime() + ttlMs);
+  const expiresAt = reuse?.expiresAt ?? new Date(now.getTime() + ttlMs);
   let sessionId: string;
-  if (prev) {
+  if (prev && reuse) {
+    // The successor was issued already (grace): a new access token only, no second rotation.
     sessionId = prev.id;
-    await SessionModel.updateOne(
-      { _id: prev.id },
-      { $set: { refreshTokenHash: sha256(refreshToken), lastUsedAt: now, expiresAt, ip: meta.ip }, $push: { previousTokenHashes: { $each: prev.hashes, $slice: -20 } } },
+  } else if (prev) {
+    sessionId = prev.id;
+    // Atomic on the token being rotated: two refreshes of the same token used to both "win", and the first one's new
+    // token was then unknown (that client was signed out at its next refresh) and reuse was never detected.
+    const r = await SessionModel.updateOne(
+      { _id: prev.id, refreshTokenHash: prev.hashes[0], revokedAt: null },
+      {
+        $set: {
+          refreshTokenHash: sha256(refreshToken),
+          lastUsedAt: now,
+          expiresAt,
+          ip: meta.ip,
+          grace: prev.token ? { hash: prev.hashes[0], until: new Date(now.getTime() + REFRESH_GRACE_MS), box: seal(refreshToken, prev.token), expiresAt } : null,
+        },
+        $push: { previousTokenHashes: { $each: prev.hashes, $slice: -20 } },
+      },
     );
+    if (r.modifiedCount !== 1) throw new LostRotation();
   } else {
     const s = await SessionModel.create({
       userId: user.id,
@@ -190,6 +230,10 @@ export async function refresh(token: string | undefined, meta: RequestMeta) {
   const now = ctx().clock.now();
   const s = await SessionModel.findOne({ refreshTokenHash: hash }).lean();
   if (!s) {
+    // 1.86.0: rotated away a moment ago (an answer lost on the way, or another tab refreshed first): the same
+    // successor again, sealed for this token, with a fresh access token. No second rotation, no sign-out.
+    const g = await graceAnswer(hash, token, now, meta);
+    if (g) return g;
     // Unknown token: if it matches a rotated one, the family is compromised → revoke all (FR-AUTH-002).
     const reused = await SessionModel.findOne({ previousTokenHashes: hash }).lean();
     if (reused) {
@@ -210,7 +254,27 @@ export async function refresh(token: string | undefined, meta: RequestMeta) {
   const why = await accessBlock(s);
   if (why) await denyRefresh(s, why, meta);
   if (!user) throw new AppError('UNAUTHENTICATED');
-  return issueTokens(user, s.client as 'app' | 'web', { ...meta, deviceId: s.deviceId ?? null }, s.familyId, { id: s._id.toHexString(), hashes: [s.refreshTokenHash] });
+  try {
+    return await issueTokens(user, s.client as 'app' | 'web', { ...meta, deviceId: s.deviceId ?? null }, s.familyId, { id: s._id.toHexString(), hashes: [s.refreshTokenHash], token });
+  } catch (e) {
+    if (!(e instanceof LostRotation)) throw e;
+    // Another refresh of this very token won a moment ago: answer with its successor.
+    const g = await graceAnswer(hash, token, now, meta);
+    if (g) return g;
+    throw new AppError('REFRESH_RACE');
+  }
+}
+
+/** The successor of a token rotated away less than REFRESH_GRACE_MS ago, or null (then the usual rules apply). */
+async function graceAnswer(hash: string, token: string, now: Date, meta: RequestMeta) {
+  const s = await SessionModel.findOne({ 'grace.hash': hash, 'grace.until': { $gt: now }, revokedAt: null }).lean();
+  if (!s?.grace?.box) return null;
+  const successor = unseal(s.grace.box, token);
+  if (!successor || sha256(successor) !== s.refreshTokenHash) return null; // rotated again since: not this one's
+  if ((await accessBlock(s)) || s.expiresAt <= now) return null;
+  const user = await getUser(s.userId);
+  if (!user) return null;
+  return issueTokens(user, s.client as 'app' | 'web', { ...meta, deviceId: s.deviceId ?? null }, s.familyId, { id: s._id.toHexString(), hashes: [] }, { refreshToken: successor, expiresAt: s.grace.expiresAt ?? s.expiresAt });
 }
 
 export async function logout(user: AuthUser, meta: RequestMeta) {
