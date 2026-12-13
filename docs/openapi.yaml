@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.87.0
+  version: 1.88.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -386,6 +386,16 @@ paths:
       operationId: health
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [ok, degraded] }, version: { type: string }, contract: { type: string, description: 'API contract version this build implements; use it to check a deploy (added in 1.20.1)' }, mongo: { type: string }, erp: { type: string }, storage: { type: string, enum: [s3, db, memory, cloudinary], description: 'Added in 1.21.0. Where photos and exports are kept (ADR-039); memory = this instance only, phone uploads fail. cloudinary (1.40.0, ADR-053) = the phone''s upload goes through the API straight to Cloudinary, MongoDB when Cloudinary fails; exports and voice notes in MongoDB.' }, cloudStorage: { type: string, enum: [cloudinary, none], description: 'Added in 1.37.0 (ADR-050). cloudinary = CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET are set and photos are copied there.' }, push: { type: string, enum: [fcm, log], description: 'Added in 1.59.1 (ADR-078). fcm = FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_JSON are set and usable, pushes go to phones; log = pushes are only logged.' }, erpWebhook: { $ref: '#/components/schemas/ErpWebhookInfo' } } } } } }
+  /system/jobs:
+    get:
+      tags: [system]
+      operationId: systemJobs
+      summary: Are the scheduled jobs and the outbox moving (1.88.0)
+      description: 'settings.manage (D1, 1.88.0, FR-SYS-001). Read-only. `scheduler.stale` is true when the scheduler has not ticked for `staleAfterMin` minutes (on Vercel: /api/cron is not being called). Each job: `running` (holds its lease now), `late` (its latest slot is 15+ minutes old and not started), `failed` (its latest slot failed or was cut; it is started again at most 3 times), `never` (never started on this database), else `ok`. `outbox` lists each type with work waiting or failed; `oldestDueAt` is the earliest retry time of what waits. Microfinance jobs are not listed (see /mf/system/health).'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SystemJobs' } } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /system/erp-status:
     get:
       tags: [system]
@@ -12909,6 +12919,45 @@ components:
       - id
       - userId
       - status
+    SystemJobs:
+      type: object
+      description: 'Added in 1.88.0 (D1). GET /system/jobs.'
+      required: [serverTime, scheduler, jobs, outbox]
+      properties:
+        serverTime: { type: string, format: date-time }
+        scheduler:
+          type: object
+          required: [lastTickAt, stale, staleAfterMin]
+          properties:
+            lastTickAt: { type: [string, 'null'], format: date-time, description: 'Last time the scheduler looked for due jobs (a cron call). Null before the first tick after 1.88.0.' }
+            stale: { type: boolean }
+            staleAfterMin: { type: integer }
+        jobs:
+          type: array
+          items:
+            type: object
+            required: [name, module, schedule, state, lastSlotAt, lastStartedAt, lastFinishedAt, lastError, runs]
+            properties:
+              name: { type: string }
+              module: { type: string }
+              schedule: { type: string, description: 'cron, Asia/Dhaka' }
+              state: { type: string, enum: [ok, running, late, failed, never] }
+              lastSlotAt: { type: [string, 'null'], format: date-time, description: 'The schedule slot it last claimed' }
+              lastStartedAt: { type: [string, 'null'], format: date-time }
+              lastFinishedAt: { type: [string, 'null'], format: date-time }
+              lastError: { type: [string, 'null'] }
+              runs: { type: integer, minimum: 0 }
+        outbox:
+          type: array
+          items:
+            type: object
+            required: [type, pending, failed, oldestDueAt, paused]
+            properties:
+              type: { type: string }
+              pending: { type: integer, minimum: 0 }
+              failed: { type: integer, minimum: 0 }
+              oldestDueAt: { type: [string, 'null'], format: date-time }
+              paused: { type: boolean }
     MfSystemHealth:
       type: object
       properties:

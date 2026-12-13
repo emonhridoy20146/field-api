@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — jobs health `GET /system/jobs` (contract 1.88.0, D1, FR-SYS-001)
+- `settings.manage`, read-only. Shows when the scheduler last ticked (`stale` after 20 minutes: on Vercel /api/cron is not being called), each scheduled job's state (`ok`, `running`, `late` = latest slot 15+ min old and not started, `failed` = latest slot failed or was cut, `never`) with its last slot, start, finish and error, and the outbox per type (pending, failed, oldest due, paused). Microfinance jobs and `mf.*` outbox types are left out (it has `/mf/system/health`).
+- The shared scheduler records each tick in `scheduler_ticks` (one document, no migration). Test: `test/integration/system-jobs.test.ts`. For admin-web: a "System" page can poll this.
 ### Changed — push through the outbox; broadcast `clientId` (contract 1.87.0, C4, FR-NOT-001/005)
 - A push that no device of the user could take (FCM unreachable after its own short retries) was lost: it was logged and the notification marked pushed. The push senders now report the tokens they could not reach; those notifications go to the outbox type `notifications.push` and are tried again with the outbox back-off, for up to 2 hours and never in quiet hours (non-critical types). A device that took it is not sent it again.
 - A list of more than 25 recipients (a broadcast) is stored and fed to sync at once as before, but pushed from the outbox (at most 100 per item) instead of inside the request, which could take most of the function's time with hundreds of sends and be cut off. Those pushes can arrive a few minutes later (next cron run).

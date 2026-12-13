@@ -176,6 +176,7 @@ Rules:
 | FR-SET-002 **[ADDED]** | Holiday calendar (national + branch-specific) and weekly off days per branch; used by attendance and due-date logic display. 1.12.0: holidays carry an `id`, can be deleted (audited), a duplicate day for overlapping branches is refused, and the list filters by branch. | active | P1 | A W | I |
 | FR-SET-003 **[ADDED]** | Shifts: named duty windows (e.g. 09:00–18:00) assignable per branch/user. 1.12.0: `GET /attendance/me/shift` gives the staff member their own shift or the branch default. | active | P1 | A W | I |
 | FR-SET-004 **[ADDED 2026-12-03]** | Readable settings (1.61.0): every setting declares bn/en label and help, group, unit, shown bounds and option labels in its manifest (`pnpm check:catalog` in CI). `GET /settings/catalog` gives the settings the caller may read (as GET /settings) with the value in force for the branch, `source` (default/global/branch) and the value in words; sensitive values hidden without settings.manage. | active | P1 | A W M | U I |
+| FR-SYS-001 **[ADDED 2026-12-13]** | Jobs health (1.88.0, D1): `GET /system/jobs` (settings.manage) shows when the scheduler last ticked (stale after 20 min: /api/cron is not being called), each scheduled job's state (ok, running, late, failed, never) with its last slot, start, finish and error, and the outbox per type (pending, failed, oldest due, paused). Read-only; Microfinance jobs are not listed. | active | P1 | A W | I |
 
 ### 4.4 ERP gateway & customer read model (modules `erp-gateway`, `customers`)
 

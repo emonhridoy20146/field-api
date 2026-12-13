@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { ctx } from '../../core/context/index.js';
-import { defineRoutes } from '../../core/http/router.js';
+import { defineRoutes, perm } from '../../core/http/router.js';
+import { schedulerHealth } from '../../core/jobs/health.js';
 import { getMany } from '../settings/index.js';
 import { erpClient, webhookInfo } from '../erp-gateway/index.js';
 import pkg from '../../../package.json' with { type: 'json' };
@@ -22,6 +23,13 @@ export const systemRoutes = defineRoutes((r) => {
     // cloudStorage (1.37.0, ADR-050): cloudinary when its three settings are present, so the owner can check them after a deploy
     return { status: mongoOk ? 'ok' : 'degraded', version: pkg.version, contract: CONTRACT_VERSION, mongo: mongoOk ? 'ok' : 'down', erp, storage: storageDriver(ctx().config), cloudStorage: cloudinary() ? 'cloudinary' : 'none', push: ctx().ports.pushProvider?.() ?? 'log', erpWebhook: await webhookInfo().catch(() => ({ enabled: !!ctx().config.ERP_WEBHOOK_SECRET, lastReceivedAt: null })) };
   });
+  // D1 (1.88.0): are the scheduled jobs and the outbox moving? Microfinance has its own (/mf/system/health).
+  r.get('/system/jobs', { access: perm('settings.manage') }, async () =>
+    schedulerHealth(
+      ctx().manifests.filter((m) => m.name !== 'microfinance').flatMap((m) => (m.jobs ?? []).map((j) => ({ ...j, module: m.name }))),
+      (type) => !type.startsWith('mf.'),
+    ),
+  );
   r.get('/meta/app-config', { access: 'public' }, async () => {
     const s = await getMany(['app.minVersion', 'app.latestVersion', 'app.storeUrl', 'app.killSwitch', 'map.tileProvider', 'privacy.noticeVersion']);
     return {
