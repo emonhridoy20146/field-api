@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ModuleManifest } from '../../core/module/types.js';
 import { indexMigration, type Migration } from '../../core/db/migrations.js';
 import { locationRoutes } from './routes.js';
-import { DEFAULT_SAMPLING, summarizeDay, watchdog } from './service.js';
+import { DEFAULT_SAMPLING, summarizeNightly, watchdog } from './service.js';
 import { onSyncDeviceState, trackingMinutes } from './tracking.js';
 import { registerDayTrackingSource } from '../attendance/index.js';
 import { ctx } from '../../core/context/index.js';
@@ -46,7 +46,8 @@ export const manifest: ModuleManifest = {
     { key: 'stops.minDwellMin', label: { en: 'Shortest stop', bn: 'সবচেয়ে ছোট থামা' }, help: { en: 'A stop must last at least this long.', bn: 'একটি থামা অন্তত এতক্ষণ হতে হবে।' }, group: 'location', unit: 'min', min: 1, type: 'int', default: 5, branchOverridable: true, exposeToApp: true, description: 'FR-LOC-008 minimum dwell' },
   ],
   jobs: [
-    { name: 'location.summarize', schedule: '0 1 * * *', handler: async () => void (await summarizeDay()) },
+    // C3: every 5 minutes from 01:00 to 06:55 (as late as the old 6-hour catch-up); each call continues the day where the last one stopped
+    { name: 'location.summarize', schedule: '*/5 1-6 * * *', catchUpMin: 10, heavy: true, handler: async (opts) => void (await summarizeNightly(opts)) },
     // 1.58.0 (FR-LOC-017): every 3 minutes; stateless, so the serverless cron catch-up (1.45.0) just runs it late.
     { name: 'location.watchdog', schedule: '*/3 * * * *', handler: async () => void (await watchdog()) },
   ],

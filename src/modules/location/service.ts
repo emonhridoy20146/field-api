@@ -4,6 +4,8 @@ import { AppError } from '../../core/errors/index.js';
 import { db, type LeanDoc, type LooseObject } from '../../core/db/index.js';
 import { encodePolyline, simplify } from '../../core/geo/index.js';
 import { addDays, businessDate, endOfBusinessDay, startOfBusinessDay } from '../../core/time/index.js';
+import type { JobRunOptions } from '../../core/jobs/index.js';
+import { forEachResumable, markDone, type ResumableResult } from '../../core/jobs/progress.js';
 import { canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
 import { branchCodesOf, getUser, listByRole, type UserView } from '../users/index.js';
@@ -326,20 +328,38 @@ export async function stops(user: AuthUser, q: { userId: string; date: string })
 // ---------------- jobs ----------------
 
 /** Nightly: keep yesterday's stops and summary beyond the raw-point retention, and apply the retention setting. */
+async function summarizeUser(u: UserView, date: string): Promise<boolean> {
+  const a = await analyse(u, date);
+  if (!a.track.length) return false;
+  const branchId = u.branchIds[0] ?? null;
+  await StopModel.deleteMany({ userId: u.id, businessDate: date });
+  if (a.stops.length) await StopModel.insertMany(a.stops.map((s) => ({ userId: u.id, branchId, businessDate: date, start: new Date(s.start), end: new Date(s.end), dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: s.customerId, customerName: s.customerName, distanceToPinM: s.distanceToPinM, visitId: s.visitId, pointsCount: s.pointsCount })));
+  await DailySummaryModel.updateOne({ userId: u.id, businessDate: date }, { $set: { ...a.summary, branchId, day: startOfBusinessDay(date), firstPointAt: a.track[0]!.t, lastPointAt: a.track[a.track.length - 1]!.t } }, { upsert: true });
+  return true;
+}
+
 export async function summarizeDay(date = addDays(today(), -1)): Promise<number> {
   let n = 0;
-  for (const u of await listByRole(['field_staff'])) {
-    const a = await analyse(u, date);
-    if (!a.track.length) continue;
-    const branchId = u.branchIds[0] ?? null;
-    await StopModel.deleteMany({ userId: u.id, businessDate: date });
-    if (a.stops.length) await StopModel.insertMany(a.stops.map((s) => ({ userId: u.id, branchId, businessDate: date, start: new Date(s.start), end: new Date(s.end), dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: s.customerId, customerName: s.customerName, distanceToPinM: s.distanceToPinM, visitId: s.visitId, pointsCount: s.pointsCount })));
-    await DailySummaryModel.updateOne({ userId: u.id, businessDate: date }, { $set: { ...a.summary, branchId, day: startOfBusinessDay(date), firstPointAt: a.track[0]!.t, lastPointAt: a.track[a.track.length - 1]!.t } }, { upsert: true });
-    n++;
-  }
+  for (const u of await listByRole(['field_staff'])) if (await summarizeUser(u, date)) n++;
   await storeDayGaps(date); // 1.58.0 (FR-LOC-016)
   await applyRetention();
   return n;
+}
+
+export const SUMMARIZE_JOB = 'location.summarize';
+
+/**
+ * C3: the nightly job. Runs every 5 minutes in its window and continues from the last staff member it finished, so a
+ * cron call stopped at 60 s does not start the day again; once the day is done the later calls do nothing.
+ */
+export async function summarizeNightly(opts: JobRunOptions = {}): Promise<ResumableResult> {
+  const date = addDays(today(), -1);
+  const r = await forEachResumable(SUMMARIZE_JOB, date, await listByRole(['field_staff']), async (u) => void (await summarizeUser(u, date)), opts);
+  if (r !== 'finished') return r;
+  await storeDayGaps(date);
+  await applyRetention();
+  await markDone(SUMMARIZE_JOB, date);
+  return r;
 }
 
 /** FR-LOC-009: raw points expire after `location.retentionDays` (time-series TTL, changed with collMod). */

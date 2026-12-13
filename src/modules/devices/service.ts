@@ -1,7 +1,7 @@
-import { Schema, model } from 'mongoose';
+import { Schema, model, type ClientSession } from 'mongoose';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
-import { isOid } from '../../core/db/index.js';
+import { isOid, withTransaction } from '../../core/db/index.js';
 import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
@@ -52,16 +52,17 @@ const view = (d: Row) => ({
 });
 
 /** Takes a phone off its account and opens a revoked period (once: an unbound phone stays as it was). */
-async function setUnbound(filter: Record<string, unknown>, now: Date, by: 'admin' | 'system'): Promise<void> {
+async function setUnbound(filter: Record<string, unknown>, now: Date, by: 'admin' | 'system', session?: ClientSession): Promise<void> {
   await DeviceModel.updateOne(
     { ...filter, status: { $ne: 'unbound' } },
     { $set: { status: 'unbound', unboundAt: now, unboundBy: by, fcmToken: null }, $push: { revokedPeriods: { $each: [{ from: now, to: null }], $slice: -20 } } },
+    { session },
   );
 }
 
 /** Closes the open revoked period of a phone that is active again. */
-async function closeRevokedPeriod(deviceId: string, now: Date): Promise<void> {
-  await DeviceModel.updateOne({ deviceId, revokedPeriods: { $elemMatch: { to: null } } }, { $set: { 'revokedPeriods.$.to': now } });
+async function closeRevokedPeriod(deviceId: string, now: Date, session?: ClientSession): Promise<void> {
+  await DeviceModel.updateOne({ deviceId, revokedPeriods: { $elemMatch: { to: null } } }, { $set: { 'revokedPeriods.$.to': now } }, { session });
 }
 
 const asSubject = (u: UserView) => ({ id: u.id, role: u.role, branchIds: u.branchIds }) as unknown as AuthUser;
@@ -97,9 +98,13 @@ export async function loginGuard(p: { user: UserView; client: 'app' | 'web'; dev
   const active = await DeviceModel.countDocuments({ userId: p.user.id, status: 'active' });
   const fields = { userId: p.user.id, branchId: p.user.branchIds[0] ?? null, ...p.deviceInfo, lastSeenAt: now };
   if (active < max && !removedByOffice && (!existing || existing.status !== 'active')) {
-    await DeviceModel.updateOne({ deviceId: p.deviceId }, { $set: { ...fields, status: 'active', boundAt: now, unboundAt: null, unboundBy: null } }, { upsert: true });
-    await closeRevokedPeriod(p.deviceId, now);
-    await audit.record({ actor: { id: p.user.id, role: p.user.role }, action: 'device.bound', entity: 'device', entityId: p.deviceId, branchId: fields.branchId, after: p.deviceInfo });
+    // the binding and its audit entry commit together (FR-AUD-001)
+    const deviceId = p.deviceId;
+    await withTransaction(async (session) => {
+      await DeviceModel.updateOne({ deviceId }, { $set: { ...fields, status: 'active', boundAt: now, unboundAt: null, unboundBy: null } }, { upsert: true, session });
+      await closeRevokedPeriod(deviceId, now, session);
+      await audit.record({ actor: { id: p.user.id, role: p.user.role }, action: 'device.bound', entity: 'device', entityId: p.deviceId, branchId: fields.branchId, after: p.deviceInfo }, session);
+    });
     await ctx().bus.emit('device.bound', { userId: p.user.id, deviceId: p.deviceId });
     return;
   }
@@ -128,9 +133,11 @@ async function unbindOverLimit(user: UserView, keepId: unknown, maxSetting: numb
   if (!extra.length) return;
   const now = ctx().clock.now();
   for (const old of extra) {
-    await setUnbound({ _id: old._id, status: 'active' }, now, 'system');
+    await withTransaction(async (session) => {
+      await setUnbound({ _id: old._id, status: 'active' }, now, 'system', session);
+      await audit.record({ actor: null, action: 'device.unbound', entity: 'device', entityId: old.deviceId, branchId: old.branchId ?? null, before: { status: 'active' }, after: { status: 'unbound', keptOnLoginOfUser: user.id }, reason: 'device_limit' }, session);
+    });
     await revokeForDevice(old.deviceId, 'device_limit');
-    await audit.record({ actor: null, action: 'device.unbound', entity: 'device', entityId: old.deviceId, branchId: old.branchId ?? null, before: { status: 'active' }, after: { status: 'unbound', keptOnLoginOfUser: user.id }, reason: 'device_limit' });
     await ctx().bus.emit('device.unbound', { userId: user.id, deviceId: old.deviceId });
   }
 }
@@ -184,11 +191,14 @@ async function load(actor: AuthUser, id: string) {
 
 export async function unbind(actor: AuthUser, id: string, reason: string, meta: RequestMeta) {
   const d = await load(actor, id);
-  await setUnbound({ _id: d._id }, ctx().clock.now(), 'admin');
-  // An already unbound phone is still marked as removed by the office (it must not bind itself again).
-  await DeviceModel.updateOne({ _id: d._id }, { $set: { unboundBy: 'admin', fcmToken: null } });
+  await withTransaction(async (session) => {
+    await setUnbound({ _id: d._id }, ctx().clock.now(), 'admin', session);
+    // An already unbound phone is still marked as removed by the office (it must not bind itself again).
+    await DeviceModel.updateOne({ _id: d._id }, { $set: { unboundBy: 'admin', fcmToken: null } }, { session });
+    await audit.record({ actor, action: 'device.unbound', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: d.status }, after: { status: 'unbound' }, reason, meta }, session);
+  });
+  // after the commit: the phone is unbound whatever happens here, and revoking again is harmless
   await revokeForDevice(d.deviceId, 'device_unbound');
-  await audit.record({ actor, action: 'device.unbound', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: d.status }, after: { status: 'unbound' }, reason, meta });
   await ctx().bus.emit('device.unbound', { userId: d.userId, deviceId: d.deviceId });
   return { id, status: 'unbound' };
 }
@@ -198,23 +208,26 @@ export async function approve(actor: AuthUser, id: string, meta: RequestMeta) {
   const now = ctx().clock.now();
   // The state change is atomic, so two managers approving at once (or a double click) bind it once; the second
   // answers the same 200 and changes nothing (1.47.0).
-  const won = await DeviceModel.updateOne({ _id: d._id, status: 'pending_approval' }, { $set: { status: 'active', boundAt: now, unboundAt: null, unboundBy: null } });
-  if (won.modifiedCount === 0) {
+  const max = Math.max(1, await getSetting<number>('devices.maxPerUser'));
+  // The approval, the phones it replaces and the audit entry commit together (FR-AUD-001).
+  const replaced = await withTransaction(async (session) => {
+    const won = await DeviceModel.updateOne({ _id: d._id, status: 'pending_approval' }, { $set: { status: 'active', boundAt: now, unboundAt: null, unboundBy: null } }, { session });
+    if (won.modifiedCount === 0) return null;
+    await closeRevokedPeriod(d.deviceId, now, session);
+    // The approved device replaces the least recently seen active ones, so the user stays within devices.maxPerUser
+    // (default 1: the old phone is unbound and its sessions end).
+    const others = await DeviceModel.find({ userId: d.userId, status: 'active', _id: { $ne: d._id } }, null, { session }).sort({ lastSeenAt: 1 }).lean();
+    const out = others.slice(0, Math.max(0, others.length - max + 1));
+    for (const old of out) await setUnbound({ _id: old._id }, now, 'system', session);
+    await audit.record({ actor, action: 'device.approved', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: 'pending_approval' }, after: { status: 'active', replacedDeviceIds: out.map((o) => o.deviceId) }, meta }, session);
+    return out;
+  });
+  if (!replaced) {
     const cur = await DeviceModel.findById(d._id, { status: 1 }).lean();
     if (cur?.status === 'active') return { id, status: 'active' };
     throw new AppError('INVALID_STATE', { reason: 'NOT_PENDING' });
   }
-  await closeRevokedPeriod(d.deviceId, now);
-  // The approved device replaces the least recently seen active ones, so the user stays within devices.maxPerUser
-  // (default 1: the old phone is unbound and its sessions end).
-  const max = Math.max(1, await getSetting<number>('devices.maxPerUser'));
-  const others = await DeviceModel.find({ userId: d.userId, status: 'active', _id: { $ne: d._id } }).sort({ lastSeenAt: 1 }).lean();
-  const replaced = others.slice(0, Math.max(0, others.length - max + 1));
-  for (const old of replaced) {
-    await setUnbound({ _id: old._id }, now, 'system');
-    await revokeForDevice(old.deviceId, 'replaced_by_new_device');
-  }
-  await audit.record({ actor, action: 'device.approved', entity: 'device', entityId: d.deviceId, branchId: d.branchId ?? null, before: { status: 'pending_approval' }, after: { status: 'active', replacedDeviceIds: replaced.map((o) => o.deviceId) }, meta });
+  for (const old of replaced) await revokeForDevice(old.deviceId, 'replaced_by_new_device');
   for (const old of replaced) await ctx().bus.emit('device.unbound', { userId: old.userId, deviceId: old.deviceId });
   await ctx().bus.emit('device.bound', { userId: d.userId, deviceId: d.deviceId });
   return { id, status: 'active' };

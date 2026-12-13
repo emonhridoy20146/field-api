@@ -65,3 +65,48 @@ describe('a change and its audit entry are one write', () => {
     expect((await verifyChain()).ok).toBe(true);
   });
 });
+
+describe('more changes that commit with their audit entry (devices, calendar, shifts, sign-out)', () => {
+  const down = () => vi.spyOn(AuditLogModel, 'create').mockRejectedValue(new Error('audit down') as never);
+
+  it('holiday and shift: nothing is saved when the entry cannot be written', async () => {
+    const sa = await as(t, SA);
+    const spy = down();
+    const h = await sa.post('/calendar/holidays', { date: '2026-12-16', name: { bn: 'বিজয় দিবস', en: 'Victory Day' } });
+    const sh = await sa.post('/shifts', { name: 'Night test', start: '20:00', end: '23:00' });
+    spy.mockRestore();
+    expect([h.status, sh.status]).toEqual([500, 500]);
+    expect((await sa.get('/calendar/holidays?year=2026')).body.some((x: { date: string }) => x.date === '2026-12-16')).toBe(false);
+    expect((await sa.get('/shifts')).body.some((x: { name: string }) => x.name === 'Night test')).toBe(false);
+    const ok = await sa.post('/calendar/holidays', { date: '2026-12-16', name: { bn: 'বিজয় দিবস', en: 'Victory Day' } });
+    expect(ok.status).toBe(201);
+    expect(await AuditLogModel.countDocuments({ action: 'holiday.created', entityId: ok.body.id })).toBe(1);
+  });
+
+  it('device removal: the phone stays bound when the entry cannot be written', async () => {
+    const fs = await as(t, '01700000003'); // binds this phone
+    const sa = await as(t, SA);
+    const dev = ((await sa.get(`/devices?userId=${s.fs1.id}`)).body as { id: string; userId: string; status: string }[]).find((d) => d.userId === s.fs1.id && d.status === 'active')!;
+    const spy = down();
+    const r = await sa.post(`/devices/${dev.id}/unbind`, { reason: 'Phone lost' });
+    spy.mockRestore();
+    expect(r.status).toBe(500);
+    expect((await fs.get('/auth/me')).status).toBe(200); // still signed in
+    const ok = await sa.post(`/devices/${dev.id}/unbind`, { reason: 'Phone lost' });
+    expect(ok.status).toBe(200);
+    expect(await AuditLogModel.countDocuments({ action: 'device.unbound', reason: 'Phone lost' })).toBe(1);
+    expect((await fs.get('/auth/me')).status).toBe(401);
+  });
+
+  it('sign-out: the session stays live when the entry cannot be written', async () => {
+    const sa = await as(t, SA);
+    const spy = down();
+    const r = await sa.post('/auth/logout', {});
+    spy.mockRestore();
+    expect(r.status).toBe(500);
+    expect((await sa.get('/auth/me')).status).toBe(200);
+    expect((await sa.post('/auth/logout', {})).status).toBe(204);
+    expect((await sa.get('/auth/me')).status).toBe(401);
+    expect((await verifyChain()).ok).toBe(true);
+  });
+});

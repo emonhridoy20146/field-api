@@ -3,7 +3,9 @@ import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import { isDuplicateKey, isOid, newId, withTransaction, type LeanDoc, type LooseObject } from '../../core/db/index.js';
 import { recordChange } from '../../core/changefeed/index.js';
-import { addDays, businessDate, dhakaInstant, isIsoDate } from '../../core/time/index.js';
+import { addDays, businessDate, dhakaInstant, dhakaParts, isIsoDate } from '../../core/time/index.js';
+import type { JobRunOptions } from '../../core/jobs/index.js';
+import { forEachResumable, markDone, type ResumableResult } from '../../core/jobs/progress.js';
 import { branchQuery, canSeeBranch, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
@@ -988,21 +990,36 @@ export async function flagStuckSelfies(): Promise<number> {
 }
 
 /** Nightly: materialize yesterday for every active field staff (absent / off days) and emit absences. */
+async function finalizeUser(s: UserView, date: string): Promise<boolean> {
+  const d = await recompute(s, date);
+  if (d.status !== 'absent') return false;
+  // Once per absent day, claimed on the day itself. Comparing with the status stored before missed every absence
+  // that any read had already stored (a no-show is `absent` from shift end, and the dashboard stores what it reads).
+  const claim = await AttendanceDayModel.updateOne({ userId: s.id, businessDate: date, absentNotifiedAt: null }, { $set: { absentNotifiedAt: ctx().clock.now() } });
+  if (claim.modifiedCount !== 1) return false;
+  await ctx().bus.emit('attendance.absent', { userId: s.id, branchId: s.branchIds[0] ?? null, businessDate: date });
+  return true;
+}
+
 export async function finalize(date = addDays(today(), -1)): Promise<number> {
-  const staff = await withoutExempt(await listByRole(['field_staff']));
   let absent = 0;
-  for (const s of staff) {
-    const d = await recompute(s, date);
-    if (d.status !== 'absent') continue;
-    // Once per absent day, claimed on the day itself. Comparing with the status stored before missed every absence
-    // that any read had already stored (a no-show is `absent` from shift end, and the dashboard stores what it reads).
-    const claim = await AttendanceDayModel.updateOne({ userId: s.id, businessDate: date, absentNotifiedAt: null }, { $set: { absentNotifiedAt: ctx().clock.now() } });
-    if (claim.modifiedCount === 1) {
-      absent++;
-      await ctx().bus.emit('attendance.absent', { userId: s.id, branchId: s.branchIds[0] ?? null, businessDate: date });
-    }
-  }
+  for (const s of await withoutExempt(await listByRole(['field_staff']))) if (await finalizeUser(s, date)) absent++;
   return absent;
+}
+
+export const FINALIZE_JOB = 'attendance.finalize';
+
+/**
+ * C3: the nightly job. Runs every 5 minutes from 00:15 to 05:55 and continues from the last staff member it finished,
+ * so a cron call stopped at 60 s does not start again; once the day is done the later calls do nothing.
+ */
+export async function finalizeNightly(opts: JobRunOptions = {}): Promise<ResumableResult | 'too_early'> {
+  const p = dhakaParts(ctx().clock.now());
+  if (p.hour === 0 && p.minute < 15) return 'too_early'; // after the night's auto-close, as before
+  const date = addDays(today(), -1);
+  const r = await forEachResumable(FINALIZE_JOB, date, await withoutExempt(await listByRole(['field_staff'])), async (u) => void (await finalizeUser(u, date)), opts);
+  if (r === 'finished') await markDone(FINALIZE_JOB, date);
+  return r;
 }
 
 // ---------------- leave (FR-ATT-008) ----------------
