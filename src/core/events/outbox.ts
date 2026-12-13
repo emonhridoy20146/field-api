@@ -110,6 +110,12 @@ export async function outboxCounts(type?: string): Promise<{ pending: number; fa
   return { pending, failed };
 }
 
+/** D4 (1.91.0): failed outbox items per type, with the oldest failure time (updatedAt). */
+export async function failedOutboxByType(): Promise<{ type: string; count: number; oldest: Date }[]> {
+  const rows = await OutboxModel.aggregate<{ _id: string; count: number; oldest: Date }>([{ $match: { status: 'failed' } }, { $group: { _id: '$type', count: { $sum: 1 }, oldest: { $min: '$updatedAt' } } }, { $sort: { _id: 1 } }]);
+  return rows.map((r) => ({ type: r._id, count: r.count, oldest: r.oldest }));
+}
+
 export async function setOutboxPaused(type: string, paused: boolean): Promise<void> {
   await OutboxModel.updateMany({ type, status: { $in: ['pending', 'processing'] } }, { $set: { paused } });
 }

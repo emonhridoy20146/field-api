@@ -1143,3 +1143,12 @@ export async function todayDashboardCounts(user: AuthUser, branchId?: string) {
     halfDay: all.filter((d) => d.halfDay).length,
   };
 }
+
+/** D4 (1.91.0, FR-REP-014): attendance photos announced and still not uploaded (flag `selfie_upload_stuck`). */
+export async function stuckSelfies(branchIds: string[] | null, limit = 500) {
+  const rows = (await AttendanceEventModel.find({ ...(branchIds ? { branchId: { $in: branchIds } } : {}), flags: 'selfie_upload_stuck', selfieMediaId: null, selfieDeleted: null, replacedBy: null })
+    .sort({ selfiePendingSince: 1 })
+    .limit(limit)
+    .lean()) as Lean[];
+  return rows.map((e) => ({ eventId: e._id.toHexString() as string, userId: e.userId as string, branchId: (e.branchId as string | null) ?? null, type: e.type as string, since: (e.selfiePendingSince ?? e.at) as Date }));
+}

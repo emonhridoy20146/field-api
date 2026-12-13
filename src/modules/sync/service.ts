@@ -302,3 +302,21 @@ export async function deviceHealth(actor: AuthUser, userId: string) {
     devices: devices.map(({ seen, ...d }) => ({ ...d, lastSeenAt: isoOrNull(seen) })),
   };
 }
+
+/**
+ * D4 (1.91.0, FR-REP-014): phones that still report unsent changes and have not synced since `before` (neither pull nor
+ * push). `branchIds` null = every branch.
+ */
+export async function staleDevices(branchIds: string[] | null, before: Date, limit = 500) {
+  const rows = (await DeviceSyncStateModel.find({
+    ...(branchIds ? { branchId: { $in: branchIds } } : {}),
+    pendingReported: { $gt: 0 },
+    $and: [{ $or: [{ lastPullAt: null }, { lastPullAt: { $lt: before } }] }, { $or: [{ lastPushAt: null }, { lastPushAt: { $lt: before } }] }],
+  })
+    .limit(limit)
+    .lean()) as { deviceId: string; userId: string; branchId: string | null; pendingReported: number; lastPullAt: Date | null; lastPushAt: Date | null }[];
+  return rows.map((r) => {
+    const last = [r.lastPullAt, r.lastPushAt].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    return { deviceId: r.deviceId, userId: r.userId, branchId: r.branchId, pending: r.pendingReported, lastSyncAt: last };
+  });
+}

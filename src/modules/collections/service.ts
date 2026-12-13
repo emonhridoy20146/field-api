@@ -1089,3 +1089,68 @@ export async function collectionDayCells(user: AuthUser, branchId: string | unde
   ]);
   return rows.map((r) => ({ date: r._id.d, method: r._id.m, erp: r._id.p ? 'pending' : 'posted', amountPoisha: r.s, count: r.n }));
 }
+
+// ---------------- D4 (1.91.0, FR-REP-014): stuck items ----------------
+
+export interface StuckCollection {
+  id: string;
+  state: 'posting' | 'posting_failed' | 'conflict';
+  branchId: string;
+  collectorId: string;
+  receiptNo: string;
+  amountPoisha: number;
+  since: Date;
+}
+
+/**
+ * Collections that need a person: sending to the ERP for `postingStuckMin`+ minutes, failed, or in conflict. `since` is
+ * when they entered that state. `branchIds` null = every branch. At most `limit` of each state, oldest first.
+ */
+export async function stuckCollections(branchIds: string[] | null, postingStuckMin: number, limit = 500): Promise<StuckCollection[]> {
+  const now = ctx().clock.now().getTime();
+  const where = branchIds ? { branchId: { $in: branchIds } } : {};
+  const rows = (await CollectionModel.find({ ...where, status: { $in: ['posting', 'posting_failed', 'conflict'] } })
+    .sort({ receivedAt: 1 })
+    .limit(limit * 3)
+    .lean()) as Lean[];
+  const out: StuckCollection[] = [];
+  for (const c of rows) {
+    const since = ((c.statusHistory as { at: Date }[] | undefined)?.at(-1)?.at ?? c.receivedAt ?? c.recordedAt) as Date;
+    if (c.status === 'posting' && now - since.getTime() < postingStuckMin * 60_000) continue;
+    out.push({ id: c._id.toHexString(), state: c.status, branchId: c.branchId, collectorId: c.collectorId, receiptNo: c.receiptNo, amountPoisha: c.amountPoisha, since });
+  }
+  return out;
+}
+
+/** Counted cash recorded before `before` that no deposit took yet, per collector (D4 `cash_not_deposited`). */
+export async function cashNotDepositedByCollector(branchIds: string[] | null, before: Date) {
+  const rows = await CollectionModel.aggregate<{ _id: { c: string; b: string }; poisha: number; count: number; oldest: Date }>([
+    { $match: { ...(branchIds ? { branchId: { $in: branchIds } } : {}), method: 'cash', 'deposit.id': null, recordedAt: { $lt: before }, ...COUNTED_FILTER } },
+    { $group: { _id: { c: '$collectorId', b: '$branchId' }, poisha: { $sum: '$amountPoisha' }, count: { $sum: 1 }, oldest: { $min: '$recordedAt' } } },
+  ]);
+  return rows.map((r) => ({ collectorId: r._id.c, branchId: r._id.b, poisha: r.poisha, count: r.count, oldest: r.oldest }));
+}
+
+/**
+ * Deposits that hold a collection which no longer counts (voided after, or removed in the ERP; OD-41 marker): the
+ * deposit's money and what counts differ. One row per deposit (D4 `deposit_has_not_counted`).
+ */
+export async function depositsWithNotCounted(branchIds: string[] | null) {
+  const rows = (await CollectionModel.find({
+    ...(branchIds ? { branchId: { $in: branchIds } } : {}),
+    'deposit.id': { $ne: null },
+    $or: [{ status: { $in: ['voided', 'resolved_voided', 'resolved_refund'] } }, { 'erp.reversed': true }],
+  })
+    .limit(2000)
+    .lean()) as Lean[];
+  const by = new Map<string, { depositId: string; branchId: string; collectorId: string; poisha: number; count: number; since: Date }>();
+  for (const c of rows) {
+    const at = (c.voided?.at ?? (c.erp?.reversedAt ? new Date(`${c.erp.reversedAt}`) : null) ?? c.recordedAt) as Date;
+    const d = by.get(c.deposit.id) ?? { depositId: c.deposit.id as string, branchId: c.branchId, collectorId: c.collectorId, poisha: 0, count: 0, since: at };
+    d.poisha += c.amountPoisha;
+    d.count++;
+    if (at < d.since) d.since = at;
+    by.set(d.depositId, d);
+  }
+  return [...by.values()];
+}

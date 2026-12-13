@@ -10,6 +10,7 @@ import * as a from './activity.js';
 import * as m from './admin-summary.js';
 import { conditional } from '../../core/http/conditional.js';
 import { moneyDayQuery, moneyDayReport } from './money-day.js';
+import { stuckItems, stuckQuery } from './stuck-items.js';
 
 export const reportRoutes = defineRoutes((r) => {
   // 1.63.0 (NFR-PERF-005): the admin screens re-ask often; an unchanged answer is a 304 with no body.
@@ -22,6 +23,8 @@ export const reportRoutes = defineRoutes((r) => {
   r.get('/reports/reconciliation', { access: perm('report.view') }, async (req, reply) => conditional(req, reply, await t.reconciliation(requireUser(req), parse(t.reconciliationQuery, req.query))));
   // D3 (1.90.0, FR-REP-013): where the day's money is now, per branch and collector
   r.get('/reports/money-day', { access: perm('report.view') }, async (req, reply) => conditional(req, reply, await moneyDayReport(requireUser(req), parse(moneyDayQuery, req.query))));
+  // D4 (1.91.0, FR-REP-014): everything that waits for a person, oldest first
+  r.get('/reports/stuck-items', { access: perm('report.view') }, async (req) => stuckItems(requireUser(req), parse(stuckQuery, req.query)));
   r.get('/reports/me/performance', { access: 'self' }, async (req) => i.myPerformance(requireUser(req), parse(i.mineQuery, req.query)));
   // Managers need report.view; field staff are let in only when the leaderboard is switched on for them (checked inside).
   r.get('/reports/leaderboard', { access: 'self' }, async (req) => i.leaderboard(requireUser(req), parse(i.leaderboardQuery, req.query)));

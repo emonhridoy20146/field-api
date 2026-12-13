@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import { isOid, withTransaction, type LeanDoc } from '../../core/db/index.js';
-import { businessDate, isIsoDate } from '../../core/time/index.js';
+import { businessDate, isIsoDate, startOfBusinessDay } from '../../core/time/index.js';
 import { branchQuery, canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import type { RequestMeta } from '../../core/http/router.js';
 import * as audit from '../audit/index.js';
@@ -260,3 +260,12 @@ export async function onUserDeactivated(userId: string): Promise<void> {
 }
 
 export const pendingFor = async (userId: string) => HandoverModel.countDocuments({ toUserId: userId, status: 'pending_acceptance' });
+
+/** D4 (1.91.0, FR-REP-014): accepted handovers whose date has come and that are still not applied. */
+export async function notApplied(branchIds: string[] | null, limit = 500) {
+  const rows = (await HandoverModel.find({ ...(branchIds ? { branchId: { $in: branchIds } } : {}), status: 'accepted', appliedAt: null, effectiveDate: { $lte: today() } })
+    .sort({ effectiveDate: 1 })
+    .limit(limit)
+    .lean()) as Lean[];
+  return rows.map((h) => ({ id: h._id.toHexString() as string, branchId: h.branchId as string, fromUserId: h.fromUserId as string, toUserId: h.toUserId as string, effectiveDate: h.effectiveDate as string, since: startOfBusinessDay(h.effectiveDate as string) }));
+}
