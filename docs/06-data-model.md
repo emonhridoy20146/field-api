@@ -265,6 +265,7 @@ Since 1.22.0 a point may carry `lowAccuracy: true` (worse than `location.maxAccu
 ### location_latest
 `{ _id: userId, branchId, point, accuracyM, recordedAt, battery, activity, mock, heartbeatAt, gpsEnabled, permission, bgRestricted, appVersion, trackingProvider, trackingProviderFallback }` · `{ branchId:1 }`. The marker only moves forward in time; "on break" is read from attendance when the map is requested, not stored.
 
+- **1.96.0 (FR-LOC-019):** `precise` (boolean | null): false when the phone reports approximate-only location; set by state events. `location_state_events` add `precise` too. No index, no migration.
 - **1.58.0 (FR-LOC-014/015, ADR-076):** `lastStateAt` (newest state event), `deviceStateAt` (when gps / permission / battery were last reported by a heartbeat, state event or sync `deviceState`; an older report never overwrites a newer one), `batteryOptimized`, `gpsOffSince`, `permissionDeniedSince` (first report that said off; cleared by on, a granted permission or a newer point). No data migration.
 
 ### location_heartbeats

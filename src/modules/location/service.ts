@@ -128,7 +128,22 @@ export async function ingest(user: AuthUser, input: z.infer<typeof ingestSchema>
     // FR-LOC-017: points resumed → GPS-off / tracking-lost incidents that began before them are over.
     await onPoints(user.id, new Date(Math.max(...r.accepted.map((p) => p.t.getTime()))));
   }
-  return { accepted: r.accepted.length, rejected: r.rejected, nextSampling: sampling, ...states };
+  return { accepted: r.accepted.length, rejected: withRetryHint(r.rejected, points, windows), nextSampling: sampling, ...states };
+}
+
+/**
+ * 1.96.0: an OFF_DUTY point of a day (today or yesterday) with no work-in stored yet gets `retry: true` — the phone's
+ * tracking service often uploads before the app has synced the work-in. The app keeps such points and sends them
+ * again after its attendance sync; any other refusal is final. The reason stays OFF_DUTY so strict clients still parse it.
+ */
+function withRetryHint<R extends { index: number; reason: string }>(rejected: R[], points: Incoming[], windows: { duty: { start: Date }[] }): (R & { retry?: true })[] {
+  const today = businessDate(now());
+  const worked = new Set(windows.duty.map((d) => businessDate(d.start)));
+  return rejected.map((x) => {
+    if (x.reason !== 'OFF_DUTY') return x;
+    const day = businessDate(points[x.index]!.t);
+    return day >= addDays(today, -1) && !worked.has(day) ? { ...x, retry: true as const } : x;
+  });
 }
 
 /** POST /location/state (1.58.0, FR-LOC-014). */
@@ -260,15 +275,18 @@ async function analyse(u: UserView, date: string) {
   const minDwell = (await getSetting<number>('stops.minDwellMin', branchId)) ?? 5;
   const gapMin = (await getSetting<number>('location.gapMin', branchId)) ?? 10;
   const track = await trackOf(u.id, date);
+  // 1.96.0: fake-GPS points stay on the drawn route (flagged) but are not travel: they are left out of the distance,
+  // the moving time and the stops. Before, a mock app inflated the kilometres and could invent customer stops.
+  const real = track.filter((p) => !p.mock);
   const visits = track.length ? await visitsOfUserDay(u.id, date) : [];
   const stops: (StopView & { pointsCount: number })[] = [];
-  for (const s of detectStops(track, radiusM, minDwell)) {
+  for (const s of detectStops(real, radiusM, minDwell)) {
     const c = branchId ? await nearestCustomer(branchId, s, radiusM) : null;
     // A customer stop is "explained" by a visit to that customer recorded during the stop (5 min either side).
     const v = c ? visits.find((x) => x.customerId === c.id && x.checkInAt.getTime() >= s.start.getTime() - VISIT_SLACK_MS && x.checkInAt.getTime() <= s.end.getTime() + VISIT_SLACK_MS) : undefined;
     stops.push({ start: s.start.toISOString(), end: s.end.toISOString(), dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: c?.id ?? null, customerName: c ? c.name.bn || c.name.en : null, distanceToPinM: c?.distanceM ?? null, visitId: v?.id ?? null, pointsCount: s.pointsCount });
   }
-  return { track, stops, gapMin, summary: summarize(track, stops, gapMin) };
+  return { track, stops, gapMin, summary: { ...summarize(real, stops, gapMin), mockPoints: track.length - real.length } };
 }
 
 const stopOut = (s: StopView): StopView => ({ start: s.start, end: s.end, dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: s.customerId, customerName: s.customerName, distanceToPinM: s.distanceToPinM, visitId: s.visitId });

@@ -1542,6 +1542,9 @@ export async function refresh(user: AuthUser, id: string) {
 
 // ---------------- pin corrections (FR-CUS-008) and map pins (FR-CUS-011) ----------------
 
+/** 1.96.0: a map pin applied at once with the phone further than this from the pick is sent for a look. */
+export const FAR_PIN_REVIEW_M = 300;
+
 const hasUsablePin = (c: Doc) => c.locationStatus === 'ok' || c.locationStatus === 'overridden';
 
 /**
@@ -1606,7 +1609,12 @@ export async function proposeLocation(
   const direct = !deviceMock && (await canApprovePinIn(user, c.branchId));
   if (direct) return applyOfficePin(user, c, input, method, device, meta);
   const policy = await getSetting<string>('customers.staffPinApproval', c.branchId);
-  const auto = policy === 'when_missing' && !hasUsablePin(c) && !deviceMock;
+  // 1.96.0: how far the phone was from a map pick; null when it had no fix (or for a GPS pin, measured at the spot)
+  const deviceDistanceM = method === 'map' ? (device ? Math.round(haversineM({ lat: input.geo.lat, lng: input.geo.lng }, { lat: device.lat, lng: device.lng })) : null) : 0;
+  // 1.96.0: an optional limit on that distance for auto-applying a map pin (0 = no limit, the behaviour before)
+  const maxAway = (await getSetting<number>('customers.mapPinAutoApplyMaxDistanceM', c.branchId)) ?? 0;
+  const tooFar = method === 'map' && maxAway > 0 && (deviceDistanceM === null || deviceDistanceM > maxAway);
+  const auto = policy === 'when_missing' && !hasUsablePin(c) && !deviceMock && !tooFar;
   const now = ctx().clock.now();
   try {
     const p = await LocationProposalModel.create({
@@ -1648,6 +1656,10 @@ export async function proposeLocation(
         meta,
       });
       await ctx().bus.emit('customer.location.approved', { customerId, branchId: c.branchId, proposalId: id, autoApplied: true, proposedBy: user.id });
+      // 1.96.0: a map pin applied at once although the phone was not there (no fix, or more than 300 m away): the pin
+      // stays, and the branch office gets an item to check it (or set it again).
+      if (method === 'map' && (deviceDistanceM === null || deviceDistanceM > FAR_PIN_REVIEW_M))
+        await ctx().bus.emit('customer.location.set_far', { proposalId: id, customerId, branchId: c.branchId, proposedBy: user.id, deviceDistanceM });
     } else {
       await ctx().bus.emit('customer.location.proposed', { proposalId: id, customerId, branchId: c.branchId, proposedBy: user.id });
     }

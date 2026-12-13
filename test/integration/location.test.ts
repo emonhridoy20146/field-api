@@ -88,6 +88,12 @@ describe('ingest (FR-LOC-001/003/004)', () => {
     const fs2 = await as(t, '01700000004');
     const off = await fs2.post('/location/points', { deviceId: 'dev-01700000004', points: [pt(at('03:20'), 22.7, 90.36)] });
     expect(off.body).toMatchObject({ accepted: 0, rejected: [{ index: 0, reason: 'OFF_DUTY' }] });
+    // 1.96.0: no work-in on the server yet for that day: the phone may send it again after its attendance sync
+    expect(off.body.rejected[0].retry).toBe(true);
+    expectConforms('POST', '/location/points', 200, off.body);
+    const tooMany = await fs2.post('/location/points', { deviceId: 'dev-01700000004', points: Array.from({ length: 501 }, () => pt(at('03:20'), 22.7, 90.36)) });
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.details.fields[0].path).toBe('points');
     expect(await LocationPointModel.countDocuments({ 'meta.userId': s.fs2.id })).toBe(0);
 
     const fs = await as(t, FS1);
@@ -95,6 +101,7 @@ describe('ingest (FR-LOC-001/003/004)', () => {
     await fs.post('/attendance/events', att('break_end', at('03:45')));
     const paused = await fs.post('/location/points', { deviceId: DEV, points: [pt(at('03:42'), 22.7186, 90.3702), pt(at('03:46'), 22.7187, 90.3702)] });
     expect(paused.body).toMatchObject({ accepted: 1, rejected: [{ index: 0, reason: 'OFF_DUTY' }] });
+    expect(paused.body.rejected[0].retry).toBeUndefined(); // the day has a work-in: a break point is final
     await setSystem('location.trackDuringBreak', true);
     const allowed = await fs.post('/location/points', { deviceId: DEV, points: [pt(at('03:43'), 22.7186, 90.3702)] });
     expect(allowed.body.accepted).toBe(1);
@@ -193,7 +200,8 @@ describe('history, stops, summary (FR-LOC-007/008/012)', () => {
     expectConforms('GET', '/location/history', 200, r.body);
     expect(r.body.polyline.length).toBeGreaterThan(10);
     expect(r.body.stops).toHaveLength(2);
-    expect(r.body.stops[1]).toMatchObject({ start: '2026-11-15T03:31:00.000Z', end: '2026-11-15T03:51:00.000Z', customerId: null, customerName: null, distanceToPinM: null }); // ~900 m from any pin
+    // 1.96.0: the fake-GPS points at 03:50–03:51 no longer stretch the stop (it ended at 03:51 before)
+    expect(r.body.stops[1]).toMatchObject({ start: '2026-11-15T03:31:00.000Z', end: '2026-11-15T03:46:00.000Z', customerId: null, customerName: null, distanceToPinM: null }); // ~900 m from any pin
     expect(r.body.stops[0]).toMatchObject({ start: '2026-11-15T03:15:00.000Z', end: '2026-11-15T03:25:00.000Z', dwellMin: 10, customerId, visitId }); // the stop is explained by the visit recorded during it
     expect(r.body.events.map((e: { kind: string; at: string }) => [e.kind, e.at])).toEqual([['visit', '2026-11-15T03:18:00.000Z'], ['collection', '2026-11-15T03:22:00.000Z']]);
     expect(r.body.events[0]).toMatchObject({ refId: visitId, actor: { id: s.fs1.id }, data: { customerId, outcome: 'partial_paid' } });
@@ -201,7 +209,7 @@ describe('history, stops, summary (FR-LOC-007/008/012)', () => {
     expect(r.body.events[1].summary.en).toContain('Collected ৳1,500');
     expect(r.body.stops[0].distanceToPinM).toBeLessThan(5);
     expect(r.body.segments.map((x: { kind: string }) => x.kind)).toEqual(['moving', 'gap', 'moving']); // 03:31 → 03:43 is a gap
-    expect(r.body.summary).toMatchObject({ stopsCount: 2, customerStops: 1, stoppedMin: 30, gapsMin: 12, mockPoints: 2 });
+    expect(r.body.summary).toMatchObject({ stopsCount: 2, customerStops: 1, stoppedMin: 25, gapsMin: 12, mockPoints: 2 }); // 10 + 15 min (1.96.0: was 30 with fake-GPS points)
     expect(r.body.summary.distanceKm).toBeGreaterThan(1.5);
 
     const st = await bm.get(`/location/stops?userId=${s.fs1.id}&date=2026-11-15`);

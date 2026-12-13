@@ -31,6 +31,12 @@ function compact(c: InboxContext): InboxContext {
   return Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined && v !== '' && v !== null)) as InboxContext;
 }
 
+function farPinSummary(p: P): I18n {
+  const m = num(p.deviceDistanceM);
+  if (m === undefined) return t('ফোনের লোকেশন ছাড়া ম্যাপে পিন বসানো হয়েছে — যাচাই করুন', 'Pin set on the map without a phone location — please check');
+  return t(`ফোন থেকে ${Math.round(m)} মিটার দূরে পিন বসানো হয়েছে — যাচাই করুন`, `Pin set ${Math.round(m)} m away from the phone — please check`);
+}
+
 function defaultContext(r: Raise, p: P): InboxContext | undefined {
   if (r.context) return compact(r.context(p));
   if (r.entity !== 'user' && !p.userId) return undefined;
@@ -94,6 +100,8 @@ const RAISE: Raise[] = [
       text: str(p.text) || undefined,
     }),
   },
+  // 1.96.0 (FR-CUS-027): a map pin applied at once although the phone was not near the pick; the office checks it
+  { event: 'customer.location.set_far', type: 'customer.pin_far', id: (p) => str(p.proposalId), entity: 'customer', summary: farPinSummary, link: (p) => `/customers/${str(p.customerId)}`, context: (p) => ({ customer: { id: str(p.customerId) }, staff: { id: str(p.proposedBy) } }) },
   { event: 'customer.location.proposed', type: 'location.proposal', id: (p) => str(p.proposalId), entity: 'customer', summary: () => t('লোকেশন প্রস্তাব অনুমোদনের অপেক্ষায়', 'Location proposal waiting for approval'), link: () => '/location-proposals' },
   // 1.62.0 (FR-INB-004): the payload carries who and how much (older payloads without them still read "Broken promise").
   {
