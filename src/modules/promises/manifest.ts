@@ -31,7 +31,9 @@ export const manifest: ModuleManifest = {
     { key: 'promises.followUpAlertDays', label: { en: 'Follow-up alert after', bn: 'ফলো-আপ সতর্কতা' }, help: { en: 'Days after a broken promise without a follow-up before the office is alerted.', bn: 'ভাঙা প্রতিশ্রুতির পর ফলো-আপ না হলে এত দিন পর অফিসকে জানানো হয়।' }, group: 'promises', unit: 'd', min: 0, type: 'int', default: 2, branchOverridable: true, description: 'FR-PRM-006 Dhaka days after a broken / partially kept promise without a follow-up before the office is alerted' },
   ],
   jobs: [
-    { name: 'promises.evaluate', schedule: '30 0 * * *', handler: async () => void (await s.evaluateDue()) },
+    // Audit 2026-12-13: every 10 minutes from 00:30 to 02:50 Dhaka within the run's budget; a run with nothing due is one query.
+    { name: 'promises.evaluate', schedule: '30,40,50 0 * * *', handler: async (opts) => void (await s.evaluateDue(opts)) },
+    { name: 'promises.evaluate-more', schedule: '*/10 1-2 * * *', handler: async (opts) => void (await s.evaluateDue(opts)) },
     // A reminder later than noon is noise: catch up at most 3 hours (1.45.0).
     { name: 'promises.remind', schedule: '0 9 * * *', catchUpMin: 180, handler: async () => void (await s.remindToday()) },
     { name: 'promises.follow-up-alert', schedule: '45 9 * * *', handler: async () => void (await s.followUpAlert()) },
