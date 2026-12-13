@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pageHeaders } from '../../core/http/keyset.js';
 import { defineRoutes, perm, requestMeta, requireUser } from '../../core/http/router.js';
 import { parse, parseIfMatch } from '../../core/http/index.js';
 import * as s from './service.js';
@@ -9,6 +10,8 @@ const listQuery = z.object({
   userId: z.string().max(64).optional(),
   customerId: z.string().max(64).optional(),
   active: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
+  limit: z.coerce.number().int().min(1).max(2000).optional(),
+  cursor: z.string().max(200).optional(),
 });
 const createBody = z.object({
   userId: z.string().max(64),
@@ -28,7 +31,11 @@ export const assignmentRoutes = defineRoutes((r) => {
   r.patch('/areas/:id', { access: perm('assignment.manage') }, async (req) =>
     s.updateArea(requireUser(req), idOf(req), parse(s.areaPatchSchema, req.body), parseIfMatch(req.headers['if-match'] as string | undefined), requestMeta(req)),
   );
-  r.get('/assignments', { access: perm('assignment.view') }, async (req) => s.listAssignments(requireUser(req), parse(listQuery, req.query)));
+  r.get('/assignments', { access: perm('assignment.view') }, async (req, reply) => {
+    const r2 = await s.listAssignments(requireUser(req), parse(listQuery, req.query));
+    pageHeaders(reply, r2.next);
+    return r2.items;
+  });
   r.post('/assignments', { access: perm('assignment.manage') }, async (req, reply) => {
     reply.code(201);
     return s.createAssignment(requireUser(req), parse(createBody, req.body), requestMeta(req));

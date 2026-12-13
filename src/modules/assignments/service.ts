@@ -1,4 +1,5 @@
 import type { ClientSession } from 'mongoose';
+import { keysetFilter, keysetPage } from '../../core/http/keyset.js';
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
@@ -100,14 +101,16 @@ function assignmentView(a: Lean) {
   };
 }
 
-export async function listAssignments(user: AuthUser, q: { branchId?: string | undefined; userId?: string | undefined; customerId?: string | undefined; active: boolean }) {
+export async function listAssignments(user: AuthUser, q: { branchId?: string | undefined; userId?: string | undefined; customerId?: string | undefined; active: boolean; limit?: number | undefined; cursor?: string | undefined }) {
   const filter: Record<string, unknown> = { ...branchQuery(user, q.branchId) };
   if (user.role === 'field_staff') filter.userId = user.id; // staff see only their own
   else if (q.userId) filter.userId = q.userId;
   if (q.customerId) filter.customerId = q.customerId;
   if (q.active) filter.effectiveTo = null;
-  const rows = (await AssignmentModel.find(filter).sort({ effectiveFrom: -1 }).limit(2000).lean()) as Lean[];
-  return rows.map(assignmentView);
+  const limit = q.limit ?? 2000;
+  const rows = (await AssignmentModel.find({ ...filter, ...keysetFilter('effectiveFrom', q.cursor) }).sort({ effectiveFrom: -1, _id: -1 }).limit(limit + 1).lean()) as Lean[];
+  const { page, next } = keysetPage(rows, limit, 'effectiveFrom');
+  return { items: page.map(assignmentView), next };
 }
 
 async function assertStaff(actor: AuthUser, userId: string, branchId: string) {

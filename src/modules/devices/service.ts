@@ -1,4 +1,5 @@
 import { Schema, model, type ClientSession } from 'mongoose';
+import { keysetFilter, keysetPage } from '../../core/http/keyset.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid, withTransaction } from '../../core/db/index.js';
@@ -163,12 +164,17 @@ async function inScope(actor: AuthUser, userId: string): Promise<boolean> {
   return !!u && (hasAllBranches(actor) || u.branchIds.some((b) => actor.branchIds.includes(b)));
 }
 
-export async function list(actor: AuthUser, q: { branchId?: string; userId?: string }) {
+export async function list(actor: AuthUser, q: { branchId?: string | undefined; userId?: string | undefined; limit?: number | undefined; cursor?: string | undefined }) {
   const filter: Record<string, unknown> = {};
   if (q.userId) filter.userId = q.userId;
-  if (!hasAllBranches(actor)) filter.branchId = q.branchId && actor.branchIds.includes(q.branchId) ? q.branchId : { $in: actor.branchIds };
+  // Audit 2026-12-13 (item 8): a branch out of the caller's scope gives an empty list (it used to fall back to all of
+  // the caller's branches, which answered a different question than the one asked).
+  if (!hasAllBranches(actor) && q.branchId && !actor.branchIds.includes(q.branchId)) return { items: [], next: null };
+  if (!hasAllBranches(actor)) filter.branchId = q.branchId ?? { $in: actor.branchIds };
   else if (q.branchId) filter.branchId = q.branchId;
-  const rows = await DeviceModel.find(filter).sort({ updatedAt: -1 }).limit(500).lean();
+  const limit = q.limit ?? 500;
+  const found = (await DeviceModel.find({ ...filter, ...keysetFilter('updatedAt', q.cursor) }).sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean()) as unknown as (Row & { _id: { toHexString(): string }; updatedAt: Date })[];
+  const { page: rows, next } = keysetPage(found, limit, 'updatedAt');
   const out = rows.map((r) => view(r as unknown as Row));
   const idleDays = await getSetting<number>('devices.reinstallHintIdleDays');
   const pendingUsers = [...new Set(rows.filter((r) => r.status === 'pending_approval').map((r) => r.userId))];
@@ -176,10 +182,10 @@ export async function list(actor: AuthUser, q: { branchId?: string; userId?: str
     const actives = await DeviceModel.find({ userId: { $in: pendingUsers }, status: 'active' }).lean();
     const now = ctx().clock.now();
     rows.forEach((r, i) => {
-      if (r.status === 'pending_approval') out[i]!.likelyReinstall = isLikelyReinstall(r, actives.filter((a) => a.userId === r.userId), idleDays, now);
+      if (r.status === 'pending_approval') out[i]!.likelyReinstall = isLikelyReinstall(r as { model?: unknown; androidVersion?: unknown }, actives.filter((a) => a.userId === r.userId), idleDays, now);
     });
   }
-  return out;
+  return { items: out, next };
 }
 
 async function load(actor: AuthUser, id: string) {
