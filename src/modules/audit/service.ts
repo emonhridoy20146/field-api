@@ -238,7 +238,8 @@ export async function list(user: AuthUser, q: AuditQuery) {
   if (!hasAllBranches(user)) Object.assign(filter, branchQuery(user, q.branchId));
   else if (q.branchId) filter.branchId = q.branchId;
   if (q.actorId) filter.actorId = q.actorId;
-  if (q.action) filter.action = q.action.endsWith('*') ? { $regex: `^${q.action.slice(0, -1).replace(/[.]/g, '\\.')}` } : q.action;
+  // Audit 2026-12-13 (item 4): only a trailing `*` is a wildcard; every other character is matched literally.
+  if (q.action) filter.action = q.action.endsWith('*') ? { $regex: `^${q.action.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}` } : q.action;
   if (q.group) {
     const inGroup = catalog().actions.filter((a) => a.group === q.group).map((a) => a.action);
     filter.$and = [...((filter.$and as unknown[]) ?? []), { action: q.group === 'other' ? { $nin: catalog().actions.map((a) => a.action) } : { $in: inGroup } }];
