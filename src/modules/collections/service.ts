@@ -37,6 +37,7 @@ import {
   COUNTED_FILTER,
   POSTED_COUNTED_FILTER,
   notCountedReason,
+  type NotCountedReason,
   receiptPrefix,
 } from './domain/rules.js';
 import { CollectionModel } from './models/collection.model.js';
@@ -982,6 +983,10 @@ export interface CollectionReportRow {
   erpKey: string;
   erpPaymentId: string | null;
   erpReceiptNo: string | null;
+  /** D3 (1.90.0): the deposit that took it, if any. */
+  depositId: string | null;
+  /** D3 (1.90.0): why it does not count as money (same rule as COUNTED_FILTER), or null when it counts. */
+  notCounted: NotCountedReason | null;
 }
 
 /** Every collection of the period in scope, oldest first (exports and the reconciliation report). */
@@ -1004,6 +1009,8 @@ export async function collectionRows(user: AuthUser, branchId: string | undefine
     erpKey: c.erp?.key ?? c.idempotencyKey,
     erpPaymentId: c.erp?.paymentId ?? null,
     erpReceiptNo: c.erp?.receiptNo ?? null,
+    depositId: (c.deposit?.id as string | undefined) ?? null,
+    notCounted: notCountedReason(c),
   }));
 }
 
