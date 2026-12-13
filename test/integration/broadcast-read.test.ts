@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { as, client, createTestApp, seedBasics, type Seeded, type TestApp } from '../helpers/app.js';
+import { as, client, createTestApp, seedBasics, type TestApp } from '../helpers/app.js';
 import { expectConforms } from '../helpers/openapi.js';
 
 // 1.93.0: GET /broadcasts/{id}, sync loader and bootstrap snapshot for `broadcast` with the list's scope.
 let t: TestApp;
-let s: Seeded;
+
 let id = '';
 type Item = { entity: string; id: string; data: Record<string, unknown> };
 
@@ -22,7 +22,7 @@ const bootstrapBroadcasts = async (phone: string) => {
 
 beforeAll(async () => {
   t = await createTestApp();
-  s = await seedBasics(t, { flagsOn: true });
+  await seedBasics(t, { flagsOn: true });
   const bm = await as(t, '01700000002');
   const b = await bm.post('/broadcasts', { title: { bn: 'সভা' }, body: { bn: 'কাল ৯টায়' }, requireAck: true });
   expect(b.status).toBe(201);
