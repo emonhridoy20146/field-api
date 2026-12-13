@@ -8,6 +8,8 @@ info:
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
     1.98.0 (additive; FR-COL-018): GET /collections adds `totalsByStage` {posted, waiting, problem} ({poisha, count}) over the
     counted collections of the same filter. (1.97.0 is GET /geocode/reverse, PR #164.)
+    1.97.0 (additive; FR-SET-006, ADR-088): `GET /geocode/reverse?lat&lng` (customer.location.propose) suggests the address at
+    a point through Barikoi with the owner's key (never returned); setting `map.reverseGeocode` (default true; off without a key).
     1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
     no_location, accuracy-aware) on visits and collections; fake-GPS points no longer count in the day summary or stops;
     a staff map pin applied from > 300 m away (or with no phone location) raises inbox item `customer.pin_far`, and
@@ -389,6 +391,50 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /geocode/reverse:
+    get:
+      tags: [system]
+      operationId: reverseGeocode
+      summary: The address at a point, for pin suggestions (1.97.0)
+      description: |
+        customer.location.propose (FR-SET-006, ADR-088). Asks Barikoi server-side with the owner's key (`map.keys.barikoi`),
+        which is never returned. `available: false` (problem KEY_MISSING or TURNED_OFF) when there is no Barikoi key or the
+        owner turned `map.reverseGeocode` off: show no suggestion. A provider failure answers 200 with `address: null` and a
+        `problem` (KEY_REFUSED, PROVIDER_ERROR, UNREACHABLE). Answers are cached by the point rounded to 4 decimals
+        (~11 m) for 30 days (`cached: true`). The address is a suggestion only: nothing is stored on a customer. 30 requests
+        per minute per user (429). A point outside Bangladesh is 400 (`details.rule: OUTSIDE_BANGLADESH`).
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lng, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+      responses:
+        '200':
+          description: The suggestion, or why there is none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, provider, address, cached, problem]
+                properties:
+                  available: { type: boolean, description: 'false = address suggestions are off (no key or turned off); hide the feature' }
+                  provider: { type: [string, 'null'], enum: [barikoi, null] }
+                  address:
+                    oneOf:
+                      - type: object
+                        required: [line, lineBn, area, city, district, postCode]
+                        properties:
+                          line: { type: [string, 'null'], description: 'Full address line (English / Latin)' }
+                          lineBn: { type: [string, 'null'], description: 'Full address line in Bangla, when the provider has it' }
+                          area: { type: [string, 'null'] }
+                          city: { type: [string, 'null'] }
+                          district: { type: [string, 'null'] }
+                          postCode: { type: [string, 'null'] }
+                      - { type: 'null' }
+                  cached: { type: boolean }
+                  problem: { type: [string, 'null'], enum: [KEY_MISSING, TURNED_OFF, KEY_REFUSED, PROVIDER_ERROR, UNREACHABLE, null], description: 'Clients must show an unknown value as its raw key' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
   /meta/app-config:
     get:
       tags: [system]
