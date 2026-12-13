@@ -19,6 +19,8 @@ export const manifest: ModuleManifest = {
   inboxTypes: [
     { type: 'tag.review', severity: 'medium', label: { en: 'Tag to review', bn: 'ট্যাগ যাচাই' } },
     { type: 'location.proposal', severity: 'low', label: { en: 'Pin to approve', bn: 'পিন অনুমোদন' } },
+    // D2 (1.89.0): raised when the inbox is read and the scheduler has not run for 20 minutes
+    { type: 'system.scheduler_stale', severity: 'high', label: { en: 'Scheduled jobs not running', bn: 'নির্ধারিত কাজ চলছে না' } },
   ],
   migrations: [
     indexMigration('20261115-0001-inbox-indexes', [
