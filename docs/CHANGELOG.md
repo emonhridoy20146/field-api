@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — conflict hints and approver context on leave (contract 1.100.0, FR-SYNC-007, FR-ATT-020, staff-app request)
+- Sync push `conflict` and `Collection.conflict` add `resolutionHint` (`manager_review` | `office_fix` | `sent_for_approval`, a stable code the app translates; unknown conflict codes → manager_review) and `notifiedAt` (when the office was alerted; its inbox item is raised with the conflict, so for collections it equals `raisedAt`).
+- `GET /leave-requests` for attendance.manage callers adds `overlapsWith[]` (other pending/approved leave in the same branch on overlapping dates: id, user, dates, status) and `takenDaysThisYear` (days of the person's other approved leave in the calendar year of `from`). **No `balanceDays`:** FOS and the ERP HR API we read have no leave allowance, so a balance would invent a policy; it needs an owner decision (OD-43). Staff reading their own requests see neither field.
+- No migration. Tests: `test/integration/leave-approver.test.ts` (new), `access-revocation.test.ts`, `secondary-address.test.ts`, `resolutionHintOf` unit test.
 ### Added — everyone's payslips in one call `GET /hr/payroll` (contract 1.99.0, FR-HR-013, admin-web request)
 - payroll.view, branch scope, `?month&branchId`. One item per field staff / branch / area manager in scope: `user` plus exactly what `GET /users/{id}/payslips` answers (payslips and advances, ERP amounts, nothing summed). The ERP answers payslips per employee, so the server reads each linked person through the same cache, 5 at a time. A person the ERP cannot answer (nothing cached) comes back empty with `stale: true` and the others still arrive; when nobody can be read it is 503 as for one person. ETag / 304.
 - Team performance in one call already exists: `GET /hr/performance` (1.62.0, FR-HR-012, one ERP call).

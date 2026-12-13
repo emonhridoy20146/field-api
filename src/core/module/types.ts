@@ -69,7 +69,8 @@ export interface SyncMutationResult {
   replayed?: boolean;
   status?: string;
   /** Business conflict that is stored, not rejected (e.g. a collection in conflict). */
-  conflict?: { code: string; message?: I18n };
+  /** 1.100.0: `resolutionHint` (stable code the app translates) and `notifiedAt` (when the office was alerted). */
+  conflict?: { code: string; message?: I18n; resolutionHint?: string; notifiedAt?: string | null };
   /** Extra fields merged into the per-item push result. */
   extra?: Record<string, unknown>;
 }

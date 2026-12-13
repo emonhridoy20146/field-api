@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.99.0
+  version: 1.100.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
+    GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
     1.99.0 (additive; FR-HR-013): `GET /hr/payroll?month&branchId` (payroll.view): everyone's payslips and advances in one call.
     (1.97.0 = GET /geocode/reverse, #164; 1.98.0 = GET /collections totalsByStage, #165.)
     1.98.0 (additive; FR-COL-018): GET /collections adds `totalsByStage` {posted, waiting, problem} ({poisha, count}) over the
@@ -9658,7 +9660,7 @@ components:
             since 1.79.0, RECORDED_WHILE_DISABLED (recorded while the collector's account was deactivated or the phone
             removed; set when it arrives, held for a manager, not sent to the ERP until resolved).
             Show `message` (bn/en); unknown codes are possible.
-          properties: { code: { type: string }, message: { $ref: '#/components/schemas/I18nText' }, raisedAt: { type: string } }
+          properties: { code: { type: string }, message: { $ref: '#/components/schemas/I18nText' }, raisedAt: { type: string }, resolutionHint: { type: string, enum: [manager_review, office_fix, sent_for_approval], description: 'Added in 1.100.0 (FR-SYNC-007). What to expect, a stable code the app translates: manager_review = the manager decides after checking with the customer; office_fix = an ERP setup or ERP-side problem the office fixes; sent_for_approval = your change waits for a manager. In every case keep the receipt and do not collect again. Show an unknown value as its raw key.' }, notifiedAt: { type: [string, 'null'], format: date-time, description: 'Added in 1.100.0. When the office was alerted (its inbox item is raised with the conflict)' } }
         resolution: { type: [object, 'null'], properties: { action: { type: string }, by: { type: string }, at: { type: string }, reason: { type: string } } }
         voided:
           type: object
@@ -10586,7 +10588,7 @@ components:
     LeaveRequest:
       type: object
       description: '1.12.0 adds `branchId`, `days`, `decisionReason`, `cancelledAt` and status `cancelled`.'
-      properties: { id: { type: string }, userId: { type: string }, userName: { type: string }, branchId: { type: [string, 'null'] }, type: { type: string, enum: [casual, sick, other] }, from: { type: string, format: date }, to: { type: string, format: date }, days: { type: integer, description: 'Calendar days from..to, both included' }, reason: { type: string }, status: { type: string, enum: [pending, approved, rejected, cancelled] }, decidedBy: { type: string }, decidedAt: { type: string, format: date-time }, decisionReason: { type: string }, cancelledAt: { type: string, format: date-time }, createdAt: { type: string, format: date-time } }
+      properties: { id: { type: string }, userId: { type: string }, userName: { type: string }, branchId: { type: [string, 'null'] }, type: { type: string, enum: [casual, sick, other] }, from: { type: string, format: date }, to: { type: string, format: date }, days: { type: integer, description: 'Calendar days from..to, both included' }, reason: { type: string }, status: { type: string, enum: [pending, approved, rejected, cancelled] }, decidedBy: { type: string }, decidedAt: { type: string, format: date-time }, decisionReason: { type: string }, cancelledAt: { type: string, format: date-time }, createdAt: { type: string, format: date-time }, overlapsWith: { type: array, description: 'Added in 1.100.0 (FR-ATT-020), only for attendance.manage callers: other pending or approved leave in the same branch on overlapping dates', items: { type: object, required: [id, userId, userName, from, to, status], properties: { id: { type: string }, userId: { type: string }, userName: { type: string }, from: { type: string, format: date }, to: { type: string, format: date }, status: { type: string, enum: [pending, approved] } } } }, takenDaysThisYear: { type: integer, minimum: 0, description: 'Added in 1.100.0 (FR-ATT-020), only for attendance.manage callers: calendar days of the person''s other approved leave in the calendar year of `from`. A count, not a balance: FOS has no leave allowance.' } }
     Notification:
       type: object
       description: 'Declared in 1.5.0. `data` holds ids for deep links only.'
@@ -10871,7 +10873,7 @@ components:
               result: { type: string, enum: [applied, replayed, conflict, rejected] }
               entityId: { type: string }
               status: { type: string }
-              conflict: { type: object, properties: { code: { type: string }, message: { $ref: '#/components/schemas/I18nText' } } }
+              conflict: { type: object, properties: { code: { type: string }, message: { $ref: '#/components/schemas/I18nText' }, resolutionHint: { type: string, enum: [manager_review, office_fix, sent_for_approval], description: 'Added in 1.100.0 (FR-SYNC-007). What to expect, a stable code the app translates: manager_review = the manager decides after checking with the customer; office_fix = an ERP setup or ERP-side problem the office fixes; sent_for_approval = your change waits for a manager. In every case keep the receipt and do not collect again. Show an unknown value as its raw key.' }, notifiedAt: { type: [string, 'null'], format: date-time, description: 'Added in 1.100.0. When the office was alerted (its inbox item is raised with the conflict)' } } }
               error: { $ref: '#/components/schemas/Problem' }
               retryable: { type: boolean, description: 'Only on rejected: true means a transient server failure, keep the item queued (1.5.0)' }
               receiptNo: { type: string }

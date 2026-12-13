@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkReceipt, checkTxnRef, choosePlan, computeFlags, DEFAULT_TXN_PATTERNS, formatReceipt, normalizeTxnRef, stageOf } from '../domain/rules.js';
+import { checkReceipt, checkTxnRef, choosePlan, computeFlags, DEFAULT_TXN_PATTERNS, formatReceipt, normalizeTxnRef, resolutionHintOf, stageOf } from '../domain/rules.js';
 
 const t = (s: string) => new Date(s);
 const base = { distanceToPinM: 40, geofenceM: 300, mock: false, recordedAt: t('2026-11-15T05:00:00Z'), deviceTime: t('2026-11-15T05:00:10Z'), receivedAt: t('2026-11-15T05:10:00Z'), duplicateTxnRef: false, collectorIsAssignee: true };
@@ -44,6 +44,13 @@ describe('collection rules', () => {
     expect(choosePlan([{ erpPlanId: 'a', status: 'active' }, { erpPlanId: 'b', status: 'completed' }], undefined)).toEqual({ ok: true, erpPlanId: 'a' });
     expect(choosePlan([{ erpPlanId: 'a', status: 'active' }, { erpPlanId: 'b', status: 'active' }], undefined).ok).toBe(false);
     expect(choosePlan([], 'x')).toEqual({ ok: true, erpPlanId: 'x' });
+  });
+});
+
+describe('resolutionHintOf (1.100.0)', () => {
+  it('ERP-side problems are for the office; customer and disabled-account cases for the manager; unknown → manager', () => {
+    for (const c of ['PERIOD_LOCKED', 'ERP_VALIDATION', 'GAVE_UP', 'METHOD_NOT_AVAILABLE', 'COLLECTOR_NOT_LINKED']) expect(resolutionHintOf(c)).toBe('office_fix');
+    for (const c of ['RECORDED_WHILE_DISABLED', 'PLAN_SETTLED', 'AMOUNT_EXCEEDS_OUTSTANDING', 'PLAN_NOT_FOUND', 'CUSTOMER_INACTIVE', 'PLAN_CLOSED', 'DUPLICATE_SAME_DAY', 'SOMETHING_NEW']) expect(resolutionHintOf(c)).toBe('manager_review');
   });
 });
 

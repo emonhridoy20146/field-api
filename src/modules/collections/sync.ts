@@ -11,8 +11,8 @@ export const syncMutations: SyncMutationDef[] = [
     apply: async (user, payload, m) => {
       const key = parse(z.object({ idempotencyKey: z.string().uuid().optional() }), payload).idempotencyKey ?? m.mutationId;
       const r = await s.record(user, key, parse(s.createSchema, payload), m.meta);
-      const b = r.body as { id: string; status: string; receiptNo?: string; conflict?: { code: string; message?: { en: string; bn: string } } | null };
-      return { entityId: b.id, replayed: r.replayed, status: b.status, ...(b.conflict ? { conflict: { code: b.conflict.code, ...(b.conflict.message ? { message: b.conflict.message } : {}) } } : {}), extra: { receiptNo: b.receiptNo } };
+      const b = r.body as { id: string; status: string; receiptNo?: string; conflict?: { code: string; message?: { en: string; bn: string }; resolutionHint?: string; notifiedAt?: string } | null };
+      return { entityId: b.id, replayed: r.replayed, status: b.status, ...(b.conflict ? { conflict: { code: b.conflict.code, ...(b.conflict.message ? { message: b.conflict.message } : {}), ...(b.conflict.resolutionHint ? { resolutionHint: b.conflict.resolutionHint, notifiedAt: b.conflict.notifiedAt ?? null } : {}) } } : {}), extra: { receiptNo: b.receiptNo } };
     },
   },
   {

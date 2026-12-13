@@ -40,6 +40,7 @@ import {
   notCountedReason,
   type NotCountedReason,
   receiptPrefix,
+  resolutionHintOf,
   stageOf,
 } from './domain/rules.js';
 import { CollectionModel } from './models/collection.model.js';
@@ -121,7 +122,8 @@ async function views(rows: Lean[]) {
       recordedAt: (c.recordedAt as Date).toISOString(),
       receivedAt: (c.receivedAt as Date).toISOString(),
       status: c.status as Status,
-      conflict: c.conflict ? { code: c.conflict.code, message: c.conflict.message, raisedAt: (c.conflict.raisedAt as Date).toISOString() } : null,
+      // 1.100.0: the office's inbox item is raised with the conflict (no delay), so notifiedAt = raisedAt.
+      conflict: c.conflict ? { code: c.conflict.code, message: c.conflict.message, raisedAt: (c.conflict.raisedAt as Date).toISOString(), resolutionHint: resolutionHintOf(c.conflict.code as string), notifiedAt: (c.conflict.raisedAt as Date).toISOString() } : null,
       resolution: c.resolution ? { action: c.resolution.action, by: c.resolution.by, at: (c.resolution.at as Date).toISOString(), reason: c.resolution.reason } : null,
       flags: c.flags ?? [],
       distanceToPinM: c.geo?.distanceToPinM ?? null,
