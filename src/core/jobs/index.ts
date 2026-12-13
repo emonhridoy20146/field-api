@@ -41,6 +41,13 @@ const jobSchema = new Schema(
 );
 export const JobModel = model('Job', jobSchema);
 
+/**
+ * D1 (1.88.0): when the shared scheduler last ticked (a cron call or the worker's timer), so the office can see that
+ * jobs are not being run at all. One document, `_id: 'scheduler'`.
+ */
+const tickSchema = new Schema({ _id: { type: String }, lastTickAt: Date, ticks: { type: Number, default: 0 } }, { collection: 'scheduler_ticks', versionKey: false });
+export const SchedulerTickModel = model('SchedulerTick', tickSchema);
+
 /** A slot whose run failed or was cut is started at most this many times. */
 export const MAX_SLOT_ATTEMPTS = 3;
 
@@ -80,6 +87,8 @@ export class JobScheduler {
 
   async tick(at: Date = ctx().clock.now(), opts: TickOptions = {}): Promise<string[]> {
     const ran: string[] = [];
+    // only the shared scheduler is reported (Microfinance may run its own store)
+    if (this.store === JobModel) await SchedulerTickModel.updateOne({ _id: 'scheduler' }, { $set: { lastTickAt: at }, $inc: { ticks: 1 } }, { upsert: true });
     const now = opts.now ?? (() => performance.now());
     for (const { job, slot } of this.due(at)) {
       let budgetMs: number | undefined;
