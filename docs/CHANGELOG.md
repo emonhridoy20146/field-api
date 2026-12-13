@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Security — refresh grace: successor sealed with a server secret too, and deleted when the grace ends (follow-up to 1.86.0, FR-AUTH-002)
+- 1.86.0 sealed the successor with a key derived from the previous token only, so a copy of the database together with a stolen old token could open it, and the sealed copy stayed until the next rotation. The key is now HMAC-SHA256(previous token) under a key derived from `JWT_PRIVATE_KEY` (environment), and the job `auth.grace-wipe` (every 5 minutes) deletes each sealed copy once its 60 s are over. A copy sealed before this change no longer opens; that token is then answered as outside the grace (REFRESH_RACE, or reuse after 60 s), for at most one minute after the deploy. No contract change, no migration. Test added to `test/integration/refresh-grace.test.ts`.
 ### Added — inbox alert when scheduled jobs stop running (contract 1.89.0, D2, FR-SYS-002)
 - Nothing runs the jobs when /api/cron is not called, so no job can report it. Reading the inbox (list or counts; at most once a minute per instance) now checks the scheduler: no activity for 20 minutes opens one `system.scheduler_stale` item (severity high, no branch, shown to holders of `settings.manage`, link `/system/jobs`) saying when jobs last ran; it resolves by itself at the first read after jobs run again. A database where nothing ever ran gets no item. Needs the inbox module on. Test: `test/integration/scheduler-stale-alert.test.ts`.
 ### Added — jobs health `GET /system/jobs` (contract 1.88.0, D1, FR-SYS-001)
