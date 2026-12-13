@@ -3124,7 +3124,7 @@ paths:
     get:
       tags: [notifications]
       operationId: getBroadcast
-      description: 'Added in 1.93.0. One broadcast, same scope as GET /broadcasts: holders of notification.broadcast read those in their scope (all of them for users who see every branch) without being recipients, so no acknowledgement is counted for them; everyone else reads those sent to them. Unknown or out of scope: 404. The sync entity `broadcast` follows the same rule, and a fresh phone receives the last 60 days of them in its bootstrap (1.93.0).'
+      description: 'Added in 1.93.0. One broadcast, same scope as GET /broadcasts: holders of notification.broadcast read those in their scope (all of them for users who see every branch; otherwise theirs, those to their branches and those to every branch) without being recipients, so no acknowledgement is counted for them; everyone else reads those sent to them. Unknown or out of scope: 404. The sync entity `broadcast` follows the same rule, and a fresh phone receives the last 60 days of them in its bootstrap (1.93.0).'
       parameters: [ { $ref: '#/components/parameters/Id' } ]
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Broadcast' } } } }

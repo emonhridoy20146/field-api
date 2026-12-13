@@ -277,9 +277,12 @@ async function sentBefore(actor: AuthUser, clientId: string) {
 }
 
 /** Senders see what they can manage; everyone else sees broadcasts addressed to them. */
-/** Who may read which broadcast: senders (notification.broadcast) those in their scope, everyone else those sent to them. */
+/**
+ * Who may read which broadcast: senders (notification.broadcast) those in their scope, everyone else those sent to
+ * them. 1.93.0: a broadcast to every branch (`branchIds` empty) covers a sender's branch too.
+ */
 function broadcastScope(user: AuthUser, canSend: boolean): Record<string, unknown> {
-  return canSend ? (hasAllBranches(user) ? {} : { $or: [{ createdBy: user.id }, { branchIds: { $in: user.branchIds } }, { recipientIds: user.id }] }) : { recipientIds: user.id };
+  return canSend ? (hasAllBranches(user) ? {} : { $or: [{ createdBy: user.id }, { branchIds: { $in: user.branchIds } }, { branchIds: { $size: 0 } }, { recipientIds: user.id }] }) : { recipientIds: user.id };
 }
 
 export async function listBroadcasts(user: AuthUser, canSend: boolean, q: { limit: number; cursor?: string | undefined }) {
