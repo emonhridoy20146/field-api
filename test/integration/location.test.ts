@@ -234,6 +234,26 @@ describe('history, stops, summary (FR-LOC-007/008/012)', () => {
     expect((await (await as(t, '01700000002')).get(`/location/history?userId=${s.fs1.id}&date=2026-11-15`)).body.events).toHaveLength(2);
   });
 
+  it('GET /staff/{id}/day: punches, visits, collections, stops and gaps in one ordered list (1.101.0)', async () => {
+    const bm = await as(t, '01700000002');
+    const r = await bm.get(`/staff/${s.fs1.id}/day?date=2026-11-15`);
+    expect(r.status).toBe(200);
+    expectConforms('GET', `/staff/${s.fs1.id}/day`, 200, r.body);
+    const kinds = r.body.items.map((i: { kind: string }) => i.kind);
+    for (const k of ['attendance', 'visit', 'collection', 'stop']) expect(kinds).toContain(k);
+    const times = r.body.items.map((i: { at: string }) => i.at);
+    expect(times).toEqual([...times].sort());
+    expect(r.body.items.find((i: { kind: string }) => i.kind === 'visit')).toMatchObject({ refId: visitId, data: { customerId } });
+    expect(r.body.items.find((i: { kind: string; data: { type?: string } }) => i.kind === 'attendance' && i.data.type === 'work_in').summary.en).toBe('Work in');
+    const h = await bm.get(`/location/history?userId=${s.fs1.id}&date=2026-11-15`);
+    expect(r.body.summary).toEqual(h.body.summary);
+    expect(r.body.items.filter((i: { kind: string }) => i.kind === 'stop')).toHaveLength(h.body.stops.length);
+    // scope, input, permission
+    expect((await bm.get(`/staff/${s.fsB.id}/day?date=2026-11-15`)).status).toBe(404);
+    expect((await bm.get(`/staff/${s.fs1.id}/day?date=15-11-2026`)).status).toBe(400);
+    expect((await (await as(t, FS1)).get(`/staff/${s.fs1.id}/day?date=2026-11-15`)).status).toBe(403);
+  });
+
   it('scope and input checks', async () => {
     const bm = await as(t, '01700000002');
     expect((await bm.get(`/location/history?userId=${s.fsB.id}&date=2026-11-15`)).status).toBe(404); // other branch

@@ -1,11 +1,15 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.100.0
+  version: 1.101.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.101.0 (additive; FR-SET-005, FR-LOC-020): `MapConfig.offline` adds `downloadUrl`, `maxTiles`, `maxRequestsPerSecond`, `refreshDays`, `termsNote`;
+    new `GET /staff/{id}/day` (one person's day as one ordered list).
+    1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
+    GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
     1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
     GET /leave-requests adds `overlapsWith[]` and `takenDaysThisYear` for approvers. (1.97–1.99 are #164–#166.)
     1.99.0 (additive; FR-HR-013): `GET /hr/payroll?month&branchId` (payroll.view): everyone's payslips and advances in one call.
@@ -3028,6 +3032,50 @@ paths:
       parameters: [ { $ref: '#/components/parameters/BranchId' } ]
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/LatestLocation' } } } } }
+  /staff/{id}/day:
+    get:
+      tags: [location]
+      operationId: staffDay
+      summary: One person's day as one ordered list (1.101.0)
+      description: |
+        location.history.view (FR-LOC-020); out of scope → 404. Merges, in time order, what the separate reads give:
+        attendance punches (kind `attendance`, only with attendance.view; replaced punches left out), visits and
+        collections (as GET /location/history `events`, each only with its view permission), stops (kind `stop`, with
+        `end`) and tracking gaps (kind `gps_off` / `silent`, with `end`, as GET /tracking/gaps). `summary` is the day
+        summary of GET /location/history. Clients must ignore an unknown `kind`.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, date, summary, gpsOffMin, silentMin, items]
+                properties:
+                  userId: { type: string }
+                  date: { type: string, format: date }
+                  summary: { type: [object, 'null'], additionalProperties: true, description: 'As GET /location/history `summary`' }
+                  gpsOffMin: { type: integer }
+                  silentMin: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, at, end, summary, refId, data]
+                      properties:
+                        kind: { type: string, enum: [attendance, visit, collection, stop, gps_off, silent], description: 'Clients must ignore an unknown value' }
+                        at: { type: string, format: date-time }
+                        end: { type: [string, 'null'], format: date-time, description: 'stop and gap items only' }
+                        summary: { $ref: '#/components/schemas/I18nText' }
+                        refId: { type: [string, 'null'], description: 'Attendance event, visit or collection id' }
+                        data: { type: object, additionalProperties: true, description: 'attendance: {type, hasLocation, selfieState, source}; visit / collection: as /location/history events; stop: {dwellMin, lat, lng, customerId, distanceToPinM}; gap: {minutes, open, reason}' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /location/history:
     get:
       tags: [location]
@@ -11522,7 +11570,18 @@ components:
         minZoom: { type: integer }
         maxZoom: { type: integer }
         problem: { type: [string, 'null'], enum: [KEY_MISSING, PROVIDER_UNAVAILABLE, null] }
-        offline: { type: object, required: [allowed, maxAreaKm2, maxZoom], properties: { allowed: { type: boolean }, maxAreaKm2: { type: integer }, maxZoom: { type: integer } } }
+        offline:
+          type: object
+          required: [allowed, maxAreaKm2, maxZoom]
+          properties:
+            allowed: { type: boolean }
+            maxAreaKm2: { type: integer }
+            maxZoom: { type: integer }
+            downloadUrl: { type: [string, 'null'], description: 'Added in 1.101.0. The only URL that may be saved in bulk (the raster tile template, {z}/{x}/{y}); null when saving is not allowed or the provider has no raster tiles' }
+            maxTiles: { type: integer, description: 'Added in 1.101.0. Most tiles one saved area may hold (owner setting map.offline.maxTiles, default 20000)' }
+            maxRequestsPerSecond: { type: integer, description: 'Added in 1.101.0. Download rate limit while saving (default 2)' }
+            refreshDays: { type: integer, description: 'Added in 1.101.0. Re-download (or drop) a saved area older than this (default 30)' }
+            termsNote: { allOf: [ { $ref: '#/components/schemas/I18nText' } ], description: 'Added in 1.101.0. A short note on the drawn provider''s terms for offline use' }
         fallback:
           type: object
           description: 'OpenStreetMap: draw this when the provider cannot be used or its tiles fail'

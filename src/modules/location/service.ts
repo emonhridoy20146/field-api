@@ -9,7 +9,7 @@ import { forEachResumable, markDone, type ResumableResult } from '../../core/job
 import { canSeeBranch, type AuthUser } from '../../core/security/types.js';
 import { getSetting } from '../settings/index.js';
 import { branchCodesOf, getUser, listByRole, type UserView } from '../users/index.js';
-import { dutyStateAt, dutyWindows, lastEventGeo, onDutyNow } from '../attendance/index.js';
+import { attendanceEventsOfDay, dutyStateAt, dutyWindows, lastEventGeo, onDutyNow } from '../attendance/index.js';
 import { getCustomerRefs, nearestCustomer } from '../customers/index.js';
 import { can } from '../rbac/index.js';
 import { visitCountsOfDay, visitsOfUserDay } from '../visits/index.js';
@@ -21,7 +21,7 @@ import { deviceAllowed } from '../devices/index.js';
 import { filterPoints, type RawPoint } from './domain/filter.js';
 import { detectStops, freshness, segments, summarize, type TrackPoint } from './domain/track.js';
 import { checkDate, checkDevice, staffInScope } from './access.js';
-import { onHeartbeat, onPoints, reportStates, stateBatchSchema, stateEventSchema, storeDayGaps } from './tracking.js';
+import { gaps as trackingGaps, onHeartbeat, onPoints, reportStates, stateBatchSchema, stateEventSchema, storeDayGaps } from './tracking.js';
 import { DailySummaryModel, HeartbeatModel, LocationLatestModel, LocationPointModel, StopModel } from './models/location.model.js';
 
 const now = () => ctx().clock.now();
@@ -334,6 +334,48 @@ export async function history(user: AuthUser, q: { userId: string; date: string;
     events,
     summary: a.summary,
   };
+}
+
+const ATTENDANCE_LABEL: Record<string, { bn: string; en: string }> = {
+  work_in: { bn: 'কাজ শুরু', en: 'Work in' },
+  work_out: { bn: 'কাজ শেষ', en: 'Work out' },
+  break_start: { bn: 'বিরতি শুরু', en: 'Break start' },
+  break_end: { bn: 'বিরতি শেষ', en: 'Break end' },
+};
+
+/**
+ * GET /staff/{id}/day (1.101.0, FR-LOC-020, admin-web request): one person's day as one ordered list, from what the
+ * separate reads already give: attendance punches (with attendance.view), visits and collections (with their view
+ * permissions), stops, and GPS-off / silent gaps. Nothing new is computed; each item says where it came from.
+ */
+export async function dayTimeline(user: AuthUser, q: { userId: string; date: string }) {
+  const h = await history(user, { ...q, simplify: 10 }); // scope check (404) and date check happen here
+  const g = await trackingGaps(user, q);
+  const punches = (await can(user, 'attendance.view')) ? await attendanceEventsOfDay(user, q) : [];
+  const mins = (m: number) => ({ bn: `${m} মিনিট`, en: `${m} min` });
+  const items = [
+    ...punches
+      .filter((e) => !e.replaced)
+      .map((e) => ({ kind: 'attendance', at: e.at, end: null, summary: ATTENDANCE_LABEL[e.type] ?? { bn: e.type, en: e.type }, refId: e.id, data: { type: e.type, hasLocation: !!e.geo, selfieState: e.selfieState, source: e.source } })),
+    ...h.events.map((e) => ({ kind: e.kind, at: e.at, end: null, summary: e.summary, refId: e.refId as string | null, data: e.data as Record<string, unknown> })),
+    ...h.stops.map((s) => ({
+      kind: 'stop',
+      at: s.start,
+      end: s.end,
+      summary: s.customerName ? { bn: `থেমেছিল ${mins(s.dwellMin).bn}: ${s.customerName}`, en: `Stopped ${mins(s.dwellMin).en}: ${s.customerName}` } : { bn: `থেমেছিল ${mins(s.dwellMin).bn}`, en: `Stopped ${mins(s.dwellMin).en}` },
+      refId: null,
+      data: { dwellMin: s.dwellMin, lat: s.lat, lng: s.lng, customerId: s.customerId, distanceToPinM: s.distanceToPinM },
+    })),
+    ...g.intervals.map((i) => ({
+      kind: i.kind === 'gps_off' ? 'gps_off' : 'silent',
+      at: i.from,
+      end: i.to,
+      summary: i.kind === 'gps_off' ? { bn: `জিপিএস বন্ধ ${mins(i.minutes).bn}`, en: `GPS off ${mins(i.minutes).en}` } : { bn: `কোনো সংকেত নেই ${mins(i.minutes).bn}`, en: `No signal ${mins(i.minutes).en}` },
+      refId: null,
+      data: { minutes: i.minutes, open: i.open, reason: i.reason },
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return { userId: q.userId, date: q.date, summary: h.summary, gpsOffMin: g.gpsOffMin, silentMin: g.silentMin, items };
 }
 
 export async function stops(user: AuthUser, q: { userId: string; date: string }) {
