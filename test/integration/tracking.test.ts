@@ -206,6 +206,11 @@ describe('GET /tracking/gaps and the attendance day (FR-LOC-016)', () => {
     ]);
     expect(r.body.silentMin).toBe(94);
     expect(r.body.states.map((x: { kind: string }) => x.kind)).toEqual(['gps_off', 'battery_saver_on', 'permission_changed']);
+    // 1.102.0: the approximate-only report shows in the day's states and on that phone's device row
+    expect(r.body.states.find((x: { kind: string }) => x.kind === 'permission_changed')).toMatchObject({ permission: 'always', precise: false });
+    const dev = (await bm.get('/devices')).body.find((d: { deviceId: string }) => d.deviceId === `dev-${FS1}`);
+    expect(dev).toMatchObject({ precise: false });
+    expectConforms('GET', '/devices', 200, [dev]);
     expect(r.body.incidents.map((i: { kind: string; reason: string | null }) => `${i.kind}:${i.reason}`)).toEqual(['gps_off:gps_off', 'gps_off:permission_denied', 'tracking_lost:null']);
 
     const days = await bm.get(`/attendance/days?userId=${s.fs1.id}&from=2026-11-15&to=2026-11-15`);

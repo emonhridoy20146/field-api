@@ -8,7 +8,7 @@ info:
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
     1.102.0 (additive; audit 2026-12-13): GET /assignments, /devices and /handovers take `limit` / `cursor` and say a page is
     cut with `X-Truncated` / `X-Next-Cursor`; GET /devices with a branchId out of scope is an empty list; GET /customers/map
-    adds `truncated`.
+    adds `truncated`; `precise` on the tracking-day `states` and on `Device` rows.
     1.101.0 (additive; FR-SET-005, FR-LOC-020): `MapConfig.offline` adds `downloadUrl`, `maxTiles`, `maxRequestsPerSecond`, `refreshDays`, `termsNote`;
     new `GET /staff/{id}/day` (one person's day as one ordered list).
     1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
@@ -9034,7 +9034,7 @@ components:
       properties: { id: { type: string }, client: { type: string }, deviceId: { type: string }, userAgent: { type: string }, ip: { type: string }, createdAt: { type: string }, lastUsedAt: { type: string }, current: { type: boolean } }
     Device:
       type: object
-      properties: { id: { type: string }, deviceId: { type: string }, userId: { type: string }, model: { type: string }, androidVersion: { type: string }, appVersion: { type: string }, boundAt: { type: string }, lastSeenAt: { type: string }, rooted: { type: boolean }, emulator: { type: boolean }, status: { type: string, enum: [active, pending_approval, unbound] }, likelyReinstall: { type: boolean, description: 'Added in 1.47.0. Only on pending_approval rows: same model and Android version as the user''s only active device, which was not seen for devices.reinstallHintIdleDays days (0 = off, then always false). A hint for the admin; the device still needs approval' } }
+      properties: { id: { type: string }, deviceId: { type: string }, userId: { type: string }, model: { type: string }, androidVersion: { type: string }, appVersion: { type: string }, boundAt: { type: string }, lastSeenAt: { type: string }, rooted: { type: boolean }, emulator: { type: boolean }, status: { type: string, enum: [active, pending_approval, unbound] }, likelyReinstall: { type: boolean, description: 'Added in 1.47.0. Only on pending_approval rows: same model and Android version as the user''s only active device, which was not seen for devices.reinstallHintIdleDays days (0 = off, then always false). A hint for the admin; the device still needs approval' }, precise: { type: [boolean, 'null'], description: 'Added in 1.102.0: false = this phone last reported approximate location only (location state events); null = never reported' } }
     PermissionDef:
       type: object
       properties:
@@ -10633,7 +10633,7 @@ components:
         gpsOffMin: { type: integer }
         silentMin: { type: integer }
         intervals: { type: array, items: { $ref: '#/components/schemas/TrackingInterval' } }
-        states: { type: array, items: { type: object, required: [at, kind], properties: { at: { type: string, format: date-time }, kind: { $ref: '#/components/schemas/LocationStateKind' }, permission: { type: [string, 'null'] }, gpsOn: { type: [boolean, 'null'] }, reason: { type: [string, 'null'] } } } }
+        states: { type: array, items: { type: object, required: [at, kind], properties: { at: { type: string, format: date-time }, kind: { $ref: '#/components/schemas/LocationStateKind' }, permission: { type: [string, 'null'] }, precise: { type: [boolean, 'null'], description: 'Added in 1.102.0: false = approximate location only' }, gpsOn: { type: [boolean, 'null'] }, reason: { type: [string, 'null'] } } } }
         incidents: { type: array, items: { $ref: '#/components/schemas/TrackingIncident' } }
     AttendanceDay:
       type: object

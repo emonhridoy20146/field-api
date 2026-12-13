@@ -4,7 +4,8 @@ import { ROLES, type Role } from '../../core/security/types.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { registerDeviceRevokedCheck, registerLoginGuard } from '../auth/index.js';
 import { deviceRoutes } from './routes.js';
-import { deviceRevoked, loginGuard } from './service.js';
+import { deviceRevoked, loginGuard, onPrecisionReported } from './service.js';
+import { ctx } from '../../core/context/index.js';
 
 export const manifest: ModuleManifest = {
   name: 'devices',
@@ -22,7 +23,7 @@ export const manifest: ModuleManifest = {
     { key: 'device.manage', description: { en: 'View devices, revoke sessions, unbind device', bn: 'ডিভাইস ব্যবস্থাপনা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
   ],
   routes: deviceRoutes,
-  events: { emits: ['device.bound', 'device.unbound', 'device.approval_requested'], consumes: ['auth.login'] },
+  events: { emits: ['device.bound', 'device.unbound', 'device.approval_requested'], consumes: ['auth.login', 'location.precision_reported'] },
   settings: [
     { key: 'devices.maxPerUser', label: { en: 'Phones per staff', bn: 'প্রতি স্টাফের ফোন' }, help: { en: 'How many phones one staff member may use at the same time.', bn: 'একজন স্টাফ একসাথে কয়টি ফোন ব্যবহার করতে পারবে।' }, group: 'security', unit: 'count', min: 1, type: 'int', default: 1, description: 'OD-10' },
     {
@@ -66,5 +67,6 @@ export const manifest: ModuleManifest = {
     registerLoginGuard(loginGuard);
     // 1.79.0 (FR-AUTH-011): a removed phone's token is refused on its next request, not only after a refresh.
     registerDeviceRevokedCheck(deviceRevoked);
+    ctx().bus.on('location.precision_reported', onPrecisionReported);
   },
 };

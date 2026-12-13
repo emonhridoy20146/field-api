@@ -31,6 +31,9 @@ const deviceSchema = new Schema(
     rooted: { type: Boolean, default: false },
     emulator: { type: Boolean, default: false },
     fcmToken: { type: String, default: null },
+    /** 1.102.0: false = the phone reported approximate location only (from location state events); null = never reported. */
+    precise: { type: Boolean, default: null },
+    preciseAt: { type: Date, default: null },
   },
   { collection: 'devices', versionKey: false, timestamps: true },
 );
@@ -50,6 +53,7 @@ const view = (d: Row) => ({
   emulator: !!d.emulator,
   status: d.status as 'active' | 'pending_approval' | 'unbound',
   likelyReinstall: false,
+  precise: (d.precise ?? null) as boolean | null,
 });
 
 /** Takes a phone off its account and opens a revoked period (once: an unbound phone stays as it was). */
@@ -303,4 +307,15 @@ export async function deviceRevokedAt(userId: string, deviceId: string, at: Date
 /** 1.63.0 (GET /admin/summary): new phones waiting for a manager's approval in the caller's scope. */
 export async function pendingApprovalCount(user: AuthUser, branchId: string | undefined): Promise<number> {
   return DeviceModel.countDocuments({ ...branchQuery(user, branchId), status: 'pending_approval' });
+}
+
+/**
+ * 1.102.0 (admin-web request): the location module reports a phone's precise / approximate permission as the event
+ * `location.precision_reported`; it is kept on that device row so System → devices can show "approximate only".
+ * An older report never overwrites a newer one. Does not touch `updatedAt` (the device list's order).
+ */
+export async function onPrecisionReported(p: Record<string, unknown>): Promise<void> {
+  if (typeof p.deviceId !== 'string' || typeof p.userId !== 'string' || typeof p.precise !== 'boolean' || typeof p.at !== 'string') return;
+  const at = new Date(p.at);
+  await DeviceModel.updateOne({ deviceId: p.deviceId, userId: p.userId, $or: [{ preciseAt: null }, { preciseAt: { $lt: at } }] }, { $set: { precise: p.precise, preciseAt: at } }, { timestamps: false });
 }
