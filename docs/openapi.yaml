@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.96.0
+  version: 1.99.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.99.0 (additive; FR-HR-013): `GET /hr/payroll?month&branchId` (payroll.view): everyone's payslips and advances in one call.
+    (1.97.0 = GET /geocode/reverse, #164; 1.98.0 = GET /collections totalsByStage, #165.)
     1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
     no_location, accuracy-aware) on visits and collections; fake-GPS points no longer count in the day summary or stops;
     a staff map pin applied from > 300 m away (or with no phone location) raises inbox item `customer.pin_far`, and
@@ -3807,6 +3809,32 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /hr/payroll:
+    get:
+      tags: [hr]
+      operationId: hrTeamPayroll
+      description: |
+        Added in 1.99.0 (FR-HR-013). payroll.view; branch scope (a `branchId` outside it → 404). The payslips and advances
+        of every field staff, branch and area manager in scope for one month, in one call; each item is GET
+        /users/{id}/payslips plus `user`. The ERP answers payslips per employee, so the server reads each linked person
+        through the same cache (5 at a time); a person the ERP cannot answer comes back with what is cached (or empty)
+        and `stale: true`, the others still arrive. `linked: false` = no ERP employee. Amounts are the ERP's; nothing is
+        summed. ETag / 304. 403 FEATURE_DISABLED while `erp.hrSync` is off.
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/Month'
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          headers: { ETag: { schema: { type: string } } }
+          content: { application/json: { schema: { $ref: '#/components/schemas/HrTeamPayroll' } } }
+        '304': { description: Not modified (If-None-Match matched) }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
   /hr/performance:
     get:
@@ -8571,6 +8599,25 @@ components:
             recoveredPoisha: { type: integer }
             plannedNextDeductionPoisha: { type: integer }
             items: { type: array, items: { type: object, required: [id, date, amountPoisha, plannedMonthlyDeductionPoisha, notes], properties: { id: { type: string }, date: { type: string, format: date }, amountPoisha: { type: integer }, plannedMonthlyDeductionPoisha: { type: integer }, notes: { type: [string, 'null'] } } } }
+    HrTeamPayroll:
+      type: object
+      description: 'GET /hr/payroll (1.99.0, FR-HR-013)'
+      required: [month, branchId, erpFetchedAt, stale, linked, items]
+      properties:
+        month: { type: string }
+        branchId: { type: [string, 'null'] }
+        erpFetchedAt: { type: [string, 'null'], format: date-time, description: 'Oldest ERP answer among the items' }
+        stale: { type: boolean, description: 'At least one person could not be read from the ERP now; their last answer (or nothing) is shown' }
+        linked: { type: integer }
+        items:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/HrPayslips'
+              - type: object
+                required: [user]
+                properties:
+                  user: { type: object, required: [id, name, employeeCode, role, branchCode], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string }, role: { type: string }, branchCode: { type: [string, 'null'] } } }
     HrTeamPerformance:
       type: object
       description: 'GET /hr/performance (1.62.0, FR-HR-012)'
