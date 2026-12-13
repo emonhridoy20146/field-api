@@ -369,6 +369,14 @@ export async function syncSnapshot(user: AuthUser, cursor: string | null, limit:
   return { items: await namedAll(page), nextCursor: rows.length > limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null };
 }
 
+/** GET /promises/{id} (1.92.0): the list row shape, display refs included, so a link or the inbox can open it alone. */
+export async function getDetail(user: AuthUser, id: string) {
+  if (!isOid(id)) throw notFound('promise');
+  const row = (await PromiseModel.findOne({ _id: id, ...readScope(user) }).lean()) as Lean | null;
+  if (!row) throw notFound('promise');
+  return (await withRefs([row]))[0]!;
+}
+
 export async function get(user: AuthUser, id: string) {
   if (!isOid(id)) throw notFound('promise');
   const p = (await PromiseModel.findOne({ _id: id, ...readScope(user) }).lean()) as Lean | null;

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.91.0
+  version: 1.92.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -2020,10 +2020,10 @@ paths:
     get:
       tags: [visits]
       operationId: getVisit
-      description: 'Added in 1.84.0. One visit by id, in the read scope of the list (a shared link opens it whatever the page). Out of scope or unknown: 404.'
+      description: 'Added in 1.84.0. One visit by id, in the read scope of the list (a shared link opens it whatever the page). Out of scope or unknown: 404. 1.92.0: answers the list row (VisitListItem, a superset of the earlier shape) with customer {id,name,code}, user {id,name}, businessDate and checkInLocalTime, so it can be shown without its list.'
       parameters: [ { $ref: '#/components/parameters/Id' } ]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Visit' } } } }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/VisitListItem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
   /visits/{id}/checkout:
     patch:
@@ -2252,10 +2252,10 @@ paths:
     get:
       tags: [promises]
       operationId: getPromise
-      description: 'Added in 1.84.0. One promise by id, in the read scope of the list. Out of scope or unknown: 404.'
+      description: 'Added in 1.84.0. One promise by id, in the read scope of the list. Out of scope or unknown: 404. 1.92.0: answers the list row (PromiseListItem, a superset of the earlier shape) with customer and owner refs, so it can be shown without its list.'
       parameters: [ { $ref: '#/components/parameters/Id' } ]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Promise' } } } }
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PromiseListItem' } } } }
         '404': { $ref: '#/components/responses/Problem' }
   /customers/{id}/promise-history:
     get:
