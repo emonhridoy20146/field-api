@@ -245,7 +245,9 @@ export async function tick(): Promise<{ expired: number; applied: number; revert
     }
     if (!ok) continue;
     await recomputeBranch(h.branchId, undefined, { silent: true });
-    await ctx().bus.emit('handover.reverted', { handoverId: id, branchId: h.branchId, fromUserId: h.fromUserId, toUserId: h.toUserId });
+    // The customers that went back to the giver: their open promises follow them (promises module).
+    const back = await affectedCustomers(h.branchId, h.fromUserId, h.areaIds ?? [], h.customerIds ?? []);
+    await ctx().bus.emit('handover.reverted', { handoverId: id, branchId: h.branchId, fromUserId: h.fromUserId, toUserId: h.toUserId, customerIds: back });
     out.reverted++;
   }
   return out;

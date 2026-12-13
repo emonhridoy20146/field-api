@@ -474,13 +474,39 @@ export async function remindToday(): Promise<number> {
 }
 
 /** FR-HO-003: open promises follow the customer to the new assignee. */
-export async function onHandoverAccepted(p: { toUserId: string; fromUserId: string; customerIds: string[] }) {
-  const rows = (await PromiseModel.find({ customerId: { $in: p.customerIds }, status: 'open' }).lean()) as Lean[];
+/**
+ * Open promises of these customers are followed up by `ownerId` from now on (who is reminded, who gets the kept /
+ * broken result). `createdBy` (who promised, the history and its credit) and closed promises are never touched.
+ * Both phones and the branch hear of it: the old owner can still read branch promises (ADR-046), so a tombstone
+ * would have made the promise vanish from a phone that may show it.
+ */
+async function moveOpenPromises(customerIds: string[], ownerOf: (customerId: string) => string | null): Promise<number> {
+  if (!customerIds.length) return 0;
+  const rows = (await PromiseModel.find({ customerId: { $in: customerIds }, status: 'open' }).lean()) as Lean[];
+  let n = 0;
   for (const r of rows) {
-    await PromiseModel.updateOne({ _id: r._id }, { $set: { ownerId: p.toUserId } });
-    await recordChange({ entity: 'promise', entityId: r._id.toHexString(), op: 'delete', userIds: [r.ownerId], branchId: r.branchId, reason: 'handover' });
-    await recordChange({ entity: 'promise', entityId: r._id.toHexString(), userIds: [p.toUserId], branchId: r.branchId });
+    const to = ownerOf(r.customerId as string);
+    if (!to || to === r.ownerId) continue;
+    const u = await PromiseModel.updateOne({ _id: r._id, status: 'open', ownerId: r.ownerId }, { $set: { ownerId: to } });
+    if (u.modifiedCount !== 1) continue;
+    await recordChange({ entity: 'promise', entityId: r._id.toHexString(), userIds: [r.ownerId as string, to], branchId: r.branchId, fanoutBranchId: r.branchId, reason: 'owner_changed' });
+    n++;
   }
+  return n;
+}
+
+export async function onHandoverAccepted(p: { toUserId: string; fromUserId: string; customerIds: string[] }) {
+  await moveOpenPromises(p.customerIds, () => p.toUserId);
+}
+
+/**
+ * A temporary cover ended (FR-HO-006, owner decision 2026-12-12, option A): the open promises of the customers that
+ * went back are followed up again by whoever holds each customer now. Before, they stayed with the cover staff.
+ */
+export async function onHandoverReverted(p: { customerIds?: string[] }) {
+  const ids = p.customerIds ?? [];
+  const refs = await getCustomerRefs(ids);
+  return moveOpenPromises(ids, (c) => refs.get(c)?.assigneeId ?? null);
 }
 
 export async function openCount(customerIds: string[]) {

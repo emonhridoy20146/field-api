@@ -24,7 +24,7 @@ export const manifest: ModuleManifest = {
     { key: 'promise.view', description: { en: 'View promises in scope', bn: 'প্রতিশ্রুতি দেখা' }, defaults: { super_admin: true, area_manager: true, branch_manager: true, field_staff: true, viewer: true } },
   ],
   routes: promiseRoutes,
-  events: { emits: ['promise.created', 'promise.kept', 'promise.broken', 'promise.due', 'promise.follow_up_overdue'], consumes: ['customer.payments_synced', 'handover.accepted', 'collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'] },
+  events: { emits: ['promise.created', 'promise.kept', 'promise.broken', 'promise.due', 'promise.follow_up_overdue'], consumes: ['customer.payments_synced', 'handover.accepted', 'handover.reverted', 'collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'] },
   settings: [
     // 1.54.0 (owner decision 2026-11-30): grace 0, a promise not paid by the end of its date is judged at 00:30 next day.
     { key: 'promises.graceDays', label: { en: 'Promise grace days', bn: 'প্রতিশ্রুতির অতিরিক্ত দিন' }, help: { en: 'Days after the promised date before a promise counts as broken.', bn: 'প্রতিশ্রুত তারিখের পর এত দিন পর প্রতিশ্রুতি ভাঙা ধরা হয়।' }, group: 'promises', unit: 'd', min: 0, type: 'int', default: 0, branchOverridable: true, exposeToApp: true, description: 'FR-PRM-003 grace days after the promised date (default 0 since 1.54.0)' },
@@ -88,6 +88,7 @@ export const manifest: ModuleManifest = {
     const bus = ctx().bus;
     bus.on('customer.payments_synced', async (p) => s.onPaymentsSynced(p.customerId as string));
     bus.on('handover.accepted', async (p) => s.onHandoverAccepted(p as never));
+    bus.on('handover.reverted', async (p) => void (await s.onHandoverReverted(p as never)));
     // FR-PRM-007: field money arriving or going away moves the customer on or off the broken list.
     for (const e of ['collection.received', 'collection.voided', 'collection.withdrawn', 'collection.edited'])
       bus.on(e, async (p) => void (typeof p.customerId === 'string' ? await s.recomputeCycle(p.customerId) : undefined));
