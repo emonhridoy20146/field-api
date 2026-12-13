@@ -294,7 +294,20 @@ export async function resolveTrackingToken(token: string): Promise<AuthUser> {
 }
 
 export async function changePassword(user: AuthUser, current: string, next: string, meta: RequestMeta) {
-  await changeOwnPassword(user.id, current, next);
+  // A wrong current password counts like a failed login (5 in 15 minutes lock it): with a stolen access token this
+  // route was a way to guess the password with no lock at all.
+  const key = `pwchange:${user.id}`;
+  const until = await lockedUntil(key, LOCK_FAILURES);
+  if (until) throw lockedError(until, 'account');
+  try {
+    await changeOwnPassword(user.id, current, next);
+  } catch (e) {
+    if (e instanceof AppError && e.code === 'INVALID_CREDENTIALS') {
+      await LoginAttemptModel.create({ key, at: ctx().clock.now(), success: false });
+      await audit.record({ actor: user, action: 'auth.login_failed', entity: 'user', entityId: user.id, branchId: user.branchIds[0] ?? null, after: { reason: 'PASSWORD_CHANGE_WRONG_CURRENT' }, meta });
+    }
+    throw e;
+  }
   await revokeAllForUser(user.id, 'password_changed', user.sessionId);
   await audit.record({ actor: user, action: 'auth.password_changed', entity: 'user', entityId: user.id, branchId: user.branchIds[0] ?? null, meta });
 }

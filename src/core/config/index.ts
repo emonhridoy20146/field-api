@@ -61,6 +61,11 @@ const schema = z
     // Unset = true on Vercel (its edge overwrites X-Forwarded-For with the client IP), false elsewhere. Without it
     // every request seems to come from Vercel's proxy, so all staff would share one login-throttle IP (ADR-064).
     TRUST_PROXY: z.preprocess(blank, bool.optional()),
+    // Requests per minute and key (the signed-in user, else the IP), counted across all instances in MongoDB.
+    // Login is per IP, and one office or carrier NAT is one IP for many staff, so it is not tight.
+    RATE_LIMIT_AUTH_PER_MIN: z.coerce.number().int().positive().default(60),
+    RATE_LIMIT_PASSWORD_CHANGE_PER_MIN: z.coerce.number().int().positive().default(10),
+    RATE_LIMIT_INGEST_PER_MIN: z.coerce.number().int().positive().default(240),
   })
   .superRefine((env, ctx) => {
     // Production must never run with dev conveniences (ephemeral keys, mock ERP).

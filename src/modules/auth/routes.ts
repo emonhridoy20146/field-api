@@ -33,7 +33,7 @@ const loginBody = z
   .refine((b) => b.phone || b.username, { message: 'phone or username required', path: ['phone'] });
 
 export const authRoutes = defineRoutes((r) => {
-  r.post('/auth/login', { access: 'public' }, async (req, reply) => {
+  r.post('/auth/login', { access: 'public', rateLimit: { max: () => ctx().config.RATE_LIMIT_AUTH_PER_MIN, timeWindow: '1 minute' } }, async (req, reply) => {
     const body = parse(loginBody, req.body);
     const out = await s.login({ ...body, cookieToken: req.cookies?.[COOKIE] }, requestMeta(req), deviceInfoFromHeaders(req.headers));
     if (body.client === 'web') {
@@ -44,7 +44,7 @@ export const authRoutes = defineRoutes((r) => {
     }
     return out;
   });
-  r.post('/auth/refresh', { access: 'public' }, async (req, reply) => {
+  r.post('/auth/refresh', { access: 'public', rateLimit: { max: () => ctx().config.RATE_LIMIT_AUTH_PER_MIN, timeWindow: '1 minute' } }, async (req, reply) => {
     const body = parse(z.object({ refreshToken: z.string().optional() }), req.body ?? {});
     const cookieToken = req.cookies?.[COOKIE];
     const out = await s.refresh(body.refreshToken ?? cookieToken, requestMeta(req));
@@ -61,7 +61,7 @@ export const authRoutes = defineRoutes((r) => {
     reply.clearCookie(COOKIE, { path: '/api/v1/auth' });
     reply.code(204);
   });
-  r.post('/auth/password/change', { access: 'self', allowPasswordChangeRequired: true }, async (req, reply) => {
+  r.post('/auth/password/change', { access: 'self', allowPasswordChangeRequired: true, rateLimit: { max: () => ctx().config.RATE_LIMIT_PASSWORD_CHANGE_PER_MIN, timeWindow: '1 minute' } }, async (req, reply) => {
     const b = parse(z.object({ currentPassword: z.string().min(1), newPassword: z.string().min(8).max(200) }), req.body);
     await s.changePassword(requireUser(req), b.currentPassword, b.newPassword, requestMeta(req));
     reply.code(204);
