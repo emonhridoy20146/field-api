@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — one person's day in one call `GET /staff/{id}/day` (contract 1.101.0, FR-LOC-020, admin-web request)
+- location.history.view, out of scope 404. Attendance punches (with attendance.view; replaced ones left out), visits and collections (each with its own view permission), stops and GPS-off / silent gaps, in time order, each `{ kind, at, end, summary (bn/en), refId, data }`, plus the day `summary` of `/location/history`. Built only from the existing reads; nothing new is computed. The attendance index now exports `attendanceEventsOfDay`.
+- No migration. Test: `test/integration/location.test.ts`.
 ### Added — offline map rules the app can follow (contract 1.101.0, FR-SET-005, staff-app request)
 - `MapConfig.offline` adds `downloadUrl` (the only URL that may be saved in bulk: the raster tile template, null when saving is not allowed), `maxTiles` (default 20000), `maxRequestsPerSecond` (2), `refreshDays` (30) and `termsNote` (a short Bangla/English note on the drawn provider's terms). `map.offline` accepts the three numbers as optional fields; old values stay valid.
 - No migration. Test: `test/integration/map-providers.test.ts`.

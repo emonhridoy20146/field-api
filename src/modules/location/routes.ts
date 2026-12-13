@@ -32,6 +32,8 @@ export const locationRoutes = defineRoutes((r) => {
   r.get('/tracking/status', { access: officeView }, async (req) => tracking.status(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional() }), req.query).branchId));
   r.get('/tracking/gaps', { access: officeView }, async (req) => tracking.gaps(requireUser(req), parse(z.object(who), req.query)));
   r.get('/location/latest', { access: perm('location.view') }, async (req) => s.latest(requireUser(req), parse(z.object({ branchId: z.string().max(64).optional() }), req.query).branchId));
+  // 1.101.0 (FR-LOC-020): one person's whole day in one ordered list (punches, visits, collections, stops, gaps).
+  r.get('/staff/:id/day', { access: perm('location.history.view') }, async (req) => s.dayTimeline(requireUser(req), { userId: (req.params as { id: string }).id, ...parse(z.object({ date: z.string().max(10) }), req.query) }));
   r.get('/location/history', { access: perm('location.history.view') }, async (req) => s.history(requireUser(req), parse(z.object({ ...who, simplify: z.coerce.number().min(0).max(500).default(10) }), req.query)));
   r.get('/location/stops', { access: perm('location.history.view') }, async (req) => s.stops(requireUser(req), parse(z.object(who), req.query)));
 });
