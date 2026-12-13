@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — everyone's payslips in one call `GET /hr/payroll` (contract 1.99.0, FR-HR-013, admin-web request)
+- payroll.view, branch scope, `?month&branchId`. One item per field staff / branch / area manager in scope: `user` plus exactly what `GET /users/{id}/payslips` answers (payslips and advances, ERP amounts, nothing summed). The ERP answers payslips per employee, so the server reads each linked person through the same cache, 5 at a time. A person the ERP cannot answer (nothing cached) comes back empty with `stale: true` and the others still arrive; when nobody can be read it is 503 as for one person. ETag / 304.
+- Team performance in one call already exists: `GET /hr/performance` (1.62.0, FR-HR-012, one ERP call).
+- No migration. Test: `test/integration/hr.test.ts` (FR-HR-013).
 ### Changed — map resolution moved to core for Ashar Alo; F4 decided (no contract change, ADR-085, ADR-087)
 - The map provider code (`PROVIDERS`, the settings shapes, `mapConfig`, `testKey`, the Google session) moved from the system and settings modules to `src/core/maps/`, so Ashar Alo (MF, which may use core only) can serve the same `/maps/config` answer. The settings module registers itself as the source of `map.providers` / `map.keys` / `map.offline` at start-up: one owner choice for both products. `GET /maps/config` and `POST /maps/test-key` answer exactly as before. Test: `src/core/maps/__tests__/maps.test.ts`; `test/integration/map-providers.test.ts` unchanged and passing.
 - ADR-087 accepted by the owner: collections, promises and prospects keep the point taken with the record at any time (exception to CLAUDE.md §2.12 for points attached to a staff action); background tracking off duty stays refused; visits stay as ADR-083. OD-42 closed. No behaviour change.
