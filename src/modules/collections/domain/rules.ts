@@ -163,6 +163,18 @@ export const RESOLVABLE: Status[] = ['conflict', 'posting_failed'];
 /** 1.79.0 (ADR-082): recorded while the collector's account was deactivated or the phone removed; held for a manager. */
 export const DISABLED_CONFLICT = 'RECORDED_WHILE_DISABLED';
 
+/**
+ * 1.100.0 (FR-SYNC-007, staff-app request): what the collector should expect, as a stable code the app translates.
+ * `manager_review` = the manager decides (refund, re-post or void) after checking with the customer; `office_fix` =
+ * an ERP setup or ERP-side problem the office fixes. Either way the collector keeps the receipt and does not collect
+ * again. Unknown codes fall back to manager_review.
+ */
+export type ResolutionHint = 'manager_review' | 'office_fix' | 'sent_for_approval';
+const OFFICE_FIX = new Set(['PERIOD_LOCKED', 'ERP_VALIDATION', 'GAVE_UP', 'METHOD_NOT_AVAILABLE', 'COLLECTOR_NOT_LINKED']);
+export function resolutionHintOf(code: string): ResolutionHint {
+  return OFFICE_FIX.has(code) ? 'office_fix' : 'manager_review';
+}
+
 export const CONFLICT_TEXT: Record<string, { en: string; bn: string }> = {
   RECORDED_WHILE_DISABLED: {
     en: 'Recorded while the account or phone was disabled; a manager must check it',

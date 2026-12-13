@@ -92,7 +92,8 @@ describe('staff add (sync mutation and REST)', () => {
 
     const clientId = randomUUID();
     const late = await push(fs1, '01700000003', { customerId: id, clientId, action: 'set', text: 'Ward 5, river side' });
-    expect(late.body.results[0]).toMatchObject({ result: 'conflict', entityId: id, status: 'pending', outcome: 'requested', conflict: { code: 'SECONDARY_ADDRESS_EXISTS' } });
+    expect(late.body.results[0]).toMatchObject({ result: 'conflict', entityId: id, status: 'pending', outcome: 'requested', conflict: { code: 'SECONDARY_ADDRESS_EXISTS', resolutionHint: 'sent_for_approval' } });
+    expect(late.body.results[0].conflict.notifiedAt).toBeTruthy(); // 1.100.0
     const requestId = late.body.results[0].requestId as string;
     expect(requestId).toBeTruthy();
 

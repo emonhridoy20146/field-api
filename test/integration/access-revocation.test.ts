@@ -154,8 +154,13 @@ describe('money recorded offline around a deactivation (ADR-082, ADR-018)', () =
     expect(r.status).toBe(200);
     expectConforms('POST', '/sync/push', 200, r.body);
     expect(r.body.results[0]).toMatchObject({ result: 'applied', status: 'received' });
-    expect(r.body.results[1]).toMatchObject({ result: 'conflict', status: 'conflict', conflict: { code: 'RECORDED_WHILE_DISABLED' } });
+    expect(r.body.results[1]).toMatchObject({ result: 'conflict', status: 'conflict', conflict: { code: 'RECORDED_WHILE_DISABLED', resolutionHint: 'manager_review' } });
     const heldId = r.body.results[1].entityId as string;
+    // 1.100.0: when the office was alerted; the collection's own conflict says the same
+    expect(r.body.results[1].conflict.notifiedAt).toBe(t.clock.now().toISOString());
+    const held = await c.get(`/collections/${heldId}`);
+    expect(held.body.conflict).toMatchObject({ code: 'RECORDED_WHILE_DISABLED', resolutionHint: 'manager_review', notifiedAt: held.body.conflict.raisedAt });
+    expectConforms('GET', '/collections/{id}', 200, held.body);
 
     // A replay of the same push answers the same (idempotent), never a second row.
     const again = await c.post('/sync/push', push(DEV, [during]));

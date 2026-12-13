@@ -1106,8 +1106,39 @@ export async function listLeave(user: AuthUser, canManage: boolean, q: z.infer<t
   if (q.to) f.from = { $lte: q.to };
   if (q.from) f.to = { $gte: q.from };
   const rows = (await LeaveModel.find(f).sort({ createdAt: -1 }).limit(300).lean()) as Lean[];
-  const names = await getUsers(rows.map((r) => r.userId));
-  return { items: rows.map((l) => leaveView(l, names.get(l.userId)?.name.en ?? '')) };
+  if (!canManage || !rows.length) {
+    const names = await getUsers(rows.map((r) => r.userId));
+    return { items: rows.map((l) => leaveView(l, names.get(l.userId)?.name.en ?? '')) };
+  }
+  // 1.100.0 (FR-ATT-020, for the approver): who else in the same branch is off on those dates, and how many leave days
+  // the person already had approved this calendar year. FOS has no leave allowance, so this is a count, not a balance.
+  const branches = [...new Set(rows.map((r) => r.branchId as string | null).filter((b): b is string => !!b))];
+  const minFrom = rows.reduce((m, r) => (r.from < m ? (r.from as string) : m), rows[0]!.from as string);
+  const maxTo = rows.reduce((m, r) => (r.to > m ? (r.to as string) : m), rows[0]!.to as string);
+  const others = (await LeaveModel.find({ branchId: { $in: branches }, status: { $in: ['pending', 'approved'] }, from: { $lte: maxTo }, to: { $gte: minFrom } }).limit(2000).lean()) as Lean[];
+  const years = [...new Set(rows.map((r) => (r.from as string).slice(0, 4)))];
+  const taken = (await LeaveModel.find({ userId: { $in: [...new Set(rows.map((r) => r.userId as string))] }, status: 'approved', from: { $lte: `${years.sort().at(-1)}-12-31` }, to: { $gte: `${years[0]}-01-01` } }).lean()) as Lean[];
+  const names = await getUsers([...rows, ...others].map((r) => r.userId));
+  const nameOf = (id: string) => names.get(id)?.name.en ?? '';
+  return {
+    items: rows.map((l) => {
+      const year = (l.from as string).slice(0, 4);
+      const overlapsWith = others
+        .filter((o) => o._id.toHexString() !== l._id.toHexString() && o.userId !== l.userId && o.branchId === l.branchId && o.from <= l.to && o.to >= l.from)
+        .map((o) => ({ id: o._id.toHexString(), userId: o.userId as string, userName: nameOf(o.userId as string), from: o.from as string, to: o.to as string, status: o.status as string }));
+      const takenDaysThisYear = taken
+        .filter((o) => o.userId === l.userId && o._id.toHexString() !== l._id.toHexString())
+        .reduce((n, o) => n + daysInYear(o.from as string, o.to as string, year), 0);
+      return { ...leaveView(l, nameOf(l.userId as string)), overlapsWith, takenDaysThisYear };
+    }),
+  };
+}
+
+/** Days of [from, to] (both included) that fall in calendar year `year`. */
+function daysInYear(from: string, to: string, year: string): number {
+  const a = from < `${year}-01-01` ? `${year}-01-01` : from;
+  const b = to > `${year}-12-31` ? `${year}-12-31` : to;
+  return a > b ? 0 : daysBetween(a, b);
 }
 
 /** The requester withdraws a request nobody has decided yet (1.12.0), e.g. to fix the dates. */

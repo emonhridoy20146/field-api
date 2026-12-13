@@ -1,3 +1,4 @@
+import { ctx } from '../../core/context/index.js';
 import { z } from 'zod';
 import type { SyncMutationDef } from '../../core/module/types.js';
 import { parse } from '../../core/http/index.js';
@@ -60,7 +61,7 @@ export const syncMutations: SyncMutationDef[] = [
         replayed: r.replayed,
         status: ADDRESS_STATUS[r.outcome],
         ...(r.offlineConflict
-          ? { conflict: { code: 'SECONDARY_ADDRESS_EXISTS', message: { en: 'Another address was added first; yours was sent for approval', bn: 'আগেই অন্য একটি ঠিকানা যোগ হয়েছে; আপনার ঠিকানা অনুমোদনের জন্য পাঠানো হয়েছে' } } }
+          ? { conflict: { code: 'SECONDARY_ADDRESS_EXISTS', message: { en: 'Another address was added first; yours was sent for approval', bn: 'আগেই অন্য একটি ঠিকানা যোগ হয়েছে; আপনার ঠিকানা অনুমোদনের জন্য পাঠানো হয়েছে' }, resolutionHint: 'sent_for_approval', notifiedAt: ctx().clock.now().toISOString() } }
           : {}),
         extra: { outcome: r.outcome, requestId: r.request && r.request.mode === 'request' ? r.request.id : null },
       };
