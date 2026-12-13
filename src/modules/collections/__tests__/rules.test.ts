@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkReceipt, checkTxnRef, choosePlan, computeFlags, DEFAULT_TXN_PATTERNS, formatReceipt, normalizeTxnRef } from '../domain/rules.js';
+import { checkReceipt, checkTxnRef, choosePlan, computeFlags, DEFAULT_TXN_PATTERNS, formatReceipt, normalizeTxnRef, stageOf } from '../domain/rules.js';
 
 const t = (s: string) => new Date(s);
 const base = { distanceToPinM: 40, geofenceM: 300, mock: false, recordedAt: t('2026-11-15T05:00:00Z'), deviceTime: t('2026-11-15T05:00:10Z'), receivedAt: t('2026-11-15T05:10:00Z'), duplicateTxnRef: false, collectorIsAssignee: true };
@@ -44,5 +44,14 @@ describe('collection rules', () => {
     expect(choosePlan([{ erpPlanId: 'a', status: 'active' }, { erpPlanId: 'b', status: 'completed' }], undefined)).toEqual({ ok: true, erpPlanId: 'a' });
     expect(choosePlan([{ erpPlanId: 'a', status: 'active' }, { erpPlanId: 'b', status: 'active' }], undefined).ok).toBe(false);
     expect(choosePlan([], 'x')).toEqual({ ok: true, erpPlanId: 'x' });
+  });
+});
+
+describe('stageOf (1.98.0)', () => {
+  it('maps every status to its ERP stage; closed ones have none', () => {
+    expect(['posted', 'resolved_posted'].map(stageOf)).toEqual(['posted', 'posted']);
+    expect(['received', 'posting'].map(stageOf)).toEqual(['waiting', 'waiting']);
+    expect(['conflict', 'posting_failed'].map(stageOf)).toEqual(['problem', 'problem']);
+    expect(['voided', 'resolved_refund', 'resolved_voided', 'withdrawn'].map(stageOf)).toEqual([null, null, null, null]);
   });
 });

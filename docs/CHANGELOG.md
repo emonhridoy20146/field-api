@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — collections list totals by ERP stage (contract 1.98.0, FR-COL-018, admin-web request)
+- `GET /collections` adds `totalsByStage { posted, waiting, problem }`, each `{ poisha, count }`, over the counted collections of the same filter (whole filter, not the page). Stages as in `GET /reports/money-day`: posted = posted / resolved_posted, waiting = received / posting, problem = conflict / posting_failed; uncounted rows (withdrawn, voided, refunded, removed in the ERP) are in none. Field figures, never an ERP balance. `totals` (by method) is unchanged and now comes from the same single query.
+- No migration. Tests: `test/integration/collections-stage-totals.test.ts`, `stageOf` in `src/modules/collections/__tests__/rules.test.ts`.
 ### Added / Changed — GPS and pin quality (contract 1.96.0, FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086, ADR-087)
 - **pinCheck** on every visit and collection response (`GET /visits`, `GET /visits/{id}`, `GET /collections`, sync rows…): `near` | `far` | `uncertain` | `no_pin` | `no_location`, judged with the fix's accuracy against the branch's `collections.geofenceM` (default 300 m). A fix of 900 m accuracy is `uncertain`, not "near" and not "far": only `far` means "surely outside the circle". One rule for the admin panel and the app. `far_from_pin` flag is unchanged. Additive.
 - **Reporting change (F1):** fake-GPS (`mock`) points no longer count as travel. The day summary (`distanceKm`, stops, time stopped) and the route's stops use real points only; the mock points are still stored, drawn, counted in `mockPoints` and raise the inbox item as before. Distances of days with fake GPS go down (one test day: 25 instead of 30 stopped minutes, and a stop no longer stretched by two fake points). Summaries already written change only when the nightly job re-runs that day.
