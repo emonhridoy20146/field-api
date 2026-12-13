@@ -1487,11 +1487,12 @@ paths:
     post:
       tags: [cash]
       operationId: createDeposit
-      description: 'cash.deposit.record. 1.35.0 (FR-CASH-010, ADR-049): hands in everything the caller holds at once: all the cash in hand (amountPoisha must equal it) and every mobile banking, bank or card collection not handed in yet. The deposit is `submitted` and final: each collection it took gets `depositId`, is posted to the ERP (now, or when ERP posting is switched on) and can no longer be edited or withdrawn. No office step. Before 1.35.0 a collection was posted when it was recorded; now it waits for its deposit.'
+      description: 'cash.deposit.record. 1.35.0 (FR-CASH-010, ADR-049): hands in everything the caller holds at once: all the cash in hand (amountPoisha must equal it) and every mobile banking, bank or card collection not handed in yet. The deposit is `submitted` and final: each collection it took gets `depositId`, is posted to the ERP (now, or when ERP posting is switched on) and can no longer be edited or withdrawn. No office step. Before 1.35.0 a collection was posted when it was recorded; now it waits for its deposit. 409 INVALID_STATE reason STATUS_CHANGED: another deposit of the same person, or a void, changed what is in hand while this one was saved; nothing is saved, send it again with the same Idempotency-Key and it is checked against what is left.'
       parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/DepositCreate' } } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Deposit' } } } }
+        '409': { $ref: '#/components/responses/Problem' }
   /cash/deposits/{id}/verify:
     post:
       tags: [cash]

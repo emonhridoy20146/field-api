@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import type { ClientSession } from 'mongoose';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
-import { isOid, withTransaction, type LeanDoc } from '../../core/db/index.js';
+import { isDuplicateKey, isOid, withTransaction, type LeanDoc } from '../../core/db/index.js';
 import { recordChange } from '../../core/changefeed/index.js';
 import { payloadHash, withIdempotency } from '../../core/idempotency/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
@@ -14,7 +15,7 @@ import { getUser, getUsers, listByRole, type UserView } from '../users/index.js'
 import { cashCollectionRows, cashSums, depositRows, heldNonCash, submitForDeposit } from '../collections/index.js';
 import { promisesBehind } from '../promises/index.js';
 import { depositCoverage, inHandBreakdown, stateOf } from './domain/position.js';
-import { ClosingModel, DepositModel } from './models/cash.model.js';
+import { ClosingModel, DepositGuardModel, DepositModel } from './models/cash.model.js';
 
 type Lean = LeanDoc;
 const today = () => businessDate(ctx().clock.now());
@@ -226,6 +227,8 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
       return { statusCode: 200, body: view(saved), entityId: saved._id.toHexString() };
     }
     if (input.destination === 'bank' && !input.slipMediaId) throw businessRule('SLIP_REQUIRED');
+    // read before the cash in hand: the deposit commits only if no other deposit of this person committed since
+    const seq = ((await DepositGuardModel.findById(user.id).lean()) as { seq?: number } | null)?.seq ?? 0;
     const pos = await positionOf(user.id);
     if (input.amountPoisha > pos.onHandPoisha) throw businessRule('DEPOSIT_EXCEEDS_ON_HAND', { onHandPoisha: pos.onHandPoisha });
     // 1.69.0: any whole amount up to the cash in hand; with cash in hand a deposit of 0 is a bad request
@@ -247,6 +250,7 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
     const branchId = u.branchIds[0]!;
     const now = ctx().clock.now();
     const d = await withTransaction(async (session) => {
+      await claimDepositTurn(user.id, seq, now, session);
       const [doc] = await DepositModel.create(
         [
           {
@@ -283,6 +287,17 @@ export async function createDeposit(user: AuthUser, key: string, input: z.infer<
       await ctx().bus.emit('cash.limit_cleared', { userId: user.id, branchId });
     return { statusCode: 201, body: view(d), entityId: d._id.toHexString() };
   });
+}
+
+/** Another deposit of the same person committed after this one read the cash in hand: 409, the phone sends it again. */
+async function claimDepositTurn(userId: string, seq: number, now: Date, session: ClientSession) {
+  try {
+    const r = await DepositGuardModel.updateOne({ _id: userId, seq }, { $set: { seq: seq + 1, updatedAt: now } }, { session, upsert: seq === 0 });
+    if (r.matchedCount + r.upsertedCount === 0) throw new AppError('INVALID_STATE', { reason: 'STATUS_CHANGED' });
+  } catch (e) {
+    if (isDuplicateKey(e)) throw new AppError('INVALID_STATE', { reason: 'STATUS_CHANGED' });
+    throw e;
+  }
 }
 
 export async function listDeposits(user: AuthUser, q: { branchId?: string | undefined; status?: string | undefined; limit: number; cursor?: string | undefined }) {

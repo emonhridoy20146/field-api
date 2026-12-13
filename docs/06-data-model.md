@@ -170,6 +170,9 @@ Retention: permanent (≥ 8 years, OD-09).
 > 1.35.0 (FR-CASH-010, ADR-049): new deposits are `status: 'submitted'` (final) with `collectionIds[]` (cash and the rest), `nonCashPoisha`, `nonCashCount` and, when it took a collection an older deposit had partly paid, `legacyAbsorbedPoisha`. Deposits from before have no `collectionIds`. Migration `cash/20261122-0002-link-legacy-deposits` links old pending/verified deposits to the cash collections they covered in full. Index `collections { 'deposit.id':1 }`.
 `{ clientId, branchId, userId, amountPoisha, destination: 'branch_cashier'|'bank'|'manager', reference, slipMediaId, depositedAt, geo, status: 'pending'|'verified'|'rejected'|'deleted', verifiedBy, verifiedAt, rejectReason, deletedBy, deletedAt, deleteReason }` · `{ clientId:1 } unique`, `{ userId:1, status:1 }`, `{ branchId:1, status:1, depositedAt:-1 }`.
 
+### cash_deposit_guards [ADDED 2026-12-13]
+`{ _id: userId, seq, updatedAt }` · no extra index. One row per person who has made a deposit since this was added; a deposit commits only if `seq` is unchanged since it read the cash in hand, and raises it by one (FR-CASH-003). Created on first use, no migration.
+
 ### cash_closings [ADDED]
 `{ userId, businessDate, cashCollectedPoisha, mobileCollectedPoisha, depositedPoisha, onHandPoisha, confirmedAt, note }` · `{ userId:1, businessDate:1 } unique`.
 
