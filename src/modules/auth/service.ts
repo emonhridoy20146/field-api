@@ -126,15 +126,20 @@ function seal(successor: string, previous: string): string {
   const body = Buffer.concat([c.update(successor, 'utf8'), c.final()]);
   return [iv, c.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
 }
-function unseal(box: string, previous: string): string | null {
+function open(box: string, key: Buffer): string | null {
   try {
     const [iv, tag, body] = box.split('.').map((x) => Buffer.from(x, 'base64url'));
-    const d = createDecipheriv('aes-256-gcm', graceKey(previous), iv!);
+    const d = createDecipheriv('aes-256-gcm', key, iv!);
     d.setAuthTag(tag!);
     return Buffer.concat([d.update(body!), d.final()]).toString('utf8');
   } catch {
     return null;
   }
+}
+function unseal(box: string, previous: string): string | null {
+  // A box sealed before the server-secret key (#146 builds) still opens in the minute after the deploy, so that token
+  // gets its grace answer and not a 409 (staff-app build 372 signs out on 409). Such boxes are wiped after 60 s.
+  return open(box, graceKey(previous)) ?? open(box, createHash('sha256').update(`refresh-grace:${previous}`).digest());
 }
 
 /** Deletes the sealed successors whose grace is over (job `auth.grace-wipe`, every 5 minutes). Returns how many. */

@@ -85,3 +85,21 @@ describe('how the successor is held during the grace', () => {
     expect(late.body.code).toBe('REFRESH_REUSED');
   });
 });
+
+describe('a box sealed before the server-secret key (deploy of #154)', () => {
+  it('still gets its grace answer, not a 409', async () => {
+    const { createCipheriv, createHash, randomBytes } = await import('node:crypto');
+    const l = await login(t.app, '01700000005');
+    const r1 = await client(t.app).post('/auth/refresh', { refreshToken: l.refreshToken });
+    expect(r1.status).toBe(200);
+    // seal the successor the way the previous build did
+    const iv = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', createHash('sha256').update(`refresh-grace:${l.refreshToken}`).digest(), iv);
+    const body = Buffer.concat([c.update(r1.body.refreshToken, 'utf8'), c.final()]);
+    const box = [iv, c.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
+    await SessionModel.updateOne({ refreshTokenHash: sha256(r1.body.refreshToken) }, { $set: { 'grace.box': box } });
+    const again = await client(t.app).post('/auth/refresh', { refreshToken: l.refreshToken });
+    expect(again.status).toBe(200);
+    expect(again.body.refreshToken).toBe(r1.body.refreshToken);
+  });
+});

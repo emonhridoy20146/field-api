@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — no 409 for a refresh-grace box sealed by the previous build (follow-up to #154, FR-AUTH-002)
+- After #154 a successor sealed in the minute before its deploy (old key) no longer opened, so a lost-answer retry in that minute got 409 `REFRESH_RACE`; staff-app build 372 signs out on 409. The old key is now tried after the new one; such boxes are wiped 60 s after they were made, so this only covers the deploy minute. Test added to `test/integration/refresh-grace.test.ts`.
 ### Fixed — more audited changes commit together with their audit entry (FR-AUD-001, after #140)
 - Device binding at login, device removal (office and over the device limit), device approval (with the phones it replaces), holiday create/delete, shift create/update, system setting writes, sign-out, session revoke, and tracking-token issue and revoke now write the change and its audit entry in one transaction: when the entry cannot be written, nothing changes (before, the change stayed without its entry). Session revocations of a removed or replaced phone run right after the commit (repeating them is harmless).
 - Not converted: password change (its write is in the users module; changing that needs a users-module function that takes a session) and the login / failed-login entries (they record an attempt, not a change).
