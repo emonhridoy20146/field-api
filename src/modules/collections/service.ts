@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { pinCheck } from '../../shared/domain/pin-check.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
-import type { ClientSession } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { isDuplicateKey, isOid, withTransaction, type LeanDoc } from '../../core/db/index.js';
 import { recordChange } from '../../core/changefeed/index.js';
 import { cancelPending, enqueue, hasActive } from '../../core/events/outbox.js';
@@ -404,11 +404,25 @@ export async function syncSnapshot(user: AuthUser, cursor: string | null, limit:
   return { items: await views(page), nextCursor: rows.length > limit ? encodeCursor({ id: page[page.length - 1]!._id.toHexString() }) : null };
 }
 
+/**
+ * Audit 2026-12-13 (item 3): keyset paging on (raisedAt, receivedAt, _id). The queue shrinks while the office resolves
+ * it, so the old offset cursor skipped or repeated rows; an old `{o}` cursor still works (offset) for open pages.
+ */
 export async function conflicts(user: AuthUser, q: { branchId?: string | undefined; limit: number; cursor?: string | undefined }) {
-  const offset = decodeCursor<{ o: number }>(q.cursor)?.o ?? 0;
-  const f = { ...scopeFilter(user), ...(q.branchId ? branchQuery(user, q.branchId) : {}), status: { $in: RESOLVABLE } };
-  const rows = (await CollectionModel.find(f).sort({ 'conflict.raisedAt': 1, receivedAt: 1 }).skip(offset).limit(q.limit + 1).lean()) as Lean[];
-  return { items: await views(rows.slice(0, q.limit)), nextCursor: rows.length > q.limit ? encodeCursor({ o: offset + q.limit }) : null };
+  const cur = decodeCursor<{ o?: number; r?: string; v?: string; id?: string }>(q.cursor);
+  const f: Record<string, unknown> = { ...scopeFilter(user), ...(q.branchId ? branchQuery(user, q.branchId) : {}), status: { $in: RESOLVABLE } };
+  const valid = cur && typeof cur.r === 'string' && typeof cur.v === 'string' && typeof cur.id === 'string' && isOid(cur.id) && !Number.isNaN(Date.parse(cur.r)) && !Number.isNaN(Date.parse(cur.v));
+  if (cur && cur.o === undefined && !valid) throw new AppError('VALIDATION_FAILED', { fields: [{ path: 'cursor', message: 'invalid cursor' }] });
+  if (valid) {
+    const r = new Date(cur.r!);
+    const v = new Date(cur.v!);
+    f.$or = [{ 'conflict.raisedAt': { $gt: r } }, { 'conflict.raisedAt': r, receivedAt: { $gt: v } }, { 'conflict.raisedAt': r, receivedAt: v, _id: { $gt: new Types.ObjectId(cur.id!) } }];
+  }
+  const rows = (await CollectionModel.find(f).sort({ 'conflict.raisedAt': 1, receivedAt: 1, _id: 1 }).skip(valid ? 0 : (cur?.o ?? 0)).limit(q.limit + 1).lean()) as Lean[];
+  const page = rows.slice(0, q.limit);
+  const last = page[page.length - 1];
+  const next = rows.length > q.limit && last ? encodeCursor({ r: ((last.conflict?.raisedAt ?? last.receivedAt) as Date).toISOString(), v: (last.receivedAt as Date).toISOString(), id: last._id.toHexString() }) : null;
+  return { items: await views(page), nextCursor: next };
 }
 
 // ---------------- void (FR-COL-009) ----------------
