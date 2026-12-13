@@ -57,3 +57,31 @@ describe('refresh with a lost answer', () => {
     expect((await c.post('/auth/refresh', { refreshToken: r1.body.refreshToken })).status).toBe(401);
   });
 });
+
+describe('how the successor is held during the grace', () => {
+  it('never in clear, not openable with the old token alone, and deleted once the grace is over', async () => {
+    const { wipeEndedGrace } = await import('../../src/modules/auth/service.js');
+    const { createDecipheriv, createHash } = await import('node:crypto');
+    const l = await login(t.app, '01700000004');
+    const r1 = await client(t.app).post('/auth/refresh', { refreshToken: l.refreshToken });
+    expect(r1.status).toBe(200);
+    const s = await SessionModel.findOne({ refreshTokenHash: sha256(r1.body.refreshToken) }).lean();
+    const stored = JSON.stringify(s);
+    expect(stored).not.toContain(r1.body.refreshToken);
+    expect(stored).not.toContain(l.refreshToken);
+    // a key from the old token alone (no server secret) does not open it
+    const [iv, tag, body] = s!.grace!.box!.split('.').map((x: string) => Buffer.from(x, 'base64url'));
+    const d = createDecipheriv('aes-256-gcm', createHash('sha256').update(`refresh-grace:${l.refreshToken}`).digest(), iv!);
+    d.setAuthTag(tag!);
+    expect(() => Buffer.concat([d.update(body!), d.final()])).toThrow();
+    // within the grace nothing is wiped; after it the sealed copy is gone and the old token is reuse
+    await wipeEndedGrace();
+    expect((await SessionModel.findById(s!._id).lean())!.grace!.box).toBe(s!.grace!.box);
+    t.clock.advance(61_000);
+    expect(await wipeEndedGrace()).toBeGreaterThanOrEqual(1);
+    expect((await SessionModel.findById(s!._id).lean())!.grace!.box).toBeNull();
+    const late = await client(t.app).post('/auth/refresh', { refreshToken: l.refreshToken });
+    expect(late.status).toBe(401);
+    expect(late.body.code).toBe('REFRESH_REUSED');
+  });
+});

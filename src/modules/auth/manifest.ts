@@ -2,7 +2,7 @@ import type { ModuleManifest } from '../../core/module/types.js';
 import { ctx } from '../../core/context/index.js';
 import { indexMigration } from '../../core/db/migrations.js';
 import { authRoutes } from './routes.js';
-import { resolveAuthUser, revokeAllForUser } from './service.js';
+import { resolveAuthUser, revokeAllForUser, wipeEndedGrace } from './service.js';
 
 export const manifest: ModuleManifest = {
   name: 'auth',
@@ -53,6 +53,8 @@ export const manifest: ModuleManifest = {
       { collection: 'tracking_tokens', key: { expiresAt: 1 }, options: { expireAfterSeconds: 7 * 86400 } },
     ]),
   ],
+  // 1.86.0: a sealed successor is kept only for its 60 s grace, then deleted
+  jobs: [{ name: 'auth.grace-wipe', schedule: '*/5 * * * *', handler: async () => void (await wipeEndedGrace()) }],
   init() {
     ctx().ports.loadAuthUser = resolveAuthUser;
     // FR-USER-002: deactivation revokes all sessions; an admin reset forces re-login everywhere.
