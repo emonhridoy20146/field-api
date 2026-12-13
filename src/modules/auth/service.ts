@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid } from '../../core/db/index.js';
@@ -108,23 +108,38 @@ export interface LoginInput {
 /** How long a token that was just rotated away is still answered with its successor (1.86.0). */
 export const REFRESH_GRACE_MS = 60_000;
 
-/** The successor sealed with a key only the holder of the previous token can derive (AES-256-GCM). */
+/**
+ * The key that seals a successor: HMAC-SHA256 of the previous token under a key derived from the server's signing key
+ * (JWT_PRIVATE_KEY, from the environment). Opening it needs both the previous token (never stored, only its sha256)
+ * and the server secret, so neither a copy of the database nor a stolen old token alone reveals the successor.
+ */
+function graceKey(previous: string): Buffer {
+  const server = createHash('sha256').update(`refresh-grace-key:${ctx().config.JWT_PRIVATE_KEY ?? ''}`).digest();
+  return createHmac('sha256', server).update(previous).digest();
+}
+
+/** The successor sealed for the holder of the previous token (AES-256-GCM); deleted when the grace ends. */
 function seal(successor: string, previous: string): string {
-  const key = createHash('sha256').update(`refresh-grace:${previous}`).digest();
   const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key, iv);
+  const c = createCipheriv('aes-256-gcm', graceKey(previous), iv);
   const body = Buffer.concat([c.update(successor, 'utf8'), c.final()]);
   return [iv, c.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
 }
 function unseal(box: string, previous: string): string | null {
   try {
     const [iv, tag, body] = box.split('.').map((x) => Buffer.from(x, 'base64url'));
-    const d = createDecipheriv('aes-256-gcm', createHash('sha256').update(`refresh-grace:${previous}`).digest(), iv!);
+    const d = createDecipheriv('aes-256-gcm', graceKey(previous), iv!);
     d.setAuthTag(tag!);
     return Buffer.concat([d.update(body!), d.final()]).toString('utf8');
   } catch {
     return null;
   }
+}
+
+/** Deletes the sealed successors whose grace is over (job `auth.grace-wipe`, every 5 minutes). Returns how many. */
+export async function wipeEndedGrace(): Promise<number> {
+  const r = await SessionModel.updateMany({ 'grace.box': { $type: 'string' }, 'grace.until': { $lte: ctx().clock.now() } }, { $set: { 'grace.box': null } });
+  return r.modifiedCount;
 }
 
 /** Raised inside issueTokens when another refresh of the same token won; `refresh` then looks at the grace. */

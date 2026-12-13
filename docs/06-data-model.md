@@ -25,6 +25,7 @@ Indexes: `{ phone: 1 } unique`, `{ username: 1 } unique sparse`, `{ employeeCode
 `role`: `super_admin | area_manager | branch_manager | field_staff | viewer` (`area_manager` 1.48.0, ADR-065: every branch by role; `branchIds[0]` is only the home branch). No data migration: existing users keep their role.
 
 ### sessions
+> 1.86.0 (FR-AUTH-002): `grace { hash, until, box, expiresAt } | null`: after a rotation, the sha256 of the token rotated away, the end of its 60 s grace, and the successor sealed with AES-256-GCM under HMAC-SHA256(previous token) with a key derived from `JWT_PRIVATE_KEY` (never in clear). Job `auth.grace-wipe` (every 5 min) sets `box` to null once `until` has passed. No migration.
 `{ _id, userId, familyId, refreshTokenHash (sha256), deviceId, client: 'app'|'web', userAgent, ip, createdAt, lastUsedAt, expiresAt, revokedAt, revokedReason }`
 Indexes: `{ refreshTokenHash: 1 } unique`, `{ userId: 1, revokedAt: 1 }`, TTL `{ expiresAt: 1 } expireAfterSeconds: 0`.
 
