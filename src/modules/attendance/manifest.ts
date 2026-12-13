@@ -61,7 +61,8 @@ export const manifest: ModuleManifest = {
   ],
   jobs: [
     { name: 'attendance.auto-close', schedule: '*/15 * * * *', handler: async () => void (await s.autoClose()) },
-    { name: 'attendance.finalize', schedule: '15 0 * * *', handler: async () => void (await s.finalize()) },
+    // C3: every 5 minutes from 00:15 to 05:55 (earlier calls return; as late as the old 6-hour catch-up); each continues where the last one stopped
+    { name: 'attendance.finalize', schedule: '*/5 0-5 * * *', catchUpMin: 10, handler: async (opts) => void (await s.finalizeNightly(opts)) },
     { name: 'attendance.selfie-stuck', schedule: '*/15 * * * *', handler: async () => void (await s.flagStuckSelfies()) },
   ],
   notificationTypes: [{ type: 'attendance.auto_closed' }, { type: 'leave.decided' }, { type: 'attendance.overridden' }],
