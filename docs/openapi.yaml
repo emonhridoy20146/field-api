@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.94.0
+  version: 1.95.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -359,6 +359,29 @@ paths:
       responses:
         '204': { description: Revoked }
 
+  /maps/config:
+    get:
+      tags: [system]
+      operationId: mapConfig
+      summary: The map one client should draw (1.95.0)
+      description: 'Any signed-in user (FR-SET-005, ADR-085). The owner picks the map service per client in settings (`map.providers`, keys in the sensitive `map.keys`). `provider` is what to draw now; `configuredProvider` what the owner chose. When the chosen service has no key or cannot be prepared, `provider` is osm and `problem` says why. `tileUrl` is a raster template ({z}/{x}/{y}) and/or `styleUrl` a vector style; a client that cannot use what it gets (e.g. no vector support for a style-only provider), or whose tiles fail to load, MUST draw `fallback` (OpenStreetMap). Keys inside the URLs are browser/app-visible by nature; restrict them to your domains and app id in each provider''s dashboard. `offline.allowed` is true only when the owner allowed it (`map.offline`) AND the provider''s terms permit saving areas (never OSM public tiles or Google). /meta/app-config.tileProvider is unchanged.'
+      parameters: [ { name: client, in: query, required: true, schema: { type: string, enum: [web, app] } } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MapConfig' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /maps/test-key:
+    post:
+      tags: [system]
+      operationId: mapTestKey
+      summary: Check a map service key by loading one tile (1.95.0)
+      description: 'settings.manage (FR-SET-005). Loads one Dhaka tile (or the style) of the provider server-side with a 5 s timeout, using `key` if given, else the stored one. The key is never returned or logged. `message`: OK, KEY_MISSING, KEY_REFUSED (401/403 — note some keys are restricted to browser origins and may still work in the browser), SESSION_REFUSED (Google Map Tiles session), PROVIDER_ERROR, UNREACHABLE. A key of the wrong format is 400.'
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [provider], properties: { provider: { $ref: '#/components/schemas/MapProviderId' }, key: { type: string, maxLength: 200 }, url: { type: string, maxLength: 500, description: 'Tile template or style URL to test instead of the provider default (needed for custom)' } } } } } }
+      responses:
+        '200': { description: Result of the check, content: { application/json: { schema: { type: object, required: [ok, httpStatus, message], properties: { ok: { type: boolean }, httpStatus: { type: [integer, 'null'] }, message: { type: string, enum: [OK, KEY_MISSING, KEY_REFUSED, SESSION_REFUSED, PROVIDER_ERROR, UNREACHABLE] } } } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /meta/app-config:
     get:
       tags: [system]
@@ -11360,6 +11383,29 @@ components:
               link: { type: string, description: 'Admin route or API path that shows it' }
         counts: { type: object, additionalProperties: { type: integer, minimum: 0 } }
         nextCursor: { type: [string, 'null'] }
+    MapProviderId:
+      type: string
+      enum: [osm, barikoi, google, maptiler, custom]
+    MapConfig:
+      type: object
+      description: 'Added in 1.95.0 (FR-SET-005). GET /maps/config.'
+      required: [client, configuredProvider, provider, tileUrl, styleUrl, attribution, minZoom, maxZoom, problem, offline, fallback]
+      properties:
+        client: { type: string, enum: [web, app] }
+        configuredProvider: { $ref: '#/components/schemas/MapProviderId' }
+        provider: { $ref: '#/components/schemas/MapProviderId' }
+        tileUrl: { type: [string, 'null'], description: 'Raster template with {z} {x} {y}; the key, if any, is already in it' }
+        styleUrl: { type: [string, 'null'], description: 'Vector style (MapLibre / Mapbox GL)' }
+        attribution: { type: string, description: 'Must be shown on the map' }
+        minZoom: { type: integer }
+        maxZoom: { type: integer }
+        problem: { type: [string, 'null'], enum: [KEY_MISSING, PROVIDER_UNAVAILABLE, null] }
+        offline: { type: object, required: [allowed, maxAreaKm2, maxZoom], properties: { allowed: { type: boolean }, maxAreaKm2: { type: integer }, maxZoom: { type: integer } } }
+        fallback:
+          type: object
+          description: 'OpenStreetMap: draw this when the provider cannot be used or its tiles fail'
+          required: [provider, tileUrl, styleUrl, attribution, minZoom, maxZoom]
+          properties: { provider: { type: string, enum: [osm] }, tileUrl: { type: string }, styleUrl: { type: 'null' }, attribution: { type: string }, minZoom: { type: integer }, maxZoom: { type: integer } }
     MoneyAmount:
       type: object
       required: [poisha, count]

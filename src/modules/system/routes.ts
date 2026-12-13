@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import { ctx } from '../../core/context/index.js';
 import { defineRoutes, perm } from '../../core/http/router.js';
 import { schedulerHealth } from '../../core/jobs/health.js';
+import { parse } from '../../core/http/index.js';
+import { mapConfig, mapConfigQuery, testKey, testKeySchema } from './maps.js';
 import { getMany } from '../settings/index.js';
 import { erpClient, webhookInfo } from '../erp-gateway/index.js';
 import pkg from '../../../package.json' with { type: 'json' };
@@ -30,6 +32,9 @@ export const systemRoutes = defineRoutes((r) => {
       (type) => !type.startsWith('mf.'),
     ),
   );
+  // 1.95.0 (FR-SET-005, ADR-085): the map a client draws; any signed-in user. OSM is the fallback.
+  r.get('/maps/config', { access: 'self' }, async (req) => mapConfig(parse(mapConfigQuery, req.query).client));
+  r.post('/maps/test-key', { access: perm('settings.manage') }, async (req) => testKey(parse(testKeySchema, req.body ?? {})));
   r.get('/meta/app-config', { access: 'public' }, async () => {
     const s = await getMany(['app.minVersion', 'app.latestVersion', 'app.storeUrl', 'app.killSwitch', 'map.tileProvider', 'privacy.noticeVersion']);
     return {
