@@ -3,6 +3,11 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Security — refresh rotation is atomic, with a short grace for a lost answer (contract 1.86.0, FR-AUTH-002; staff-app and admin-web consulted)
+- Two refreshes of the same token at once both "won": the second write replaced the first one's new token, so the client holding it was signed out at its next refresh, and a stolen token raced against its owner was never detected as reuse. The rotation now succeeds only on the token it replaces.
+- Grace (60 s, `REFRESH_GRACE_MS`): a token rotated away less than 60 s ago is answered 200 with the **same** successor and a fresh access token, no second rotation. This covers a refresh whose answer was lost on a weak network (the phone still holds the old token: old app builds are no longer signed out by it) and two tabs refreshing together. The successor is kept only sealed (AES-256-GCM) with a key derived from the previous token, so only its holder can open it; nothing usable is stored in clear. The grace belongs to the last rotation only.
+- After the grace, using a rotated token is reuse as before: 401 `REFRESH_REUSED`, the family is revoked. New 409 `REFRESH_RACE` (another refresh won and this token is not within its grace): retry once, do not sign out.
+- `sessions.grace { hash, until, box, expiresAt }` (no migration). Tests: `test/integration/refresh-grace.test.ts`; `phase0.test.ts` now reuses the token after the grace (reuse detection unchanged).
 ### Fixed — Ashar Alo: change feed written atomically; nightly portfolio snapshot under the right day (coordinator exception for the MF module; no MF behaviour or contract change)
 - MF change feed (`microfinance/feed.ts`): the seq counter and the `mf_sync_changes` rows are now written in one transaction (the MF database is on the same client), so a pull can no longer read a head whose row is not there yet and move a phone's cursor past it. Same gap and fix as Howlader's (PR 125).
 - `mf.portfolio.snapshot` (23:55 Dhaka): a run that starts after Dhaka midnight (late cron call, or the job runner starting a failed or cut run again, PR 128) is stored under the day that closed; before 06:00 it used to write under the new day.

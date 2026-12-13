@@ -15,6 +15,13 @@ const sessionSchema = new Schema(
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
     revokedReason: { type: String, default: null },
+    /**
+     * 1.86.0: the token just rotated away stays usable for a few seconds and gets the same successor back, so a
+     * refresh whose answer was lost (or two tabs refreshing together) does not sign anyone out. `box` is the
+     * successor encrypted with a key derived from the PREVIOUS token: only its holder can open it; nothing usable
+     * is stored in clear.
+     */
+    grace: { type: { hash: String, until: Date, box: String, expiresAt: Date, _id: false }, default: null },
   },
   { collection: 'sessions', versionKey: false, timestamps: { createdAt: true, updatedAt: false } },
 );

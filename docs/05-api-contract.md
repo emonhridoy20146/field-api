@@ -988,7 +988,8 @@ A retry with the same `mutationId` and payload → `"status": "replayed"`; same 
 | 400 | `VALIDATION_FAILED` | `details.fields[]` per field; show inline. |
 | 401 | `UNAUTHENTICATED` / `TOKEN_EXPIRED` / `TOKEN_AUDIENCE_MISMATCH` (1.65.1: a token of another business, e.g. an Ashar Alo `aud: mf` token on a Howlader route; do not refresh) | Refresh then retry once. With a tracking token (1.49.0): `details.reason` `TRACKING_TOKEN_INVALID` / `TRACKING_TOKEN_EXPIRED` / `TRACKING_TOKEN_NOT_ALLOWED`; never refresh from the native service, keep points buffered. |
 | 401 | `INVALID_CREDENTIALS` | Show generic message. |
-| 401 | `REFRESH_REUSED` | Session family revoked → force login. |
+| 401 | `REFRESH_REUSED` | Session family revoked → force login. Since 1.86.0 only for a token rotated away more than 60 s ago (within 60 s the same successor is returned). |
+| 409 | `REFRESH_RACE` (1.86.0) | `POST /auth/refresh` only: another refresh of the same session won and this token is neither current nor within its grace. Do **not** sign out: wait a moment and retry once (admin-web: after the other tab's refresh, read the new cookie). |
 | 401 | `ACCOUNT_DISABLED` (1.79.0) | The user was deactivated by the office (any route, refresh, or login with the right password). Do **not** refresh: stop new work, sign out, keep the unsynced queue for a re-activation (FR-AUTH-011, ADR-082). |
 | 401 | `DEVICE_REVOKED` (1.79.0) | This phone was removed from the account (unbound or replaced). Same client behaviour as `ACCOUNT_DISABLED`; logging in again on it needs a manager's approval (403 `DEVICE_NOT_APPROVED`). |
 | 403 | `FORBIDDEN` | Missing permission (`details.permission`). |
