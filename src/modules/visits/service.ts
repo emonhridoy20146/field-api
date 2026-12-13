@@ -250,6 +250,14 @@ export async function list(user: AuthUser, q: { branchId?: string | undefined; u
   return { items: await withRefs(items), nextCursor: rows.length > q.limit ? encodeCursor({ id: items[items.length - 1]!._id.toHexString() }) : null };
 }
 
+/** GET /visits/{id} (1.92.0): the list row shape, display refs included, so a link or the inbox can open it alone. */
+export async function getDetail(user: AuthUser, id: string) {
+  if (!isOid(id)) throw notFound('visit');
+  const row = (await VisitModel.findOne({ _id: id, ...readScope(user) }).lean()) as Lean | null;
+  if (!row) throw notFound('visit');
+  return (await withRefs([row]))[0]!;
+}
+
 export async function get(user: AuthUser, id: string) {
   if (!isOid(id)) throw notFound('visit');
   const v = (await VisitModel.findOne({ _id: id, ...readScope(user) }).lean()) as Lean | null;

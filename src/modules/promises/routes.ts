@@ -13,7 +13,7 @@ export const promiseRoutes = defineRoutes((r) => {
     ),
   );
   // 1.84.0: one promise by id; out of scope is 404.
-  r.get('/promises/:id', { access: perm('promise.view') }, async (req) => s.get(requireUser(req), (req.params as { id: string }).id));
+  r.get('/promises/:id', { access: perm('promise.view') }, async (req) => s.getDetail(requireUser(req), (req.params as { id: string }).id));
   r.post('/promises', { access: perm('promise.create') }, async (req, reply) => {
     const res = await s.create(requireUser(req), parse(s.createSchema, req.body), requestMeta(req));
     reply.code(res.statusCode);

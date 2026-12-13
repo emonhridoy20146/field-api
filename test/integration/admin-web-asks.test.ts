@@ -32,6 +32,10 @@ describe('visits: note and read by id', () => {
     expect(one.status).toBe(200);
     expectConforms('GET', '/visits/{id}', 200, one.body);
     expect(one.body).toMatchObject({ id: v.body.id, note: v.body.note });
+    // 1.92.0: the same display refs as the list row
+    const row = (await bm.get('/visits')).body.items.find((x: { id: string }) => x.id === v.body.id);
+    expect(one.body).toMatchObject({ customer: row.customer, user: row.user, businessDate: '2026-11-15', checkInLocalTime: '09:30' });
+    expect(one.body.customer.name.bn || one.body.customer.name.en).toBeTruthy();
     expect((await bm.get('/visits')).body.items.find((x: { id: string }) => x.id === v.body.id).note).toBe(v.body.note);
     const plain = await bm.post('/visits', { clientId: randomUUID(), customerId, checkInAt: '2026-11-15T03:40:00Z', outcome: 'not_home', geo: null });
     expect(plain.body.note).toBeNull();
@@ -51,6 +55,9 @@ describe('promises: read by id', () => {
     expect(one.status).toBe(200);
     expectConforms('GET', '/promises/{id}', 200, one.body);
     expect(one.body.id).toBe(p.body.id);
+    // 1.92.0: the same display refs as the list row
+    expect(one.body.customer).toMatchObject({ id: customerId, code: expect.any(String) });
+    expect(one.body.owner).toMatchObject({ id: expect.any(String), name: expect.any(String) });
     expect((await (await as(t, OTHER)).get(`/promises/${p.body.id}`)).status).toBe(404);
     expect((await fs.get('/promises/not-an-id')).status).toBe(404);
   });

@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — one visit / one promise carry the list row's display refs (contract 1.92.0, admin-web request)
+- `GET /visits/{id}` answers `VisitListItem` (adds `customer {id,name,code}`, `user {id,name}`, `businessDate`, `checkInLocalTime`, co-work participant names) and `GET /promises/{id}` answers `PromiseListItem` (adds `customer`, `owner`, `maker` and the names). Both are supersets of the earlier `Visit` / `Promise`, so existing callers keep working; same scope and 404 as before. The sync loaders are unchanged. Tests extended in `test/integration/admin-web-asks.test.ts`.
 ### Added — stuck items `GET /reports/stuck-items` (contract 1.91.0, D4, FR-REP-014)
 - report.view, read-only, scoped. Oldest first, with `counts` per kind over the whole filter and a cursor. Kinds: `collection_posting_stuck` (15+ min), `collection_failed`, `collection_conflict`, `cash_not_deposited` (per collector, new setting `reports.cashNotDepositedDays`, default 2), `deposit_has_not_counted` (OD-41), `outbox_failed` (per type, no branch: only for users who see every branch, never microfinance types), `device_sync_stale` (unsent changes, no sync for 24+ h), `selfie_upload_stuck`, `handover_not_applied`. Summaries carry names, receipt numbers and amounts, never phone numbers or photo links.
 - New read functions: collections `stuckCollections`, `cashNotDepositedByCollector`, `depositsWithNotCounted`; sync `staleDevices` (the sync index now exports it); attendance `stuckSelfies`; handovers `handoversNotApplied`; core outbox `failedOutboxByType`. Reports depends on sync and handovers. No migration. Test: `test/integration/stuck-items.test.ts`.
