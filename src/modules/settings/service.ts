@@ -249,17 +249,21 @@ export async function createHoliday(user: AuthUser, input: z.infer<typeof holida
     await audit.record({ actor: user, action: 'holiday.created', entity: 'holiday', entityId: h!._id.toHexString(), after: input, meta }, session);
     return h!;
   });
+  // 1.94.0: attendance moves the affected staff's day into their feed
+  await ctx().bus.emit('holiday.changed', { date: input.date, branchIds: input.branchIds, change: 'created' });
   return holidayView(doc);
 }
 
 /** Remove a holiday entered by mistake (1.12.0). Days already finalised are not re-derived. */
 export async function deleteHoliday(user: AuthUser, id: string, meta: RequestMeta): Promise<void> {
   if (!isOid(id)) throw notFound('holiday');
-  await withTransaction(async (session) => {
+  const gone = await withTransaction(async (session) => {
     const before = await HolidayModel.findByIdAndDelete(id, { session }).lean();
     if (!before) throw notFound('holiday');
     await audit.record({ actor: user, action: 'holiday.deleted', entity: 'holiday', entityId: id, before: holidayView(before), meta }, session);
+    return before;
   });
+  await ctx().bus.emit('holiday.changed', { date: gone.date, branchIds: gone.branchIds ?? [], change: 'deleted' });
 }
 
 export async function isHoliday(date: string, branchId: string | null): Promise<boolean> {

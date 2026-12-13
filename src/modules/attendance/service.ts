@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import { isDuplicateKey, isOid, newId, withTransaction, type LeanDoc, type LooseObject } from '../../core/db/index.js';
-import { recordChange } from '../../core/changefeed/index.js';
+import { recordChange, recordChanges } from '../../core/changefeed/index.js';
 import { addDays, businessDate, dhakaInstant, dhakaParts, isIsoDate } from '../../core/time/index.js';
 import type { JobRunOptions } from '../../core/jobs/index.js';
 import { forEachResumable, markDone, type ResumableResult } from '../../core/jobs/progress.js';
@@ -617,9 +617,10 @@ export async function myMonth(user: Pick<AuthUser, 'id'>, month: string) {
   const ahead = me ? upcomingRange(from, to, now) : null;
   const kinds = ahead ? (await dayKindsOf([{ id: u.id, shiftId: u.shiftId, branchId: u.branchIds[0] ?? null }], ahead.from, ahead.to)).get(u.id) : undefined;
   const upcoming = datesOf(ahead).map((businessDate) => ({ businessDate, kind: kinds?.get(businessDate) ?? 'working' }));
-  if (!me || from > now) return { month, today: now, days: [], upcoming, summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
+  // 1.94.0: `exempt` says why an exempt user's month is empty
+  if (!me || from > now) return { month, today: now, exempt: !me, days: [], upcoming, summary: me ? summaryRow(me.id, me.name.en, [], rules) : null, rules };
   const mine = await daysOf([me], from, to);
-  return { month, today: now, days: mine, upcoming, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
+  return { month, today: now, exempt: false, days: mine, upcoming, summary: summaryRow(me.id, me.name.en, mine, rules), rules };
 }
 
 /**
@@ -992,6 +993,9 @@ export async function flagStuckSelfies(): Promise<number> {
 /** Nightly: materialize yesterday for every active field staff (absent / off days) and emit absences. */
 async function finalizeUser(s: UserView, date: string): Promise<boolean> {
   const d = await recompute(s, date);
+  // The day is final now (absent, leave, holiday, weekly off or worked): the phone gets its final state. Before, a
+  // no-show day that turned absent here reached no phone that had already bootstrapped.
+  await recordChange({ entity: 'attendance_day', entityId: `${s.id}:${date}`, userIds: [s.id], branchId: s.branchIds[0] ?? null });
   if (d.status !== 'absent') return false;
   // Once per absent day, claimed on the day itself. Comparing with the status stored before missed every absence
   // that any read had already stored (a no-show is `absent` from shift end, and the dashboard stores what it reads).
@@ -1008,6 +1012,25 @@ export async function finalize(date = addDays(today(), -1)): Promise<number> {
 }
 
 export const FINALIZE_JOB = 'attendance.finalize';
+
+/**
+ * A holiday was added or removed (settings): the field staff it applies to get the changed day in their feed, when
+ * that day is one their phone holds (from the 1st of the previous month to today). Later days come with
+ * /attendance/me/month (`upcoming`). One batch per call; national holidays cover every branch.
+ */
+export async function onHolidayChanged(p: Record<string, unknown>): Promise<number> {
+  const date = typeof p.date === 'string' && isIsoDate(p.date) ? p.date : null;
+  if (!date) return 0;
+  const now = today();
+  const [y, m] = now.split('-').map(Number) as [number, number];
+  const first = m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01`;
+  if (date > now || date < first) return 0;
+  const branchIds = Array.isArray(p.branchIds) ? p.branchIds.filter((b): b is string => typeof b === 'string') : [];
+  const staff = await withoutExempt(await listByRole(['field_staff'], branchIds.length ? branchIds : undefined));
+  for (const u of staff) await recompute(u, date);
+  await recordChanges(staff.map((u) => ({ entity: 'attendance_day', entityId: `${u.id}:${date}`, userIds: [u.id], branchId: u.branchIds[0] ?? null })));
+  return staff.length;
+}
 
 /**
  * C3: the nightly job. Runs every 5 minutes from 00:15 to 05:55 and continues from the last staff member it finished,
@@ -1121,7 +1144,15 @@ export async function decideLeave(actor: AuthUser, id: string, input: { decision
   // Approved leave changes already-derived days in the range (absence logic).
   if (status === 'approved') {
     const u = await getUser(l.userId);
-    if (u) for (let d = l.from; d <= l.to && d <= today(); d = addDays(d, 1)) await recompute(u, d);
+    if (u) {
+      const dates: string[] = [];
+      for (let d = l.from; d <= l.to && d <= today(); d = addDays(d, 1)) {
+        await recompute(u, d);
+        dates.push(d);
+      }
+      // the phone shows these days as leave now, not absent (it held the old ones)
+      await recordChanges(dates.map((d) => ({ entity: 'attendance_day', entityId: `${u.id}:${d}`, userIds: [u.id], branchId: u.branchIds[0] ?? null })));
+    }
   }
   await ctx().bus.emit('leave.decided', { leaveId: id, userId: l.userId, decision: input.decision });
   return leaveView((await LeaveModel.findById(id).lean()) as Lean);

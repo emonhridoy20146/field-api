@@ -39,7 +39,7 @@ export const manifest: ModuleManifest = {
     { key: 'leave.request', description: { en: 'Request leave', bn: 'ছুটির আবেদন' }, defaults: { field_staff: true } },
   ],
   routes: attendanceRoutes,
-  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled', 'attendance.selfie_upload_stuck', 'attendance.selfie_linked', 'attendance.overridden'], consumes: ['hr.attendance_override_synced'] },
+  events: { emits: ['attendance.event', 'attendance.corrected', 'attendance.auto_closed', 'attendance.absent', 'leave.requested', 'leave.decided', 'leave.cancelled', 'attendance.selfie_upload_stuck', 'attendance.selfie_linked', 'attendance.overridden'], consumes: ['hr.attendance_override_synced', 'holiday.changed'] },
   settings: [
     { key: 'attendance.overtimeAfterMin', label: { en: 'Overtime starts after', bn: 'ওভারটাইম শুরু' }, help: { en: 'Work past the shift end counts as overtime only from this many minutes.', bn: 'শিফট শেষের পর এত মিনিট থেকে ওভারটাইম ধরা হয়।' }, group: 'attendance', unit: 'min', min: 0, type: 'int', default: 30, branchOverridable: true, exposeToApp: true, description: 'FR-ATT-011 work past the shift end counts as overtime only from this many minutes (work on a weekly off day or holiday always counts)' },
     // Deprecated in 1.55.0 (ADR-073): still listed and sent to apps so older clients keep reading it; no longer used.
@@ -101,5 +101,7 @@ export const manifest: ModuleManifest = {
   init() {
     // FR-ATT-017 (1.60.0): the ERP's answer to an override, from the hr module (by event: attendance never imports hr).
     ctx().bus.on('hr.attendance_override_synced', s.onOverrideErpResult);
+    // 1.94.0: a holiday added or removed reaches the phones of the staff it applies to
+    ctx().bus.on('holiday.changed', async (p) => void (await s.onHolidayChanged(p as Record<string, unknown>)));
   },
 };
