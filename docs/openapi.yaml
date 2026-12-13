@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.90.0
+  version: 1.91.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -3277,6 +3277,23 @@ paths:
       responses:
         '200': { description: OK, headers: { ETag: { schema: { type: string } } }, content: { application/json: { schema: { $ref: '#/components/schemas/MoneyDayReport' } } } }
         '304': { description: Not modified }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /reports/stuck-items:
+    get:
+      tags: [reports]
+      operationId: stuckItems
+      summary: Everything that waits for a person, oldest first (1.91.0)
+      description: 'report.view (D4, 1.91.0, FR-REP-014). Read-only, in the caller''s scope (a branchId outside it is 404). Kinds: `collection_posting_stuck` (being sent to the ERP for 15+ min), `collection_failed`, `collection_conflict`, `cash_not_deposited` (per collector: counted cash older than the setting `reports.cashNotDepositedDays`, default 2), `deposit_has_not_counted` (a deposit holding a collection that was voided or removed in the ERP afterwards; OD-41), `outbox_failed` (per type, not microfinance; no branch, so only for users who see every branch and only without branchId), `device_sync_stale` (unsent changes and no sync for 24+ h), `selfie_upload_stuck`, `handover_not_applied` (accepted, date reached, not applied). `since` is when it got stuck; `counts` cover every item of the filter, not only this page. Summaries never carry phone numbers or photo links.'
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/StuckKind' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/StuckItemsPage' } } } }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -11304,6 +11321,33 @@ components:
               totalOverdue: { $ref: '#/components/schemas/OverdueBucket' }
               badSuggested: { type: integer }
               tagged: { type: integer }
+    StuckKind:
+      type: string
+      enum: [collection_posting_stuck, collection_failed, collection_conflict, cash_not_deposited, deposit_has_not_counted, outbox_failed, device_sync_stale, selfie_upload_stuck, handover_not_applied]
+    StuckItemsPage:
+      type: object
+      description: 'Added in 1.91.0 (D4). GET /reports/stuck-items.'
+      required: [items, counts, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [kind, entity, entityId, branchId, userId, since, ageMin, amountPoisha, count, summary, link]
+            properties:
+              kind: { $ref: '#/components/schemas/StuckKind' }
+              entity: { type: string, enum: [collection, user, deposit, outbox, device, attendance_event, handover] }
+              entityId: { type: string, description: 'For outbox_failed the outbox type' }
+              branchId: { type: [string, 'null'] }
+              userId: { type: [string, 'null'], description: 'The staff member it is about (collector, phone owner, handover receiver)' }
+              since: { type: string, format: date-time }
+              ageMin: { type: integer, minimum: 0 }
+              amountPoisha: { type: [integer, 'null'] }
+              count: { type: [integer, 'null'], description: 'Collections, failed tasks or unsent changes behind the item' }
+              summary: { $ref: '#/components/schemas/I18nText' }
+              link: { type: string, description: 'Admin route or API path that shows it' }
+        counts: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        nextCursor: { type: [string, 'null'] }
     MoneyAmount:
       type: object
       required: [poisha, count]

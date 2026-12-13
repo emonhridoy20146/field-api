@@ -1,2 +1,2 @@
-/** The sync module has no public API: modules plug in through `syncEntities` / `syncMutations` in their manifests. */
-export {};
+/** Modules plug into sync through `syncEntities` / `syncMutations` in their manifests; this is only for reads. */
+export { staleDevices } from './service.js';
