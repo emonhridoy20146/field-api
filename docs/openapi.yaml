@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.97.0
+  version: 1.98.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.98.0 (additive; FR-COL-018): GET /collections adds `totalsByStage` {posted, waiting, problem} ({poisha, count}) over the
+    counted collections of the same filter. (1.97.0 is GET /geocode/reverse, PR #164.)
     1.97.0 (additive; FR-SET-006, ADR-088): `GET /geocode/reverse?lat&lng` (customer.location.propose) suggests the address at
     a point through Barikoi with the owner's key (never returned); setting `map.reverseGeocode` (default true; off without a key).
     1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
@@ -1428,6 +1430,14 @@ paths:
                   items: { type: array, items: { $ref: '#/components/schemas/Collection' } }
                   nextCursor: { type: [string, 'null'] }
                   totals: { type: object, additionalProperties: { type: integer }, description: poisha by method }
+                  totalsByStage:
+                    type: object
+                    description: 'Added in 1.98.0: counted collections of the whole filter (not only this page) by ERP stage, the same three as GET /reports/money-day: posted = in the ERP (posted, resolved_posted); waiting = on the way (received, posting); problem = stopped (conflict, posting_failed). Withdrawn, voided, refunded and removed-in-the-ERP collections are in none. These are field figures, never an ERP balance.'
+                    required: [posted, waiting, problem]
+                    properties:
+                      posted: { $ref: '#/components/schemas/MoneyAmount' }
+                      waiting: { $ref: '#/components/schemas/MoneyAmount' }
+                      problem: { $ref: '#/components/schemas/MoneyAmount' }
     post:
       tags: [collections]
       operationId: createCollection
