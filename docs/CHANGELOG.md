@@ -3,6 +3,11 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — Ashar Alo: change feed written atomically; nightly portfolio snapshot under the right day (coordinator exception for the MF module; no MF behaviour or contract change)
+- MF change feed (`microfinance/feed.ts`): the seq counter and the `mf_sync_changes` rows are now written in one transaction (the MF database is on the same client), so a pull can no longer read a head whose row is not there yet and move a phone's cursor past it. Same gap and fix as Howlader's (PR 125).
+- `mf.portfolio.snapshot` (23:55 Dhaka): a run that starts after Dhaka midnight (late cron call, or the job runner starting a failed or cut run again, PR 128) is stored under the day that closed; before 06:00 it used to write under the new day.
+- Checked, safe to run again for the same slot: `mf.tracking.watchdog` (stateless, incidents keyed by user/kind/date), `mf.attendance.autoClose` (unique `auto-<user>-<date>` clientId, skips closed days), `mf.promises` (judged only on a status or amount change; follow-up alert guarded by `noFollowUpAlertedAt`), `mf.integrity` (read-only; a second run on the same night writes its mismatch audit rows again, nothing else).
+- Tests: `test/integration/mf-feed-gap.test.ts`, `test/integration/mf-dashboard-overview.test.ts`.
 ### Fixed — open promises go back with the customer when a temporary cover ends (FR-HO-006, FR-PRM-001; owner decision 2026-12-12, option A; no contract change)
 - When a cover ended, the customers went back to their staff member but their open promises stayed owned by the cover staff: the cover staff got the reminders and the kept / broken result, and the original staff member could not cancel them. Now `handover.reverted` carries the customers that went back and every open promise of them is owned again by whoever holds the customer. `createdBy` (who promised) and closed promises are never touched; the same rule as a handover, which already moves open promises to the receiver.
 - The change-feed entry of a moved promise goes to the old and the new owner and the branch (was a delete tombstone for the old owner, who can still read branch promises, ADR-046).

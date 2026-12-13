@@ -139,3 +139,12 @@ describe('FR-MF-209: dashboard numbers', () => {
     expect(rows[0]).toMatchObject({ outstandingPoisha: 1_450_000, activeLoans: 1 });
   });
 });
+
+describe('portfolio snapshot run late (after Dhaka midnight)', () => {
+  it('is stored under the day that closed, not the new one', async () => {
+    t.clock.set('2026-11-15T18:20:00Z'); // 00:20 Dhaka on the 16th
+    await snapshotPortfolio();
+    expect(await MfPortfolioSnapshot().countDocuments({ date: '2026-11-16' })).toBe(0);
+    expect((await MfPortfolioSnapshot().findOne({ branchId: branchA, date: '2026-11-15' }).lean())!.takenAt!.toISOString()).toBe('2026-11-15T18:20:00.000Z');
+  });
+});
