@@ -49,3 +49,16 @@ const closingSchema = new Schema(
   { collection: 'cash_closings', versionKey: false },
 );
 export const ClosingModel = model('CashClosing', closingSchema);
+
+// One row per person (`_id` = userId). A deposit is worked out from the cash in hand read before its transaction;
+// it commits only if `seq` is still what it read, so two deposits sent at the same moment cannot both spend the
+// same cash (two part payments used to both pass: they take no collection, so nothing else clashed).
+const depositGuardSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    seq: { type: Number, required: true },
+    updatedAt: { type: Date, required: true },
+  },
+  { collection: 'cash_deposit_guards', versionKey: false },
+);
+export const DepositGuardModel = model('CashDepositGuard', depositGuardSchema);
