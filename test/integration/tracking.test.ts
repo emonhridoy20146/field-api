@@ -162,8 +162,8 @@ describe('watchdog, incidents, inbox and pushes (FR-LOC-017)', () => {
     expect(await watchdog()).toBe(1);
     expect((await statusOf(s.fs1.id))!.incident).toMatchObject({ kind: 'gps_off', reason: 'permission_denied' });
     // permission granted again → the GPS-off incident is over at once
-    await fs1.post('/location/state', { deviceId: `dev-${FS1}`, events: [{ at: z('04:15'), kind: 'permission_changed', permission: 'always' }] });
-    expect(await statusOf(s.fs1.id)).toMatchObject({ state: 'ok', incident: null });
+    await fs1.post('/location/state', { deviceId: `dev-${FS1}`, events: [{ at: z('04:15'), kind: 'permission_changed', permission: 'always', precise: false }] });
+    expect(await statusOf(s.fs1.id)).toMatchObject({ state: 'ok', incident: null, permission: 'always', precise: false }); // 1.96.0: approximate location only
   });
 
   it('old_app when below tracking.minAppVersion', async () => {

@@ -57,6 +57,11 @@ export const manifest: ModuleManifest = {
       description: 'FR-CUS-011 / ADR-031: when_missing = a staff pin for a customer without a usable pin applies at once (moving a pin still needs approval); always = every staff pin waits for a manager',
     },
     {
+      key: 'customers.mapPinAutoApplyMaxDistanceM', label: { en: 'Map pin: phone must be within', bn: 'ম্যাপ পিন: ফোন থাকতে হবে' }, help: { en: 'A staff map pin for a customer without a pin applies at once only if the phone was this close to the chosen point. 0 = no limit.', bn: 'পিন নেই এমন গ্রাহকের জন্য স্টাফের ম্যাপ পিন তখনই বসবে যদি ফোন বাছা জায়গার এত কাছে থাকে। ০ = কোনো সীমা নেই।' }, group: 'customers', unit: 'm', min: 0,
+      type: 'int', default: 0, branchOverridable: true,
+      description: '1.96.0 (FR-CUS-027) with customers.staffPinApproval = when_missing: a map pin applies at once only when the phone position is within this many metres of the pick; otherwise it waits for a manager. 0 = no limit (behaviour before 1.96.0). Independently, a map pin applied at once with the phone missing or more than 300 m away raises the inbox item customer.pin_far',
+    },
+    {
       key: 'customers.staffVisibility', label: { en: 'Customers staff can see', bn: 'স্টাফ কোন কাস্টমার দেখবে' }, help: { en: 'Every customer of their branch, or only customers assigned to them.', bn: 'নিজ শাখার সব কাস্টমার, নাকি শুধু নিজের দায়িত্বের কাস্টমার।' }, group: 'customers', optionLabels: { branch: { en: 'Whole branch', bn: 'পুরো শাখা' }, assigned: { en: 'Only assigned', bn: 'শুধু নিজের' } },
       type: 'enum',
       enum: ['branch', 'assigned'],
@@ -67,14 +72,18 @@ export const manifest: ModuleManifest = {
     },
   ],
   events: {
-    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed', 'customer.address_request.created', 'customer.address_request.decided'],
+    emits: ['customer.balance_cleared', 'customer.placed', 'customer.payments_synced', 'customer.location.proposed', 'customer.location.set_far', 'customer.location.approved', 'customer.location.cleared', 'customer.location.decided', 'customer.erp_changed', 'customer.address_request.created', 'customer.address_request.decided'],
     consumes: ['erp.customer.synced', 'erp.reconcile.completed', 'user.updated', 'settings.changed'],
   },
   // Every 10 minutes (owner report 2026-12-12, FR-CUS-026): a missed 00:05 slot no longer leaves yesterday's status
   // all day; a run with nothing left to do is one indexed query.
   jobs: [{ name: 'customers.recompute-derived', schedule: '*/10 * * * *', heavy: true, handler: async (o) => void (await recomputeAllDerived(o?.budgetMs !== undefined ? { budgetMs: o.budgetMs } : {})) }],
   // 1.65.0 (FR-CUS-025): the office decides staff requests to change a customer's second address; the requester is told.
-  inboxTypes: [{ type: 'customer.address_request', severity: 'low', label: { en: 'Second address to approve', bn: 'দ্বিতীয় ঠিকানা অনুমোদন' } }],
+  inboxTypes: [
+    { type: 'customer.address_request', severity: 'low', label: { en: 'Second address to approve', bn: 'দ্বিতীয় ঠিকানা অনুমোদন' } },
+    // 1.96.0 (FR-CUS-027): a map pin applied at once from far away (or with no phone location)
+    { type: 'customer.pin_far', severity: 'medium', label: { en: 'Pin set from far away', bn: 'দূর থেকে পিন বসানো' } },
+  ],
   notificationTypes: [{ type: 'customer.address_request.decided' }],
   syncEntities: [
     { entity: 'customer', load: syncLoad, snapshot: syncSnapshot },

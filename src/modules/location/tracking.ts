@@ -28,6 +28,8 @@ export const stateEventSchema = z
     at: z.string().datetime({ offset: true }),
     kind: z.enum(STATE_KINDS),
     permission: z.enum(['always', 'while_in_use', 'denied']).optional(),
+    // 1.96.0: false = the user allowed only approximate location (Android 12+ / iOS 14+); kept apart from `permission` so old apps stay valid
+    precise: z.boolean().optional(),
     gpsOn: z.boolean().optional(),
     batteryOptimized: z.boolean().optional(),
     reason: z.string().max(200).optional(),
@@ -53,17 +55,17 @@ export async function trackingSettings(branchId: string | null): Promise<Trackin
 }
 
 /** What a gps / permission report means as an explicit mark (a kind alone implies some of it). */
-function markOf(e: StateIn): StateMark & { batteryOptimized: boolean | null } {
+function markOf(e: StateIn): StateMark & { batteryOptimized: boolean | null; precise: boolean | null } {
   const gpsOn = e.gpsOn ?? (e.kind === 'gps_off' ? false : e.kind === 'gps_on' ? true : null);
   const batteryOptimized = e.batteryOptimized ?? (e.kind === 'battery_saver_on' ? true : e.kind === 'battery_saver_off' ? false : null);
-  return { at: new Date(e.at), gpsOn, permission: e.permission ?? null, batteryOptimized };
+  return { at: new Date(e.at), gpsOn, permission: e.permission ?? null, batteryOptimized, precise: e.precise ?? null };
 }
 
 /**
  * Keep the newest reported gps / permission / battery on the live record and the "off since" markers. An older report
  * (sent late) does not overwrite a newer one. When location is available again, a GPS-off incident is closed.
  */
-export async function applyDeviceState(userId: string, branchId: string | null, m: StateMark & { batteryOptimized?: boolean | null }): Promise<void> {
+export async function applyDeviceState(userId: string, branchId: string | null, m: StateMark & { batteryOptimized?: boolean | null; precise?: boolean | null }): Promise<void> {
   const cur = (await LocationLatestModel.findById(userId).lean()) as LooseObject | null;
   if (cur?.deviceStateAt && (cur.deviceStateAt as Date) > m.at) return;
   const markers = nextOffMarkers({ gpsOffSince: (cur?.gpsOffSince as Date | null) ?? null, permissionDeniedSince: (cur?.permissionDeniedSince as Date | null) ?? null }, m);
@@ -71,6 +73,7 @@ export async function applyDeviceState(userId: string, branchId: string | null, 
   if (m.gpsOn !== undefined && m.gpsOn !== null) set.gpsEnabled = m.gpsOn;
   if (m.permission) set.permission = m.permission;
   if (m.batteryOptimized !== undefined && m.batteryOptimized !== null) set.batteryOptimized = m.batteryOptimized;
+  if (m.precise !== undefined && m.precise !== null) set.precise = m.precise;
   await LocationLatestModel.updateOne({ _id: userId }, { $set: set }, { upsert: true });
   if (!markers.gpsOffSince && !markers.permissionDeniedSince) await resolveIncidents(userId, 'gps_on', { kind: 'gps_off' });
 }
@@ -107,7 +110,7 @@ export async function reportStates(user: AuthUser, deviceId: string, events: Sta
   await StateEventModel.insertMany(
     accepted.map((e) => {
       const m = markOf(e);
-      return { userId: user.id, branchId, deviceId, businessDate: businessDate(m.at), at: m.at, kind: e.kind, permission: m.permission ?? null, gpsOn: m.gpsOn ?? null, batteryOptimized: m.batteryOptimized, reason: e.reason ?? null, receivedAt: at };
+      return { userId: user.id, branchId, deviceId, businessDate: businessDate(m.at), at: m.at, kind: e.kind, permission: m.permission ?? null, gpsOn: m.gpsOn ?? null, batteryOptimized: m.batteryOptimized, precise: m.precise, reason: e.reason ?? null, receivedAt: at };
     }),
   );
   const newest = new Date(accepted[accepted.length - 1]!.at);
@@ -116,7 +119,7 @@ export async function reportStates(user: AuthUser, deviceId: string, events: Sta
   });
   for (const e of accepted) {
     const m = markOf(e);
-    if (m.gpsOn !== null || m.permission || m.batteryOptimized !== null) await applyDeviceState(user.id, branchId, m);
+    if (m.gpsOn !== null || m.permission || m.batteryOptimized !== null || m.precise !== null) await applyDeviceState(user.id, branchId, m);
   }
   for (const d of new Set(accepted.filter((e) => e.kind === 'mock_detected').map((e) => businessDate(new Date(e.at))))) await ctx().bus.emit('location.mock_detected', { userId: user.id, branchId, businessDate: d });
   return { accepted: accepted.length, rejected };
@@ -237,6 +240,7 @@ export async function status(user: AuthUser, branchId?: string) {
       lastLocation: point,
       gpsOn: (l?.gpsEnabled ?? null) as boolean | null,
       permission: (l?.permission ?? null) as 'always' | 'while_in_use' | 'denied' | null,
+      precise: (l?.precise ?? null) as boolean | null,
       batteryOptimized: (l?.batteryOptimized ?? l?.bgRestricted ?? null) as boolean | null,
       appVersion: (l?.appVersion ?? null) as string | null,
       deviceStateAt: ((l?.deviceStateAt ?? l?.heartbeatAt ?? null) as Date | null)?.toISOString() ?? null,

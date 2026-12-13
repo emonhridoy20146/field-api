@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pinCheck } from '../../shared/domain/pin-check.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import type { ClientSession } from 'mongoose';
@@ -94,6 +95,9 @@ const HASH_FIELDS = ['customerId', 'erpPlanId', 'amountPoisha', 'method', 'trans
 
 async function views(rows: Lean[]) {
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
+  // 1.96.0: the far-from-pin distance of each branch, for pinCheck
+  const fences = new Map<string, number>();
+  for (const b of new Set(rows.map((r) => r.branchId as string))) fences.set(b, (await getSetting<number>('collections.geofenceM', b)) ?? 300);
   const users = await getUsers([...new Set(rows.flatMap((r) => [r.collectorId as string, r.voided?.by as string | undefined, r.edited?.by as string | undefined].filter((x): x is string => !!x)))]);
   const nameOf = (id: string) => {
     const p = users.get(id);
@@ -120,6 +124,8 @@ async function views(rows: Lean[]) {
       resolution: c.resolution ? { action: c.resolution.action, by: c.resolution.by, at: (c.resolution.at as Date).toISOString(), reason: c.resolution.reason } : null,
       flags: c.flags ?? [],
       distanceToPinM: c.geo?.distanceToPinM ?? null,
+      // 1.96.0: near / far / uncertain / no_pin / no_location, accuracy taken into account
+      pinCheck: pinCheck(!!c.geo?.point, c.geo?.distanceToPinM, c.geo?.accuracyM, fences.get(c.branchId) ?? 300),
       ...(c.erp?.reversed ? { erpReversed: true, erpReversedAt: (c.erp.reversedAt as string | undefined) ?? null } : {}),
       // 1.82.0: the one answer to "does this count as money" (cash in hand and every total use the same rule).
       counted: notCountedReason(c) === null,

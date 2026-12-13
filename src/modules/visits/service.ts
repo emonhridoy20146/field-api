@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pinCheck } from '../../shared/domain/pin-check.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isDuplicateKey, isOid, type LeanDoc } from '../../core/db/index.js';
@@ -66,7 +67,7 @@ function pinOf(v: Lean, current: LatLng | null | undefined): LatLng | null {
   return typeof p?.lat === 'number' && typeof p.lng === 'number' ? { lat: p.lat, lng: p.lng } : (current ?? null);
 }
 
-function view(v: Lean, customerPin: LatLng | null = null) {
+function view(v: Lean, customerPin: LatLng | null = null, geofenceM = 300) {
   return {
     id: v._id.toHexString(),
     clientId: v.clientId,
@@ -83,18 +84,28 @@ function view(v: Lean, customerPin: LatLng | null = null) {
     note: (v.note as string | null | undefined) ?? null,
     source: v.source,
     distanceToPinM: v.geo?.distanceToPinM ?? null,
+    // 1.96.0: near / far / uncertain / no_pin / no_location, accuracy taken into account
+    pinCheck: pinCheck(!!v.geo?.point, v.geo?.distanceToPinM, v.geo?.accuracyM, geofenceM),
     flags: v.flags ?? [],
     coWork: v.coWork?.sessionId ? { sessionId: v.coWork.sessionId as string, participantIds: (v.coWork.participantIds ?? []) as string[] } : null,
   };
+}
+
+/** The far-from-pin distance of each branch (the same setting the flag uses). */
+async function geofences(rows: Lean[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const b of new Set(rows.map((r) => r.branchId as string))) out.set(b, (await getSetting<number>('collections.geofenceM', b)) ?? 300);
+  return out;
 }
 
 /** The visit with the display name of who recorded it (`userName`, contract 1.31.0). */
 async function namedAll(rows: Lean[]) {
   const users = await getUsers(rows.map((r) => r.userId));
   const refs = await getCustomerRefs(rows.filter((r) => !r.geo?.pin).map((r) => r.customerId));
+  const fences = await geofences(rows);
   return rows.map((v) => {
     const u = users.get(v.userId);
-    return { ...view(v, pinOf(v, refs.get(v.customerId)?.location)), userName: u ? u.name.en || u.name.bn : '' };
+    return { ...view(v, pinOf(v, refs.get(v.customerId)?.location), fences.get(v.branchId)), userName: u ? u.name.en || u.name.bn : '' };
   });
 }
 const named = async (v: Lean) => (await namedAll([v]))[0]!;
@@ -217,6 +228,7 @@ function dhakaHhmm(at: Date): string {
 async function withRefs(rows: Lean[]) {
   const refs = await getCustomerRefs(rows.map((r) => r.customerId));
   const users = await getUsers(rows.flatMap((r) => [r.userId, ...((r.coWork?.participantIds ?? []) as string[])]));
+  const fences = await geofences(rows);
   const nameOf = (id: string) => {
     const p = users.get(id);
     return p ? p.name.en || p.name.bn : '';
@@ -225,7 +237,7 @@ async function withRefs(rows: Lean[]) {
     const ref = refs.get(v.customerId);
     const u = users.get(v.userId);
     // 1.45.0: the Dhaka day and time of the check-in, so tables need not convert.
-    const base = { ...view(v, pinOf(v, ref?.location)), userName: u ? u.name.en || u.name.bn : '', businessDate: businessDate(v.checkInAt as Date), checkInLocalTime: dhakaHhmm(v.checkInAt as Date) };
+    const base = { ...view(v, pinOf(v, ref?.location), fences.get(v.branchId)), userName: u ? u.name.en || u.name.bn : '', businessDate: businessDate(v.checkInAt as Date), checkInLocalTime: dhakaHhmm(v.checkInAt as Date) };
     return { ...base, coWork: base.coWork ? { ...base.coWork, participants: base.coWork.participantIds.map((id) => ({ id, name: nameOf(id) })) } : null, customer: { id: v.customerId, name: ref?.name ?? { bn: '', en: '' }, code: ref?.code ?? '' }, user: { id: v.userId, name: u ? u.name.en || u.name.bn : '' } };
   });
 }
@@ -325,7 +337,7 @@ export async function monthVisits(
 
 export async function lastVisitOf(customerId: string) {
   const v = (await VisitModel.findOne({ customerId }).sort({ checkInAt: -1 }).lean()) as Lean | null;
-  return v ? view(v, pinOf(v, null)) : null;
+  return v ? view(v, pinOf(v, null), (await geofences([v])).get(v.branchId)) : null;
 }
 
 export async function timelineItems(customerId: string, before: Date | null, limit: number): Promise<TimelineItem[]> {

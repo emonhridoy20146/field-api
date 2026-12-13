@@ -41,6 +41,7 @@ const latestSchema = new Schema(
     heartbeatAt: { type: Date, default: null },
     gpsEnabled: { type: Boolean, default: null },
     permission: { type: String, default: null },
+    precise: { type: Boolean, default: null }, // 1.96.0: false = approximate location only
     bgRestricted: { type: Boolean, default: null },
     appVersion: { type: String, default: null },
     trackingProvider: { type: String, default: null },
@@ -125,6 +126,7 @@ const stateEventSchema = new Schema(
     at: { type: Date, required: true },
     kind: { type: String, required: true },
     permission: { type: String, default: null },
+    precise: { type: Boolean, default: null },
     gpsOn: { type: Boolean, default: null },
     batteryOptimized: { type: Boolean, default: null },
     reason: { type: String, default: null },

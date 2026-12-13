@@ -1,11 +1,16 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.95.0
+  version: 1.96.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.96.0 (additive; FR-VIS-008, FR-CUS-027, FR-LOC-019, ADR-086): `pinCheck` (near | far | uncertain | no_pin |
+    no_location, accuracy-aware) on visits and collections; fake-GPS points no longer count in the day summary or stops;
+    a staff map pin applied from > 300 m away (or with no phone location) raises inbox item `customer.pin_far`, and
+    setting `customers.mapPinAutoApplyMaxDistanceM` (default 0 = no limit) can make such pins wait; `LocationStateEvent`
+    and `TrackingStatusRow` add `precise`; POST /location/points rejected items may carry `retry: true`.
     1.81.0 (additive; FR-VIS-007, owner request 2026-12-09): visits say where the staff member was. `Visit` adds
     `customerPin` (the pin `distanceToPinM` was measured to), `geo.fixAt`, and `geoUnavailableReason` on responses when geo
     is null. New `VisitGeoUnavailableReason` adds `off_duty`: a point taken outside duty hours is never stored (the visit is
@@ -1003,6 +1008,10 @@ paths:
         pin: the answer is `status: approved, direct: true`, it is stored and audited like `POST /customers/{id}/location`
         (`customer.location.set`, decided by the caller) and no inbox item is raised. A map pin with a mock `deviceGeo` stays a pending
         proposal (flagged `deviceMock`) even then; a mock `gps` fix is refused as before. Field staff behave as before.
+        1.96.0 (FR-CUS-027): a map pin applied at once under `when_missing` with `deviceGeo` missing or more than 300 m from
+        `geo` still applies, and raises inbox item `customer.pin_far` for the branch. Branch setting
+        `customers.mapPinAutoApplyMaxDistanceM` (default 0 = no limit): above 0, a map pin whose `deviceGeo` is missing or
+        further than that stays `pending`.
       parameters: [ { $ref: '#/components/parameters/Id' } ]
       requestBody:
         required: true
@@ -2914,6 +2923,10 @@ paths:
         `deviceId` must be the token's device; the user must still be active, the session live and the device approved,
         else 401 UNAUTHENTICATED (`details.reason`: TRACKING_TOKEN_INVALID or TRACKING_TOKEN_EXPIRED; do not refresh,
         keep the points buffered until the app issues a new token). Duty-hours rules are unchanged (OFF_DUTY per point).
+        1.96.0: an OFF_DUTY point of a day with no work-in on the server yet carries `retry: true` (send it again after the
+        attendance sync). More than 500 points, or a body that is not valid, is 400 VALIDATION_FAILED for the whole upload
+        and nothing is stored: split the buffer into batches of at most 500 (`details.fields[].path` names the bad field,
+        e.g. `points` or `points.12.lat`).
       security:
         - bearerAuth: []
         - trackingToken: []
@@ -2933,7 +2946,8 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { type: object, properties: { accepted: { type: integer }, rejected: { type: array, items: { type: object, properties: { index: { type: integer }, reason: { type: string, enum: [LOW_ACCURACY, IMPOSSIBLE_SPEED, FUTURE_TIME, DUPLICATE, OFF_DUTY] } } } }, nextSampling: { $ref: '#/components/schemas/SamplingConfig' }, states: { allOf: [ { $ref: '#/components/schemas/LocationStateResult' } ], description: 'Added in 1.58.0. Only when the request had `states`' } } }
+              schema: { type: object, properties: { accepted: { type: integer }, rejected: { type: array, items: { type: object, properties: { index: { type: integer }, reason: { type: string, enum: [LOW_ACCURACY, IMPOSSIBLE_SPEED, FUTURE_TIME, DUPLICATE, OFF_DUTY] }, retry: { type: boolean, description: 'Added in 1.96.0: present (true) only on an OFF_DUTY point of today or yesterday when that day has no work-in on the server yet. Keep the point and send it again after the attendance sync; every other refusal is final.' } } } }, nextSampling: { $ref: '#/components/schemas/SamplingConfig' }, states: { allOf: [ { $ref: '#/components/schemas/LocationStateResult' } ], description: 'Added in 1.58.0. Only when the request had `states`' } } }
+        '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /location/heartbeat:
@@ -9563,6 +9577,7 @@ components:
             previousAmountPoisha: { type: integer }
         flags: { type: array, items: { type: string, enum: [far_from_pin, mock_location, clock_skew, late_sync, duplicate_txn_ref, not_in_scope_at_record_time, no_location] } }
         distanceToPinM: { type: [integer, 'null'] }
+        pinCheck: { type: string, enum: [no_location, no_pin, near, far, uncertain], description: '1.96.0: the one answer to "recorded at the customer''s pin?": no_location (no point), no_pin (the customer had no pin), near (within the far-from-pin distance AND the fix accurate enough), far (even distance minus accuracy is outside), uncertain (the fix is too rough). Use it instead of reading a missing far_from_pin flag as near.' }
         counted: { type: boolean, description: 'Added in 1.82.0. THE rule for "this collection counts as money": false when it was withdrawn, voided, refunded, or the payment was removed in the ERP after posting (`erpReversed`). Cash in hand, deposits due, `totals` of GET /collections, dashboard, reports, boards and targets all count exactly the collections with `counted: true`. Clients must use this field, not a list of statuses.' }
         notCountedReason: { type: [string, 'null'], enum: [withdrawn, voided, refunded, reversed_in_erp, null], description: 'Added in 1.82.0. Why `counted` is false (null when it counts): `withdrawn` (the collector deleted it before deposit), `voided` (the office voided it, or resolved a conflict as void), `refunded` (conflict resolved as refund), `reversed_in_erp` (the office removed the payment in the ERP after it was posted; `status` stays `posted` / `resolved_posted`). The record is never removed.' }
         erpReversed: { type: boolean, description: 'Documented in 1.82.0 (sent since 1.0). Present and true when the ERP no longer has the payment (removed by the office after posting).' }
@@ -9713,7 +9728,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/VisitCreate'
         - type: object
-          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, distanceToPinM: { type: [integer, 'null'], description: 'Metres from the customer pin to the visit point, worked out when the visit was received; null when either is missing' }, customerPin: { oneOf: [ { $ref: '#/components/schemas/LatLngPoint' }, { type: 'null' } ], description: 'Added in 1.81.0 (FR-VIS-007). The customer pin distanceToPinM was measured to (visits received before 1.81.0: the current pin); null when the customer has no pin. Draw it with the visit point' }, flags: { type: array, items: { type: string }, description: 'e.g. far_from_pin, mock_location, no_location, not_in_scope_at_record_time, cowork_invalid; `off_duty` (1.81.0): the point was taken outside duty hours and dropped (geo null, geoUnavailableReason off_duty)' }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
+          properties: { id: { type: string }, userId: { type: string }, userName: { type: string, description: 'Display name of userId, so any staff of the branch can say who visited (1.31.0, FR-ACT-002)' }, checkOutAt: { type: [string, 'null'] }, pinCheck: { type: string, enum: [no_location, no_pin, near, far, uncertain], description: '1.96.0: the one answer to "recorded at the customer''s pin?": no_location (no point), no_pin (the customer had no pin), near (within the far-from-pin distance AND the fix accurate enough), far (even distance minus accuracy is outside), uncertain (the fix is too rough). Use it instead of reading a missing far_from_pin flag as near.' }, distanceToPinM: { type: [integer, 'null'], description: 'Metres from the customer pin to the visit point, worked out when the visit was received; null when either is missing' }, customerPin: { oneOf: [ { $ref: '#/components/schemas/LatLngPoint' }, { type: 'null' } ], description: 'Added in 1.81.0 (FR-VIS-007). The customer pin distanceToPinM was measured to (visits received before 1.81.0: the current pin); null when the customer has no pin. Draw it with the visit point' }, flags: { type: array, items: { type: string }, description: 'e.g. far_from_pin, mock_location, no_location, not_in_scope_at_record_time, cowork_invalid; `off_duty` (1.81.0): the point was taken outside duty hours and dropped (geo null, geoUnavailableReason off_duty)' }, coWork: { oneOf: [ { $ref: '#/components/schemas/VisitCoWork' }, { type: 'null' } ], description: 'null for a single visit (1.9.0)' } }
     VisitCoWork:
       type: object
       description: 'Who else took part in a co-work visit: the session members accepted at checkInAt, without the recorder (1.9.0)'
@@ -10501,6 +10516,7 @@ components:
         at: { type: string, format: date-time, description: 'When the phone saw it' }
         kind: { $ref: '#/components/schemas/LocationStateKind' }
         permission: { type: string, enum: [always, while_in_use, denied], description: 'Location permission now (send with permission_changed)' }
+        precise: { type: boolean, description: 'Added in 1.96.0: false when the user allowed only approximate location (Android 12+ "approximate", iOS 14+ precise location off). Send it with permission_changed next to `permission`; older apps leave it out.' }
         gpsOn: { type: boolean, description: 'Location services on now' }
         batteryOptimized: { type: boolean, description: 'Battery optimisation / background restriction on for the app now' }
         reason: { type: string, maxLength: 200, description: 'Free text from the app, e.g. why the service stopped' }
@@ -10539,6 +10555,7 @@ components:
         lastLocation: { oneOf: [ { type: object, required: [lat, lng, accuracyM, recordedAt], properties: { lat: { type: number }, lng: { type: number }, accuracyM: { type: [number, 'null'] }, recordedAt: { type: string, format: date-time } } }, { type: 'null' } ] }
         gpsOn: { type: [boolean, 'null'] }
         permission: { type: [string, 'null'], enum: [always, while_in_use, denied, null] }
+        precise: { type: [boolean, 'null'], description: 'Added in 1.96.0: false = the phone reports only approximate location (points are coarse; pins and distances are unreliable); null = never reported' }
         batteryOptimized: { type: [boolean, 'null'] }
         appVersion: { type: [string, 'null'] }
         deviceStateAt: { type: [string, 'null'], format: date-time, description: 'When gps / permission / battery were last reported' }
