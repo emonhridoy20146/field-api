@@ -21,6 +21,8 @@ export const manifest: ModuleManifest = {
     ]),
     // Shared rate-limit counters: a counter is useless an hour after its window ended.
     indexMigration('20261212-0002-rate-limits-ttl', [{ collection: 'rate_limits', key: { resetAt: 1 }, options: { expireAfterSeconds: 3600 } }]),
+    // 1.97.0 (ADR-088): reverse-geocode answers expire after 30 days (the code also ignores older ones, so it works before this runs).
+    indexMigration('20261213-0001-geocode-cache-ttl', [{ collection: 'geocode_cache', key: { createdAt: 1 }, options: { expireAfterSeconds: 30 * 86_400 } }]),
   ],
   init() {
     ctx().ports.minAppVersion = () => getSetting<string>('app.minVersion');
