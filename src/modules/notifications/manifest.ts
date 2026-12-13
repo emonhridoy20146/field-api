@@ -32,7 +32,8 @@ export const manifest: ModuleManifest = {
   notificationTypes: [{ type: 'announcement' }, { type: 'tag.review' }, { type: 'location.proposal.decided' }, { type: 'leave.requested' }],
   syncEntities: [
     { entity: 'notification', load: loader(s.get) },
-    { entity: 'broadcast', load: loader(s.getBroadcastFor) },
+    // 1.93.0: senders in scope load them too, and a fresh phone gets the last 60 days
+    { entity: 'broadcast', load: loader(s.getBroadcastFor), snapshot: async (user, cursor, limit) => s.broadcastSnapshot(user, cursor, limit) },
   ],
   syncMutations,
   migrations: [

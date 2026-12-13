@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — read one broadcast; broadcasts in the phone bootstrap (contract 1.93.0, FR-NOT-005, owner report)
+- `GET /broadcasts/{id}`: same scope as `GET /broadcasts`. Holders of notification.broadcast (office roles) read those in their scope, all for users who see every branch, without becoming recipients, so no acknowledgement is counted for them; everyone else reads those sent to them; else 404.
+- Sync entity `broadcast`: the loader follows the same rule (senders in scope too), and a fresh phone receives the last 60 days in its bootstrap (there was no snapshot, so a new phone had no notices). Default recipients are unchanged (field staff unless the sender picks other roles).
+- Test: `test/integration/broadcast-read.test.ts`.
 ### Added — stuck items `GET /reports/stuck-items` (contract 1.91.0, D4, FR-REP-014)
 - report.view, read-only, scoped. Oldest first, with `counts` per kind over the whole filter and a cursor. Kinds: `collection_posting_stuck` (15+ min), `collection_failed`, `collection_conflict`, `cash_not_deposited` (per collector, new setting `reports.cashNotDepositedDays`, default 2), `deposit_has_not_counted` (OD-41), `outbox_failed` (per type, no branch: only for users who see every branch, never microfinance types), `device_sync_stale` (unsent changes, no sync for 24+ h), `selfie_upload_stuck`, `handover_not_applied`. Summaries carry names, receipt numbers and amounts, never phone numbers or photo links.
 - New read functions: collections `stuckCollections`, `cashNotDepositedByCollector`, `depositsWithNotCounted`; sync `staleDevices` (the sync index now exports it); attendance `stuckSelfies`; handovers `handoversNotApplied`; core outbox `failedOutboxByType`. Reports depends on sync and handovers. No migration. Test: `test/integration/stuck-items.test.ts`.

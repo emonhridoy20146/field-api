@@ -11,6 +11,7 @@ import { ROLES, canSeeBranch, hasAllBranches, type AuthUser, type Role } from '.
 import * as audit from '../audit/index.js';
 import { getSetting } from '../settings/index.js';
 import { getUsers, listByRole } from '../users/index.js';
+import { can } from '../rbac/index.js';
 import { dropPushToken, pushTokensFor } from '../devices/index.js';
 import { shouldPush, type QuietHours } from './domain/quiet-hours.js';
 import { BroadcastModel, NotificationModel } from './models/notification.model.js';
@@ -276,19 +277,46 @@ async function sentBefore(actor: AuthUser, clientId: string) {
 }
 
 /** Senders see what they can manage; everyone else sees broadcasts addressed to them. */
+/** Who may read which broadcast: senders (notification.broadcast) those in their scope, everyone else those sent to them. */
+function broadcastScope(user: AuthUser, canSend: boolean): Record<string, unknown> {
+  return canSend ? (hasAllBranches(user) ? {} : { $or: [{ createdBy: user.id }, { branchIds: { $in: user.branchIds } }, { recipientIds: user.id }] }) : { recipientIds: user.id };
+}
+
 export async function listBroadcasts(user: AuthUser, canSend: boolean, q: { limit: number; cursor?: string | undefined }) {
   const cur = decodeCursor<{ id: string }>(q.cursor);
-  const scope = canSend ? (hasAllBranches(user) ? {} : { $or: [{ createdBy: user.id }, { branchIds: { $in: user.branchIds } }, { recipientIds: user.id }] }) : { recipientIds: user.id };
+  const scope = broadcastScope(user, canSend);
   const rows = (await BroadcastModel.find({ ...scope, ...(cur ? { _id: { $lt: cur.id } } : {}) }).sort({ _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
   const items = rows.slice(0, q.limit);
   const names = await getUsers(items.map((b) => b.createdBy));
   return { items: items.map((b) => broadcastView(b, user, names)), nextCursor: rows.length > q.limit ? encodeCursor({ id: items[items.length - 1]!._id.toHexString() }) : null };
 }
 
+/**
+ * One broadcast, same scope as the list (1.93.0): a sender (notification.broadcast) reads those in their scope without
+ * being a recipient (no ack is counted for them); everyone else only those sent to them. Else 404.
+ */
 export async function getBroadcastFor(user: AuthUser, id: string) {
-  const b = isOid(id) ? ((await BroadcastModel.findOne({ _id: id, recipientIds: user.id }).lean()) as Lean | null) : null;
+  const canSend = await can(user, 'notification.broadcast');
+  const b = isOid(id) ? ((await BroadcastModel.findOne({ _id: id, ...broadcastScope(user, canSend) }).lean()) as Lean | null) : null;
   if (!b) throw notFound('broadcast');
   return broadcastView(b, user, await getUsers([b.createdBy]));
+}
+
+/** Days of broadcasts a fresh phone receives (1.93.0). */
+export const BROADCAST_SNAPSHOT_DAYS = 60;
+
+/** Sync bootstrap (1.93.0): the last 60 days of broadcasts the user may read, newest first, paged by id. */
+export async function broadcastSnapshot(user: AuthUser, cursor: string | null, limit: number) {
+  const canSend = await can(user, 'notification.broadcast');
+  const c = decodeCursor<{ id: string }>(cursor ?? undefined);
+  const since = new Date(now().getTime() - BROADCAST_SNAPSHOT_DAYS * 86_400_000);
+  const rows = (await BroadcastModel.find({ ...broadcastScope(user, canSend), createdAt: { $gte: since }, ...(c ? { _id: { $lt: c.id } } : {}) })
+    .sort({ _id: -1 })
+    .limit(limit + 1)
+    .lean()) as Lean[];
+  const items = rows.slice(0, limit);
+  const names = await getUsers(items.map((b) => b.createdBy));
+  return { items: items.map((b) => broadcastView(b, user, names)), nextCursor: rows.length > limit ? encodeCursor({ id: items[items.length - 1]!._id.toHexString() }) : null };
 }
 
 /**

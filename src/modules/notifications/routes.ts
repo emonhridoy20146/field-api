@@ -31,6 +31,8 @@ export const notificationRoutes = defineRoutes((r) => {
     reply.code(201);
     return s.createBroadcast(requireUser(req), parse(s.broadcastSchema, req.body), requestMeta(req));
   });
+  // 1.93.0: one broadcast, same scope as the list
+  r.get('/broadcasts/:id', { access: 'self' }, async (req) => s.getBroadcastFor(requireUser(req), idOf(req)));
   r.get('/broadcasts/:id/recipients', { access: perm('notification.broadcast') }, async (req) => s.recipients(requireUser(req), idOf(req)));
   r.post('/broadcasts/:id/ack', { access: 'self' }, async (req, reply) => {
     await s.ack(requireUser(req), idOf(req));
