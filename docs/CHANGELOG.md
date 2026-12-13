@@ -3,6 +3,11 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — push through the outbox; broadcast `clientId` (contract 1.87.0, C4, FR-NOT-001/005)
+- A push that no device of the user could take (FCM unreachable after its own short retries) was lost: it was logged and the notification marked pushed. The push senders now report the tokens they could not reach; those notifications go to the outbox type `notifications.push` and are tried again with the outbox back-off, for up to 2 hours and never in quiet hours (non-critical types). A device that took it is not sent it again.
+- A list of more than 25 recipients (a broadcast) is stored and fed to sync at once as before, but pushed from the outbox (at most 100 per item) instead of inside the request, which could take most of the function's time with hundreds of sends and be cut off. Those pushes can arrive a few minutes later (next cron run).
+- `POST /broadcasts` takes an optional `clientId` (8–64 chars). The same sender sending it again gets the broadcast already made (201, same body); nobody is notified twice. **Migration `notifications/20261213-0001-broadcast-client-id`** (run `pnpm db:migrate`): unique partial index `{ createdBy, clientId }`. Before it runs a repeat is still found; only two sent in the same instant could both be made.
+- Test: `test/integration/push-outbox.test.ts`.
 ### Performance — the cash in hand reads only what is not handed in yet (C1, FR-CASH-001/007)
 - Every cash screen (`/cash/me`, the branch cash list, each deposit, each cash collection's answer) read the person's whole cash history with customer names, and the branch list summed every collection ever of every staff member. Now only the cash no deposit took yet is read; what the deposits from before 1.35.0 took is one sum; the day's figures read only that day. Same numbers as before (the cash tests are unchanged and pass).
 - **Migration `collections/20261213-0001-cash-in-hand-index`** (run `pnpm db:migrate`): index `{ collectorId, 'deposit.id', method, recordedAt }` on `collections`. Without it everything works, only slower. Test: `test/integration/cash-position-reads.test.ts`.

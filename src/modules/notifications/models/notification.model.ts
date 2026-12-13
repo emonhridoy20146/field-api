@@ -30,6 +30,8 @@ const broadcastSchema = new Schema(
     ackedBy: { type: [String], default: [] },
     // When each recipient tapped "read" (1.12.0); `ackedBy` stays the fast membership list.
     acks: { type: [{ userId: String, at: Date, _id: false }], default: [] },
+    // 1.87.0 (C4): the sender's id for it, when given; the same id again is the same broadcast
+    clientId: { type: String, default: undefined },
   },
   { collection: 'broadcasts', versionKey: false },
 );

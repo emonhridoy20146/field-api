@@ -21,8 +21,11 @@ export interface PushMessage {
  * default sender only logs, and tests install a recording sender.
  */
 export interface PushSender {
-  /** Returns the tokens the provider reported as permanently invalid. */
-  send(tokens: string[], message: PushMessage): Promise<{ invalidTokens: string[] }>;
+  /**
+   * Returns the tokens the provider reported as permanently invalid and (C4) those it could not reach this time, after
+   * its own short retries; the caller sends those again later through the outbox. Absent means none failed.
+   */
+  send(tokens: string[], message: PushMessage): Promise<{ invalidTokens: string[]; failedTokens?: string[] }>;
 }
 
 /** Logs type and token count only — never tokens or message text (may contain customer names). */
@@ -36,9 +39,12 @@ export class LogPushSender implements PushSender {
 export class MemoryPushSender implements PushSender {
   sent: { tokens: string[]; message: PushMessage }[] = [];
   invalid = new Set<string>();
+  /** Tokens the provider cannot reach right now (tests of the retry through the outbox). */
+  unreachable = new Set<string>();
   async send(tokens: string[], message: PushMessage) {
-    this.sent.push({ tokens, message });
-    return { invalidTokens: tokens.filter((t) => this.invalid.has(t)) };
+    const failedTokens = tokens.filter((t) => this.unreachable.has(t));
+    this.sent.push({ tokens: tokens.filter((t) => !this.unreachable.has(t)), message });
+    return { invalidTokens: tokens.filter((t) => this.invalid.has(t)), failedTokens };
   }
 }
 

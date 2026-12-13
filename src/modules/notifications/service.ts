@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
-import { isOid, type LeanDoc } from '../../core/db/index.js';
+import { isDuplicateKey, isOid, type LeanDoc } from '../../core/db/index.js';
 import { recordChanges } from '../../core/changefeed/index.js';
 import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import type { RequestMeta } from '../../core/http/router.js';
@@ -15,6 +15,7 @@ import { dropPushToken, pushTokensFor } from '../devices/index.js';
 import { shouldPush, type QuietHours } from './domain/quiet-hours.js';
 import { BroadcastModel, NotificationModel } from './models/notification.model.js';
 import { pushSender } from './push.js';
+import { enqueue, type OutboxResult } from '../../core/events/outbox.js';
 
 type Lean = LeanDoc;
 const now = () => ctx().clock.now();
@@ -44,9 +45,52 @@ export interface NotifyInput {
   data?: Record<string, string>;
 }
 
+/** C4: at most this many recipients are pushed inside the request; a larger list (a broadcast) goes through the outbox. */
+export const INLINE_PUSH_MAX = 25;
+/** C4: one outbox item pushes at most this many stored notifications. */
+const PUSH_JOB_SIZE = 100;
+/** C4: a push not delivered by then is dropped (the item is in the app's list anyway). */
+const PUSH_MAX_AGE_MS = 2 * 3600_000;
+export const OUTBOX_PUSH = 'notifications.push';
+
+type Stored = { _id: { toHexString(): string }; userId: string; type: string; title: I18n; body: I18n; data?: Record<string, string> };
+
+/**
+ * Push stored notifications that share one message (C4). Each device gets its user's language. A notification counts
+ * as pushed when at least one of its user's devices took it; answers the ids of those none of whose devices could be
+ * reached (the caller sends them again later). Users without a device are not pushed and not retried.
+ */
+async function pushStored(docs: Stored[]): Promise<string[]> {
+  const first = docs[0];
+  if (!first) return [];
+  const userIds = [...new Set(docs.map((d) => d.userId))];
+  const tokens = await pushTokensFor(userIds);
+  if (!tokens.length) return [];
+  const users = await getUsers(userIds);
+  const failed = new Set<string>();
+  for (const lang of ['bn', 'en'] as const) {
+    const batch = tokens.filter((t) => (users.get(t.userId)?.locale ?? 'bn') === lang).map((t) => t.token);
+    if (!batch.length) continue;
+    const res = await pushSender().send(batch, { type: first.type, title: first.title[lang], body: first.body[lang], data: first.data ?? {} });
+    for (const bad of res.invalidTokens) await dropPushToken(bad);
+    for (const f of res.failedTokens ?? []) failed.add(f);
+  }
+  const reached = new Set(tokens.filter((t) => !failed.has(t.token)).map((t) => t.userId));
+  const withDevice = new Set(tokens.map((t) => t.userId));
+  const done = docs.filter((d) => reached.has(d.userId));
+  if (done.length) await NotificationModel.updateMany({ _id: { $in: done.map((d) => d._id) } }, { $set: { pushed: true } });
+  return docs.filter((d) => withDevice.has(d.userId) && !reached.has(d.userId)).map((d) => d._id.toHexString());
+}
+
+async function enqueuePush(ids: string[]): Promise<void> {
+  for (let i = 0; i < ids.length; i += PUSH_JOB_SIZE) await enqueue(OUTBOX_PUSH, { ids: ids.slice(i, i + PUSH_JOB_SIZE) });
+}
+
 /**
  * Store one notification per recipient (FR-NOT-003), feed it to mobile sync, then push (FR-NOT-001).
  * Inside quiet hours only critical types are pushed; the stored item is still there in the morning.
+ * C4: a short list is pushed now; a long one (a broadcast), and any push that could not be delivered, goes through the
+ * outbox, so a request is never held up by hundreds of sends and a failed push is tried again instead of lost.
  */
 export async function notify(input: NotifyInput): Promise<number> {
   const userIds = [...new Set(input.userIds.filter(Boolean))];
@@ -57,24 +101,31 @@ export async function notify(input: NotifyInput): Promise<number> {
 
   const quiet = (await getSetting<QuietHours>('notifications.quietHours')) ?? { start: '21:00', end: '08:00' };
   if (!shouldPush(dhakaMinuteOfDay(at), quiet, isCritical(input.type))) return userIds.length;
+  const ids = docs.map((d) => d._id.toHexString());
   try {
-    const tokens = await pushTokensFor(userIds);
-    if (tokens.length) {
-      const users = await getUsers(userIds);
-      // One send per language so each device gets its user's language.
-      for (const lang of ['bn', 'en'] as const) {
-        const batch = tokens.filter((t) => (users.get(t.userId)?.locale ?? 'bn') === lang).map((t) => t.token);
-        if (!batch.length) continue;
-        const res = await pushSender().send(batch, { type: input.type, title: input.title[lang], body: input.body[lang], data: input.data ?? {} });
-        for (const bad of res.invalidTokens) await dropPushToken(bad);
-      }
-      await NotificationModel.updateMany({ _id: { $in: docs.map((d) => d._id) } }, { $set: { pushed: true } });
+    if (docs.length > INLINE_PUSH_MAX) await enqueuePush(ids);
+    else {
+      const retry = await pushStored(docs.map((d) => d.toObject() as unknown as Stored));
+      if (retry.length) await enqueuePush(retry);
     }
   } catch (err) {
-    // Push is best effort: the notification is stored and reaches the app through sync.
+    // The notification is stored and reaches the app through sync; the push is tried again from the outbox.
     ctx().logger.warn({ err, type: input.type }, 'push failed');
+    await enqueuePush(ids).catch((e: unknown) => ctx().logger.warn({ err: e, type: input.type }, 'push retry not queued'));
   }
   return userIds.length;
+}
+
+/** C4 outbox handler: push what is not pushed yet; nothing to do once it is too old or quiet hours began. */
+export async function handlePushJob(payload: Record<string, unknown>): Promise<OutboxResult> {
+  const ids = (Array.isArray(payload.ids) ? payload.ids : []).filter((x): x is string => typeof x === 'string' && isOid(x));
+  const at = now();
+  const docs = (await NotificationModel.find({ _id: { $in: ids }, pushed: { $ne: true }, createdAt: { $gte: new Date(at.getTime() - PUSH_MAX_AGE_MS) } }).lean()) as unknown as Stored[];
+  if (!docs.length) return { status: 'done' };
+  const quiet = (await getSetting<QuietHours>('notifications.quietHours')) ?? { start: '21:00', end: '08:00' };
+  if (!shouldPush(dhakaMinuteOfDay(at), quiet, isCritical(docs[0]!.type))) return { status: 'done' };
+  const left = await pushStored(docs);
+  return left.length ? { status: 'retry', error: `${left.length} not reached` } : { status: 'done' };
 }
 
 // ---------------- sync nudge (1.56.0, FR-ERP-010, ADR-074) ----------------
@@ -162,6 +213,8 @@ export const broadcastSchema = z.object({
   title: i18n,
   body: i18n.extend({ bn: z.string().trim().min(1).max(2000), en: z.string().trim().max(2000).default('') }),
   requireAck: z.boolean().default(false),
+  // 1.87.0 (C4): the sender's id for this broadcast; sent again (a retry after a lost answer) it is the same broadcast
+  clientId: z.string().trim().min(8).max(64).optional(),
 });
 
 const text = (t: { bn: string; en: string }): I18n => ({ bn: t.bn, en: t.en || t.bn });
@@ -190,6 +243,8 @@ function ackedAtOf(b: Lean, userId: string): { ackedAt?: string } {
 }
 
 export async function createBroadcast(actor: AuthUser, input: z.infer<typeof broadcastSchema>, meta: RequestMeta) {
+  const again = input.clientId ? await sentBefore(actor, input.clientId) : null;
+  if (again) return again;
   // Target branches: asked ones must be visible; default is everything the sender can see.
   const asked = input.branchIds?.length ? input.branchIds : null;
   if (asked && !asked.every((b) => canSeeBranch(actor, b))) throw notFound('branch');
@@ -199,12 +254,25 @@ export async function createBroadcast(actor: AuthUser, input: z.infer<typeof bro
   if (!recipients.length) throw new AppError('BUSINESS_RULE', { rule: 'NO_RECIPIENTS' });
   const title = text(input.title);
   const body = text(input.body);
-  const b = await BroadcastModel.create({ title, body, branchIds: branchIds ?? [], roles, requireAck: input.requireAck, createdBy: actor.id, createdAt: now(), recipientIds: recipients });
+  let b;
+  try {
+    b = await BroadcastModel.create({ title, body, branchIds: branchIds ?? [], roles, requireAck: input.requireAck, createdBy: actor.id, createdAt: now(), recipientIds: recipients, ...(input.clientId ? { clientId: input.clientId } : {}) });
+  } catch (e) {
+    // the same broadcast sent twice at once (unique index, once its migration ran): the first one stands
+    const raced = isDuplicateKey(e) && input.clientId ? await sentBefore(actor, input.clientId) : null;
+    if (raced) return raced;
+    throw e;
+  }
   const id = b._id.toHexString();
   await audit.record({ actor, action: 'broadcast.sent', entity: 'broadcast', entityId: id, after: { recipients: recipients.length, roles, requireAck: input.requireAck }, meta });
   await recordChanges(recipients.map((userId) => ({ entity: 'broadcast', entityId: id, userIds: [userId] })));
   await notify({ userIds: recipients, type: 'announcement', title, body, data: { broadcastId: id, requireAck: String(input.requireAck) } });
   return broadcastView(b.toObject() as Lean, actor, await getUsers([actor.id]));
+}
+
+async function sentBefore(actor: AuthUser, clientId: string) {
+  const b = (await BroadcastModel.findOne({ createdBy: actor.id, clientId }).lean()) as Lean | null;
+  return b ? broadcastView(b, actor, await getUsers([actor.id])) : null;
 }
 
 /** Senders see what they can manage; everyone else sees broadcasts addressed to them. */

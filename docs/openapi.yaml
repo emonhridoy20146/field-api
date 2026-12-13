@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.86.0
+  version: 1.87.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -3102,11 +3102,12 @@ paths:
     post:
       tags: [notifications]
       operationId: createBroadcast
+      description: 'notification.broadcast (FR-NOT-005). Every recipient gets a stored notification at once (sync). 1.87.0 (C4): the push to their phones goes through the outbox when there are more than 25 recipients, so it can arrive a few minutes later; a push that could not be delivered is tried again for up to 2 hours (not in quiet hours). With `clientId`, sending the same broadcast again answers the one already made.'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [title, body], properties: { branchIds: { type: array, items: { type: string } }, roles: { type: array, items: { $ref: '#/components/schemas/Role' } }, title: { $ref: '#/components/schemas/I18nText' }, body: { $ref: '#/components/schemas/I18nText' }, requireAck: { type: boolean } } }
+            schema: { type: object, required: [title, body], properties: { branchIds: { type: array, items: { type: string } }, roles: { type: array, items: { $ref: '#/components/schemas/Role' } }, title: { $ref: '#/components/schemas/I18nText' }, body: { $ref: '#/components/schemas/I18nText' }, requireAck: { type: boolean }, clientId: { type: string, minLength: 8, maxLength: 64, description: '1.87.0: optional id the sender picks for this broadcast (a UUID). Sent again by the same sender, the answer is the broadcast already made and nobody is notified twice; the body of the repeat is ignored.' } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Broadcast' } } } }
   /broadcasts/{id}/recipients:
