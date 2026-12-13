@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — nightly location summary and attendance finalize continue where they stopped (C3)
+- Both went over every field staff member in one cron call. A call has about 40 s for its jobs and is stopped at 60 s; a run cut off started the whole day again (at most three times), so with many staff the day might never finish. They now run every 5 minutes in a night window (`location.summarize` `*/5 1-6 * * *`, `attendance.finalize` `*/5 0-5 * * *` from 00:15 as before), keep within the call's time budget, and save the last staff member finished (`job_progress`); the next call continues from there, and once the day is done later calls do nothing. The windows reach as late as the old 6-hour catch-up did. `summarizeDay(date)` and `finalize(date)` are unchanged for direct use. No contract change, no migration. Test: `test/integration/resumable-jobs.test.ts`.
 ### Added — inbox alert when scheduled jobs stop running (contract 1.89.0, D2, FR-SYS-002)
 - Nothing runs the jobs when /api/cron is not called, so no job can report it. Reading the inbox (list or counts; at most once a minute per instance) now checks the scheduler: no activity for 20 minutes opens one `system.scheduler_stale` item (severity high, no branch, shown to holders of `settings.manage`, link `/system/jobs`) saying when jobs last ran; it resolves by itself at the first read after jobs run again. A database where nothing ever ran gets no item. Needs the inbox module on. Test: `test/integration/scheduler-stale-alert.test.ts`.
 ### Added — jobs health `GET /system/jobs` (contract 1.88.0, D1, FR-SYS-001)
