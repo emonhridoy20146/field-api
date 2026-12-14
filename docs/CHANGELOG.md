@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — browsers can read the paging headers; docs match the code (contract 1.103.0)
+- CORS `exposedHeaders` adds `X-Next-Cursor` and `X-Truncated` (1.102.0). Without them admin-web in a browser could not see that `/assignments`, `/devices` or `/handovers` was cut off. Test: `test/integration/cors.test.ts`.
+- README and docs/01, 03, 04, 05, 07, 09 brought in line with the code: module table from the manifests, real job schedules, scripts and env names, the route index of 05 completed (25 rows), the real rate limits (auth 60, password change 10, ingest 240, geocode 30, ERP webhook 600 per minute), header paging, error mapping, and a "current state" section in 09.
 ### Added — collections list: stage filter and several statuses (contract 1.103.0, FR-COL-018, admin-web request)
 - `GET /collections?stage=posted|waiting|problem` returns exactly the rows that `totalsByStage` counts for that stage (counted collections of the stage's statuses; one removed in the ERP is in none), combined with the other filters. `status` also takes a comma list (e.g. `conflict,posting_failed`), like `method` since 1.84.0; one value works as before.
 - No migration. Test: `test/integration/collections-stage-totals.test.ts`.
