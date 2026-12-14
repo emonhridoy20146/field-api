@@ -402,9 +402,9 @@ GET /api/v1/visits?customerId=6731…          (field_staff of the same branch)
 A staff member opens a conflict card and taps "call manager". The branch comes from the token.
 ```
 GET /api/v1/collections/contacts
-→ 200 { "branchId": "6742…", "items": [ { "userId": "6743…", "name": { "bn": "…", "en": "Manager A" }, "phone": null, "tier": "branch" } ] }
+→ 200 { "branchId": "6742…", "items": [ { "userId": "6743…", "name": { "bn": "…", "en": "Manager A" }, "phone": "+8801700000002", "tier": "branch" } ] }
 ```
-`tier: area` appears only when the branch has no manager of its own. `phone` is null unless the owner turns `collections.shareManagerPhone` on (off by default, OD-45): with null, show the name and offer an in-app request instead of a call; with a number, offer the call.
+`tier: area` appears only when the branch has no manager of its own. The phone is shown by default (owner decision 2026-12-14, OD-45). When the owner switches `collections.shareManagerPhone` off (org-wide or per branch) `phone` is null: show the name and offer an in-app request instead of a call.
 
 ### 3.9e Withdraw or correct a cash collection, delete a deposit (1.32.0, FR-COL-016, FR-CASH-009)
 ```http
