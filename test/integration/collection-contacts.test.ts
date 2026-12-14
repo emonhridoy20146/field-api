@@ -17,6 +17,14 @@ beforeAll(async () => {
 afterAll(async () => t.close());
 
 describe('GET /collections/contacts (1.105.0)', () => {
+  it('by default (the owner has not decided, OD-45) no phone is given: name and tier only', async () => {
+    const r = await (await as(t, '01700000003')).get('/collections/contacts');
+    expect(r.status).toBe(200);
+    expectConforms('GET', '/collections/contacts', 200, r.body);
+    expect(r.body.items).toEqual([{ userId: s.bm.id, name: expect.objectContaining({ en: 'Manager A' }), phone: null, tier: 'branch' }]);
+    await setSystem('collections.shareManagerPhone', true); // the owner turns it on for the tests below
+  });
+
   it('a branch-A staff member gets only the branch manager of branch A (not the owner, not the area, not themselves)', async () => {
     const r = await (await as(t, '01700000003')).get('/collections/contacts');
     expect(r.status).toBe(200);
@@ -32,10 +40,11 @@ describe('GET /collections/contacts (1.105.0)', () => {
     expect(r.body.items.some((i: { userId: string }) => i.userId === s.bm.id)).toBe(false);
   });
 
-  it('the owner can hide the phone; 401 without a token; 403 without collection.record', async () => {
+  it('by default (owner has not decided) no phone: name and tier only; 401 without a token; 403 without collection.record', async () => {
     await setSystem('collections.shareManagerPhone', false);
     const r = await (await as(t, '01700000003')).get('/collections/contacts');
-    expect(r.body.items[0]).toMatchObject({ userId: s.bm.id, phone: null });
+    expect(r.body.items).toEqual([{ userId: s.bm.id, name: expect.objectContaining({ en: 'Manager A' }), phone: null, tier: 'branch' }]);
+    expectConforms('GET', '/collections/contacts', 200, r.body);
     await setSystem('collections.shareManagerPhone', true);
     expect((await client(t.app).get('/collections/contacts')).status).toBe(401);
     expect((await (await as(t, '01700000006')).get('/collections/contacts')).status).toBe(403);

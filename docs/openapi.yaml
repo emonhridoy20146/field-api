@@ -7,7 +7,7 @@ info:
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
     1.105.0 (additive; FR-COL-019): `GET /collections/contacts` gives a staff member the manager(s) of their own branch to call
-    about a collection problem; setting `collections.shareManagerPhone` (default true) can hide the phone.
+    about a collection problem; setting `collections.shareManagerPhone` (default false until the owner decides) shows the phone.
     1.104.0 (additive; owner approval 2026-12-14): `GET /mf/maps/config` for Ashar Alo, same answer as GET /maps/config.
     1.103.0 (additive; FR-COL-018): GET /collections `status` takes a comma list; new `stage=posted|waiting|problem` opens exactly
     the rows a `totalsByStage` figure counts.
@@ -1475,8 +1475,9 @@ paths:
         collection.record (FR-COL-019). The managers responsible for the caller's own branch (from the token, never the
         client): active users of that branch who hold `collection.resolve` (who decide conflicts), branch-only holders
         first (`tier: branch`); only when there are none, the holders with an every-branch scope who are assigned to the
-        branch (`tier: area`). System administrators (holders of settings.manage) and the caller are never listed. `phone` is the manager's login phone, or null when the owner
-        turned `collections.shareManagerPhone` off (the app then offers an in-app request instead of a call).
+        branch (`tier: area`). System administrators (holders of settings.manage) and the caller are never listed. `phone` is the manager's login phone only when the owner turned
+        `collections.shareManagerPhone` on; it is off by default (OD-45), so `phone` is null and the app offers an in-app
+        request instead of a call.
       responses:
         '200':
           description: OK

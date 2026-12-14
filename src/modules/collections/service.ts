@@ -1224,7 +1224,8 @@ export async function contacts(user: AuthUser) {
   // Holders scoped to this branch first; those who cover every branch of their area only when the branch has none.
   const branchOnly = people.filter((u) => !hasAllBranches(u));
   const chosen = branchOnly.length ? branchOnly.map((u) => ({ u, tier: 'branch' as const })) : people.map((u) => ({ u, tier: 'area' as const }));
-  const share = (await getSetting<boolean>('collections.shareManagerPhone', branchId)) ?? true;
+  // Off until the owner decides (OD-45): name and tier only, the app offers an in-app request instead of a call.
+  const share = (await getSetting<boolean>('collections.shareManagerPhone', branchId)) ?? false;
   return {
     branchId,
     items: chosen
