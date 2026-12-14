@@ -13,6 +13,8 @@
 | Manual device (D) | checklist in staff-app/docs/07-test-plan.md | real low-end phones | signed off per release |
 | Restore drill | `scripts/restore-drill.sh` | backup → staging restore | monthly, logged |
 
+*State in the code (2026-12-14):* unit tests live in `src/**/__tests__/`, integration tests in `test/integration/`, ERP contract tests in `test/contract/` (`vitest.config.ts`). Response bodies are checked against `docs/openapi.yaml` with ajv in `test/helpers/openapi.ts`. Coverage gates in `vitest.config.ts`: 80 % lines overall, 90 % on `src/**/domain/**` and `src/modules/erp-gateway/mappers/**`. Not in the repo yet: k6 load scripts and `scripts/restore-drill.sh`.
+
 ## 2. Critical unit test cases (domain)
 
 | Rule | Cases |
@@ -43,6 +45,9 @@
 11. Sync pull with expired cursor → 410; bootstrap returns full scope.
 12. Audit log: API Mongo user cannot update/delete (tested with restricted role in CI using a real mongod).
 13. Migrations: fresh DB and re-run (idempotent).
+14. API audit 2026-12-13 (contract 1.102.0), each test fails on the old code: nearest-first `?sort=distance` (`customers-nearby`), promise job cut off mid-run finishes on the next run (`promise-cutoff`), keyset conflict queue (`collections-conflict-paging`), unreadable cursor or id → 400 (`input-hardening`), default-order indexes (`list-order-indexes`), `X-Next-Cursor` / `X-Truncated` paging (`list-paging-headers`).
+15. Recent features: GPS `pinCheck` (`gps-quality`), map providers and offline rules (`map-providers`), reverse geocode (`geocode`), `totalsByStage` and `?stage=` (`collections-stage-totals`), leave overlaps (`leave-approver`), team payroll (`hr`), `/staff/{id}/day` (`location`), jobs health (`system-jobs`), money of the day (`money-day`), stuck items (`stuck-items`).
+16. Contract version: `test/integration/phase0.test.ts` fails when `CONTRACT_VERSION` (`src/core/http/contract.ts`) and `docs/openapi.yaml` `info.version` differ.
 
 ## 4. Contract tests (Laravel)
 For every endpoint in erp-integration-spec v2 §4: fixture cases `ok`, `empty`, `nulls` (coords null, end_date null, schedule.paid null), `money-as-string`, `money-as-int`, `offset-pagination`, `error-*` per §6. When the maintainer delivers staging, fixtures are re-recorded and the suite must still pass with only mapper changes.
@@ -73,6 +78,8 @@ For every endpoint in erp-integration-spec v2 §4: fixture cases `ok`, `empty`, 
 
 ## 7. CI pipeline
 `lint (eslint, depcruise, prettier)` → `typecheck` → `check-permissions` → `openapi lint (redocly)` → `unit` → `integration` → `contract` → `build image` → `gitleaks` → `docs check (CHANGELOG touched if src changed)`. Nightly: load smoke, ZAP baseline, dependency audit.
+
+*In `.github/workflows/ci.yml` today (one job, pull requests and pushes to main):* `pnpm check:changelog` (pull requests only) → `pnpm lint` → `pnpm typecheck` → `pnpm check:permissions` → `pnpm check:catalog` → `pnpm openapi:lint` (own script `scripts/openapi-lint.ts`, not redocly) → `pnpm test:coverage` (unit + integration + contract with coverage gates) → `pnpm build`. Not in CI yet: image build, gitleaks and the nightly jobs. `.github/workflows/cron.yml` only calls `/api/cron` on the Vercel test deployment.
 
 ## 8. Traceability matrix (FR → module → test types)
 Generated from 02-requirements.md (Module = owning field-api module; Test = required test types; `D`/`E` executed in client repos).

@@ -6,7 +6,7 @@ field-api has no UI, but it shapes what users see: API naming, error and notific
 - Resources are plural nouns (`/customers`, `/collections`); actions that are not CRUD are sub-resources with verbs (`/handovers/{id}/accept`, `/collections/{id}/resolve`).
 - JSON keys `camelCase`; enums `snake_case` strings; ids are strings.
 - Money: `…Poisha` integers. Never send formatted money; clients format.
-- Every list is paginated by cursor; every list has a stable default sort.
+- Every list is paginated by cursor; every list has a stable default sort. Two kinds exist in the code: `{ items, nextCursor }` bodies, and (1.102.0) bare-array bodies that page with the `X-Next-Cursor` / `X-Truncated` headers (`GET /assignments`, `/devices`, `/handovers`). `GET /customers` pages by `offset` (1.46.0). See `05-api-contract.md §1`.
 - Responses include what the screen needs in **one round trip** for the main screens (customer list item carries badges, open promise, last visit) — avoid N+1 calls on weak networks.
 - Bilingual texts that the server produces are `{ "bn": "…", "en": "…" }` objects or localized via `Accept-Language`.
 - Never expose internal Mongo field names that are not in the contract; mappers in each module's `schemas.ts` shape output.
@@ -71,3 +71,11 @@ Status keys returned by the API → token names:
 | collection `posted` | `status.paid` | |
 | collection `received`/`posting` | `status.pending` | grey-blue |
 | collection `conflict`/`posting_failed` | `status.overdue` | |
+
+Other status values the API returns (clients choose the colours; listed here so both apps use the same words):
+
+| Field | Values | Meaning |
+|---|---|---|
+| collection `status` | `received`, `posting`, `posted`, `conflict`, `posting_failed`, `resolved_posted`, `resolved_refund`, `resolved_voided`, `voided` | ERP posting lifecycle (`src/modules/collections/domain/rules.ts`) |
+| ERP stage (`totalsByStage`, `?stage=`, 1.98.0 / 1.103.0) | `posted` (posted, resolved_posted) · `waiting` (received, posting) · `problem` (conflict, posting_failed) | Uncounted collections (withdrawn, voided, refunded, removed in the ERP) have no stage. Field figures, never an ERP balance. |
+| `pinCheck` on visits and collections (1.96.0) | `near`, `far`, `uncertain`, `no_pin`, `no_location` | Only `far` means "surely outside the circle"; `uncertain` = the GPS fix is too rough to tell. Never show `uncertain` as near or far. |

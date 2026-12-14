@@ -10,19 +10,22 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | Versioning | URL major version. Additive changes (new optional fields, new endpoints, new enum values announced in CHANGELOG) allowed in v1. Removing/renaming fields or changing meaning → `/api/v2`. Clients must ignore unknown fields. |
 | Auth | `Authorization: Bearer <accessToken>`; the staff app's native location service uses `Authorization: Tracking <token>` on `POST /location/points` and (1.58.0) `POST /location/state` only (1.49.0, §3.9n). Admin refresh token in `HttpOnly; Secure; SameSite=Strict` cookie `fos_rt` (path `/api/v1/auth`); app refresh token in body. |
 | Client headers | `X-Client: staff-app/1.4.2 (android 10; Redmi 9A)` or `admin-web/1.2.0`; `X-Device-Id` (app); `Accept-Language: bn|en`; `X-Request-Id` optional (echoed). |
-| Version gate | App below `minAppVersion` → `426 UPGRADE_REQUIRED` on every call except `/meta/*`. |
-| Content | JSON UTF-8; request bodies > 1 KB may be gzip (`Content-Encoding: gzip`), required for `/location/points`. |
+| Version gate | A request with `X-Client: staff-app/<version>` below `minAppVersion` → `426 UPGRADE_REQUIRED` on every call except `/meta/*`, `/system/health` and `/storage/*`. |
+| Content | JSON UTF-8; request bodies > 1 KB may be gzip (`Content-Encoding: gzip`), required for `/location/points`. Body limit 1 MB (512 KB on `/location/points`; a gzip body may unpack to at most 5 MB) → `413 PAYLOAD_TOO_LARGE`. An empty body with `Content-Type: application/json` counts as no body. |
 | IDs | Server ids: 24-hex ObjectId strings. Client-created entity ids: `clientId` UUIDv7. |
 | Money | `amountPoisha` integers. |
 | Time | ISO 8601 UTC (`2026-11-15T05:12:44Z`); business dates `YYYY-MM-DD` (Dhaka). |
-| Pagination | Cursor: `?limit=25&cursor=<opaque>` → `{ "items": [...], "nextCursor": "…" | null }`. Max limit 100. Total counts only via `?includeTotal=true` on admin lists (capped). Exception since 1.46.0: `GET /customers` takes `limit` ≤ 1000 and `offset` (§3.9i), and its `total` is exact. |
+| Pagination | Cursor: `?limit=25&cursor=<opaque>` → `{ "items": [...], "nextCursor": "…" | null }`. Max limit 100 unless the endpoint says otherwise. Total counts only via `?includeTotal=true` on admin lists (capped). Exception since 1.46.0: `GET /customers` takes `limit` ≤ 1000 and `offset` (§3.9i), and its `total` is exact. A cursor is opaque: send back exactly what the server gave. |
+| Paging headers (bare-array lists) | 1.102.0: lists whose body is a bare array keep that body and page by headers. `GET /assignments` (default and max `limit` 2000), `GET /devices` and `GET /handovers` (500 each) take `limit` and `cursor`; a page that is not the last carries `X-Truncated: true` and `X-Next-Cursor: <cursor>`, sent back as `?cursor=`. No headers = last page. Order is newest first (`effectiveFrom`, `updatedAt`, `createdAt`, then id). |
+| Bad cursor or id | 1.102.0: a cursor the server cannot read (tampered, truncated, from another list) or an id that is not a valid ObjectId → `400 VALIDATION_FAILED` with `details.fields[].path` (e.g. `cursor`), never 500. `410 CURSOR_EXPIRED` is only for the sync change feed (`/sync/pull`). |
 | Sorting | `?sort=-daysOverdue,name` whitelisted per endpoint. |
 | Filtering | Query params, comma lists for multi-value (`status=overdue,due_today`). |
 | Idempotency | `Idempotency-Key` header (UUID) **required** on `POST /collections`, `POST /cash/deposits`, `POST /collections/{id}/resolve`; implicit via `clientId`/`mutationId` inside `/sync/push`. Replays return the original status and body plus header `Idempotent-Replayed: true`. |
 | Concurrency | Mutable admin resources return `ETag: W/"<version>"`; updates require `If-Match` → `412 PRECONDITION_FAILED` on mismatch. |
 | Conditional GET | 1.61.0: read-mostly lists (`GET /users/directory`; more in later versions) send a weak `ETag` over their content and `Cache-Control: private, no-cache`; send it back in `If-None-Match` → `304` with no body when nothing changed. |
-| Errors | RFC 9457 `application/problem+json` with `code` (see §4). |
-| Rate limits | `429` with `Retry-After`. Default 100/min/user, auth 10/min/IP, location 30 batches/min/user. |
+| Errors | RFC 9457 `application/problem+json` with `code` (see §4). Unknown path → `404 NOT_FOUND`. |
+| Response headers | Every answer has `X-Request-Id`, `X-Server-Time` and `Server-Timing: app;dur=<ms>`. CORS exposes `X-Request-Id`, `X-Server-Time`, `Retry-After`, `ETag`, `Server-Timing` and `X-Total-Count` to admin-web. |
+| Rate limits | `429 RATE_LIMITED` with `Retry-After`. Counted per signed-in user, else per IP. Default 100/min, counted per instance. Routes with their own limit are counted across instances in MongoDB: `POST /auth/login` and `POST /auth/refresh` 60/min (`RATE_LIMIT_AUTH_PER_MIN`), `POST /auth/password/change` 10/min, `POST /location/points` 240/min (`RATE_LIMIT_INGEST_PER_MIN`), `GET /geocode/reverse` 30/min, `POST /erp/webhook` 600/min. |
 | Feature flags | Disabled module → `403 FEATURE_DISABLED`. |
 | Localization | Server-produced texts (notification bodies, error `title`) follow `Accept-Language`. |
 
@@ -136,6 +139,31 @@ The machine-readable contract is **`docs/openapi.yaml`** (OpenAPI 3.1). This fil
 | `GET /attendance/overrides` (override changes FOS + ERP, ETag/304, 1.63.0) | `attendance.view` | FR-ATT-018 |
 | `GET /admin/summary` (admin hub counts, ETag/304, 1.63.0) | `report.view` | FR-DSH-004 |
 | `GET /system/health` · `GET /system/erp-status` · `GET /system/sync-health` | public (health) / `settings.manage` | FR-ERP-004, FR-SYNC-005 |
+| `GET /system/jobs` (scheduler tick, each job's state, outbox per type; 1.88.0) | `settings.manage` | FR-SYS-001 |
+| `GET /maps/config?client=web\|app` (the map to draw, fallback, offline rules; 1.95.0, `offline` extended 1.101.0) | auth (any signed-in user) | FR-SET-005 |
+| `POST /maps/test-key` (1.95.0) | `settings.manage` | FR-SET-005 |
+| `GET /geocode/reverse` (Barikoi address suggestion at a pin, 30/min; 1.97.0) | `customer.location.propose` | FR-SET-006 |
+| `GET /reports/money-day` (1.90.0) | `report.view` | FR-REP-013 |
+| `GET /reports/stuck-items` (1.91.0) | `report.view` | FR-REP-014 |
+| `GET /staff/{id}/day` (one person's day in time order; 1.101.0) | `location.history.view` (out of scope 404) | FR-LOC-020 |
+| `GET /hr/payroll?month&branchId` (everyone's payslips in scope; 1.99.0) | `payroll.view` | FR-HR-013 |
+| `GET /users/{id}/payslips` (1.59.0) | `payroll.view` | FR-HR-004 |
+| `GET /hr/users/{id}/attendance` · `GET /hr/settings` · `GET/PUT /hr/users/{id}/rules` (1.59.0) | `attendance.view` / `attendance.manage` | FR-HR-002 |
+| `GET /hr/me/off-day-plans` · `PUT /hr/me/off-day-plans/{date}` (1.59.0) | `attendance.record` | FR-HR-003 |
+| `GET /hr/users/{id}/performance` · `PUT /hr/users/{id}/target` (1.59.0) | `target.view` / `target.manage` | FR-HR-005 |
+| `GET /broadcasts/{id}` (1.93.0) | auth (scope as `GET /broadcasts`, else 404) | FR-NOT-005 |
+| `GET /visits/{id}` · `GET /promises/{id}` (list-row shape since 1.92.0) | `visit.view` / `promise.view` | — |
+| `GET /cash/deposits/{id}/collections` (1.30.0) | `cash.view` | FR-CASH-008 |
+| `POST /customers/{id}/phones` (1.23.0) · `PATCH/DELETE /customers/{id}/phones/{number}` | `customer.phone.manage` / `customer.phone.change` | FR-CUS-016 |
+| `PATCH /notes/{id}` (15-minute edit window) · `GET/POST /customers/{id}/contact-attempts` | `note.create` / `note.view` | FR-NOTE-001, FR-M-014 |
+| `GET /prospects/{id}` · `PATCH /prospects/{id}` · `POST /prospects/{id}/convert` · `POST /prospects/{id}/reopen` (1.45.0) | `prospect.view` or `prospect.create` / `prospect.manage` | FR-PRO-001 |
+| `GET /requests/{id}` · `POST /requests/{id}/comment` · `/forward` · `/assign` · `/resolve` · `/reopen` · `/close` (1.48.0, §3.9l) | `request.view` or `request.create`; forward/assign `request.manage` or `request.important.manage`; resolve/reopen/close: either of those or `request.create` | FR-REQ-001..006 |
+| `GET /feature-flags/effective` | `flag.manage` | FR-FLAG-001 |
+| `PUT /branches/{id}/location` (branch map point, 1.13.0) | `settings.manage` | FR-BR-002 |
+| `GET /system/erp-employees` (ERP employee picker, 1.13.0) | `user.manage` | FR-ERP-006 |
+| `PATCH /shifts/{id}` | `settings.manage` | FR-SET-003 |
+
+Routes of the Ashar Alo module are under `/api/v1/mf/*` (§3.10) and are not listed here. The full list with request and response shapes is `docs/openapi.yaml`.
 
 ## 3. Worked examples
 
@@ -985,7 +1013,7 @@ A retry with the same `mutationId` and payload → `"status": "replayed"`; same 
 
 | HTTP | code | Meaning / client behaviour |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | `details.fields[]` per field; show inline. |
+| 400 | `VALIDATION_FAILED` | `details.fields[]` per field; show inline. Also malformed JSON or gzip, and (1.102.0) an unreadable cursor or an id that is not an ObjectId (`path` `cursor` or the field). |
 | 401 | `UNAUTHENTICATED` / `TOKEN_EXPIRED` / `TOKEN_AUDIENCE_MISMATCH` (1.65.1: a token of another business, e.g. an Ashar Alo `aud: mf` token on a Howlader route; do not refresh) | Refresh then retry once. With a tracking token (1.49.0): `details.reason` `TRACKING_TOKEN_INVALID` / `TRACKING_TOKEN_EXPIRED` / `TRACKING_TOKEN_NOT_ALLOWED`; never refresh from the native service, keep points buffered. |
 | 401 | `INVALID_CREDENTIALS` | Show generic message. |
 | 401 | `REFRESH_REUSED` | Session family revoked → force login. Since 1.86.0 only for a token rotated away more than 60 s ago (within 60 s the same successor is returned). |
@@ -1008,8 +1036,9 @@ A retry with the same `mutationId` and payload → `"status": "replayed"`; same 
 | 423 | `ACCOUNT_LOCKED` | `details.until`; since 1.47.0 also `details.retryAfterSec`, `details.scope` (`account` \| `ip`) and `Retry-After`. |
 | 426 | `UPGRADE_REQUIRED` | `details.minVersion`, `details.storeUrl`. |
 | 429 | `RATE_LIMITED` | Honour `Retry-After`. |
-| 502/503 | `ERP_UNAVAILABLE` | Only on live ERP reads (`/refresh`); app keeps cached data. |
+| 502/503 | `ERP_UNAVAILABLE` | Only on live ERP reads (e.g. `POST /customers/{id}/refresh`, `POST /system/erp-sync`, HR reads with nothing cached such as `GET /hr/payroll`); app keeps cached data. |
 | 500 | `INTERNAL` | `requestId` shown in "copy error details". |
+| 404 / 409 / 422 | `NOT_LINKED`, `NID_DUPLICATE`, `BRANCH_IN_USE`, `BRANCH_CODE_LOCKED`, `SAMITY_CODE_TAKEN`, `LOAN_NOT_ACTIVE`, `ACTIVE_LOAN_LIMIT` | Ashar Alo (`/mf/*`) codes, see §3.10. |
 
 Conflict codes (inside collection `conflict.code`, not HTTP errors): `PLAN_SETTLED`, `AMOUNT_EXCEEDS_OUTSTANDING`, `PLAN_NOT_FOUND`, `CUSTOMER_INACTIVE`, `PERIOD_LOCKED`, `ERP_VALIDATION`, `NOT_IN_SCOPE_AT_RECORD_TIME`, `RECORDED_WHILE_DISABLED` (1.79.0: recorded while the account or phone was disabled; held for a manager).
 
