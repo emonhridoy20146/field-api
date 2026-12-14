@@ -17,6 +17,7 @@ import * as audit from '../audit/index.js';
 import { getSetting } from '../settings/index.js';
 import { getBranch } from '../branches/index.js';
 import { getUser, getUsers, userInactiveAt } from '../users/index.js';
+import { holdersOf } from '../rbac/index.js';
 import { deviceRevokedAt } from '../devices/index.js';
 import { getCustomerRef, getCustomerRefs, type MonthCollectionRef, type TimelineItem } from '../customers/index.js';
 import { refreshCustomer, type ErpPayment, type PostPaymentJob, type PostPaymentResult } from '../erp-gateway/index.js';
@@ -1204,4 +1205,30 @@ export async function depositsWithNotCounted(branchIds: string[] | null) {
     by.set(d.depositId, d);
   }
   return [...by.values()];
+}
+
+/**
+ * GET /collections/contacts (1.105.0, FR-COL-019): who a staff member calls about a collection problem. Only the
+ * caller's own branch (from the token), only active users who hold `collection.resolve` (they decide conflicts), never
+ * system administrators (holders of settings.manage), never the caller. Holders scoped to the branch first; holders
+ * with an every-branch scope who are assigned to it (an area) only when the branch has none. By permission and scope,
+ * not role names (CLAUDE.md §2.6).
+ */
+export async function contacts(user: AuthUser) {
+  const branchId = user.branchIds[0] ?? null;
+  if (!branchId) return { branchId: null, items: [] };
+  // System administrators (they hold settings.manage, e.g. the owner) are not a branch's first call; never listed.
+  const admins = new Set(await holdersOf('settings.manage', branchId));
+  const ids = (await holdersOf('collection.resolve', branchId)).filter((id) => id !== user.id && !admins.has(id));
+  const people = [...(await getUsers(ids)).values()].filter((u) => u.active && u.branchIds.includes(branchId));
+  // Holders scoped to this branch first; those who cover every branch of their area only when the branch has none.
+  const branchOnly = people.filter((u) => !hasAllBranches(u));
+  const chosen = branchOnly.length ? branchOnly.map((u) => ({ u, tier: 'branch' as const })) : people.map((u) => ({ u, tier: 'area' as const }));
+  const share = (await getSetting<boolean>('collections.shareManagerPhone', branchId)) ?? true;
+  return {
+    branchId,
+    items: chosen
+      .sort((a, b) => (a.u.name.en || a.u.name.bn).localeCompare(b.u.name.en || b.u.name.bn))
+      .map(({ u, tier }) => ({ userId: u.id, name: u.name, phone: share ? u.phone : null, tier })),
+  };
 }

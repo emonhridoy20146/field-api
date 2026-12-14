@@ -3,6 +3,10 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — "call manager" on a collection problem `GET /collections/contacts` (contract 1.105.0, FR-COL-019, staff-app request)
+- collection.record. The manager(s) of the caller's own branch (from the token): active holders of `collection.resolve` (who decide conflicts), branch-scoped holders first; holders with an every-branch scope assigned to the branch (`tier: area`) only when the branch has none. System administrators (holders of settings.manage) and the caller are never listed; by permission and scope, no role names. No other staff phones.
+- Setting `collections.shareManagerPhone` (default true, branch-overridable): off = `phone: null`, the app offers an in-app request instead. Nothing is logged or audited (a read).
+- `collections` now depends on `rbac` (manifest). No migration. Test: `test/integration/collection-contacts.test.ts`.
 ### Added — Ashar Alo reads the owner's map choice `GET /mf/maps/config` (contract 1.104.0, owner approval 2026-12-14)
 - Any signed-in Ashar Alo user (MF token). The same answer as `GET /maps/config`, from the same owner setting, resolved by `src/core/maps/` (ADR-085). One route line and one import in `src/modules/microfinance/routes.ts`, nothing else in MF; a Howlader token is 401.
 - No migration. Test: `test/integration/mf-maps-config.test.ts`.

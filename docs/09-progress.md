@@ -5,16 +5,16 @@ Order of work across repos for every phase: **field-api contract (openapi.yaml) 
 
 Estimates assume one AI-assisted developer per repo; they are planning aids, not commitments.
 
-## Current state (2026-12-14, contract 1.103.0)
-**Live in the API** (`CONTRACT_VERSION` 1.103.0, 36 modules in `src/app/register-modules.ts`; module list in `04-architecture.md §3.1`):
+## Current state (2026-12-14, contract 1.105.0)
+**Live in the API** (`CONTRACT_VERSION` 1.105.0, 36 modules in `src/app/register-modules.ts`; module list in `04-architecture.md §3.1`):
 - Phase 1 field operations, phase 2 location and phase 3 reports are built in the API (tables below). Screens in admin-web and staff-app follow at their own pace.
-- Latest: collections list `?stage=posted|waiting|problem` and `status` as a comma list (1.103.0); API audit items 1–9 (1.102.0: nearest-first nearby, cut-off-safe promise job every 10 minutes from 00:30 to 02:50 Dhaka, keyset conflict queue, 400 for unreadable cursors, `X-Next-Cursor` / `X-Truncated` on `/assignments`, `/devices`, `/handovers`, map `truncated`); `GET /staff/{id}/day` and offline map rules (1.101.0); conflict hints and leave overlaps (1.100.0); `GET /hr/payroll` (1.99.0); `totalsByStage` (1.98.0); `GET /geocode/reverse` (1.97.0); GPS `pinCheck` (1.96.0); owner-chosen map providers `GET /maps/config` (1.95.0).
+- Latest: "call manager" contacts `GET /collections/contacts` (1.105.0); Ashar Alo `GET /mf/maps/config` (1.104.0); collections list `?stage=posted|waiting|problem` and `status` as a comma list (1.103.0); API audit items 1–9 (1.102.0: nearest-first nearby, cut-off-safe promise job every 10 minutes from 00:30 to 02:50 Dhaka, keyset conflict queue, 400 for unreadable cursors, `X-Next-Cursor` / `X-Truncated` on `/assignments`, `/devices`, `/handovers`, map `truncated`); `GET /staff/{id}/day` and offline map rules (1.101.0); conflict hints and leave overlaps (1.100.0); `GET /hr/payroll` (1.99.0); `totalsByStage` (1.98.0); `GET /geocode/reverse` (1.97.0); GPS `pinCheck` (1.96.0); owner-chosen map providers `GET /maps/config` (1.95.0).
 - Decided: F4 / ADR-087 (accepted 2026-12-13): a point taken with a collection, promise or prospect is kept at any time; background tracking off duty stays refused. OD-42 closed.
 
 **Waiting on the owner:**
 - OD-43 leave allowance: no `balanceDays` until the owner defines leave days per type (approvers see `takenDaysThisYear` and overlaps only).
 - OD-44 / ADR-089 (proposed): audit chain under load (audit item 10, not built). Until decided, every audited write links to one chain head in its transaction.
-- Ashar Alo `GET /mf/maps/config`: built (contract 1.104.0, owner approval 2026-12-14). Same answer as `/maps/config`, from the same owner setting through `src/core/maps/`.
+- CLAUDE.md §2.12 wording for the ADR-087 exception (left unchanged until the owner decides).
 
 ## Phase 0 — Foundations (≈ 2–3 weeks)
 | Item | Repo | Status |

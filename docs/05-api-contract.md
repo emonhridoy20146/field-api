@@ -398,6 +398,14 @@ GET /api/v1/visits?customerId=6731…          (field_staff of the same branch)
 - Devices that synced before 1.31.0 get `410 CURSOR_EXPIRED` once (resync floor `branch-wide-activity`) and take a fresh snapshot; the outbox is kept.
 - Changing a colleague's record (visit checkout, promise cancel, collection void/resolve) answers `404`.
 
+### 3.9d Call the manager about a collection problem (1.105.0, FR-COL-019)
+A staff member opens a conflict card and taps "call manager". The branch comes from the token.
+```
+GET /api/v1/collections/contacts
+→ 200 { "branchId": "6742…", "items": [ { "userId": "6743…", "name": { "bn": "…", "en": "Manager A" }, "phone": "+8801700000002", "tier": "branch" } ] }
+```
+`tier: area` appears only when the branch has no manager of its own. With `collections.shareManagerPhone = false` every `phone` is null: show the name and offer an in-app request instead of a call.
+
 ### 3.9e Withdraw or correct a cash collection, delete a deposit (1.32.0, FR-COL-016, FR-CASH-009)
 ```http
 POST  /api/v1/collections/6750…/withdraw     { "reason": "wrong customer" }      (collection.withdraw, own cash only)
