@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Changed — managers' phones shown to their branch's staff by default (owner decision 2026-12-14, OD-45 closed)
+- `collections.shareManagerPhone` defaults to **true** again: `GET /collections/contacts` returns the branch manager's phone. The setting stays (org-wide and per branch) so the owner can switch it off; off = `phone: null`, the app offers an in-app request. No contract change (1.105.0), no migration. Test: `test/integration/collection-contacts.test.ts`.
 ### Added — "call manager" on a collection problem `GET /collections/contacts` (contract 1.105.0, FR-COL-019, staff-app request)
 - collection.record. The manager(s) of the caller's own branch (from the token): active holders of `collection.resolve` (who decide conflicts), branch-scoped holders first; holders with an every-branch scope assigned to the branch (`tier: area`) only when the branch has none. System administrators (holders of settings.manage) and the caller are never listed; by permission and scope, no role names. No other staff phones.
 - Setting `collections.shareManagerPhone` (branch-overridable) is **off by default** until the owner decides (OD-45): `phone: null`, name and tier still returned, so the app offers an in-app request instead of a call. On = the manager's login phone. Nothing is logged or audited (a read).
