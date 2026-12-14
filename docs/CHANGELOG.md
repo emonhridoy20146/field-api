@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — collections list: stage filter and several statuses (contract 1.103.0, FR-COL-018, admin-web request)
+- `GET /collections?stage=posted|waiting|problem` returns exactly the rows that `totalsByStage` counts for that stage (counted collections of the stage's statuses; one removed in the ERP is in none), combined with the other filters. `status` also takes a comma list (e.g. `conflict,posting_failed`), like `method` since 1.84.0; one value works as before.
+- No migration. Test: `test/integration/collections-stage-totals.test.ts`.
 ### Fixed / Added — API audit 2026-12-13, items 1–9 (contract 1.102.0, ADR-089 proposed for item 10)
 - **Nearby customers (1):** `GET /customers?sort=distance` is ordered by the database (`$geoNear` on the existing 2dsphere index). Before, at most 2000 rows of the radius were read in no order and sorted in memory, so with more than 2000 customers in the radius the nearest could be missing. Same response.
 - **Broken-promise alerts and reminders survive a cut-off run (2):** the status (or `remindedFor`) write now carries a marker (`effectsPending` / `remindPending`) that is cleared only after the overlay, cycle and event are done; the next run finishes what a run cut off by the host's time limit left. `promises.evaluate` runs every 10 minutes from 00:30 to 02:50 Dhaka within the run's budget (oldest promise first); a run with nothing due is one query. Test of the cut-off case: `test/integration/promise-cutoff.test.ts`.
