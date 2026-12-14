@@ -20,6 +20,8 @@ export const collectionRoutes = defineRoutes((r) => {
     return res.body;
   });
   r.get('/collections', { access: perm('collection.view') }, async (req) => s.list(requireUser(req), parse(s.listSchema, req.query)));
+  // 1.105.0 (FR-COL-019): the manager(s) of the caller's own branch, for a "call manager" button on a problem.
+  r.get('/collections/contacts', { access: perm('collection.record') }, async (req) => s.contacts(requireUser(req)));
   r.get('/collections/conflicts', { access: perm('collection.view') }, async (req) => {
     const q = parse(z.object({ branchId: z.string().max(64).optional(), limit: z.coerce.number().int().min(1).max(200).default(50), cursor: z.string().max(200).optional() }), req.query);
     return s.conflicts(requireUser(req), q);
