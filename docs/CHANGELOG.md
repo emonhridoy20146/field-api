@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Added — Ashar Alo reads the owner's map choice `GET /mf/maps/config` (contract 1.104.0, owner approval 2026-12-14)
+- Any signed-in Ashar Alo user (MF token). The same answer as `GET /maps/config`, from the same owner setting, resolved by `src/core/maps/` (ADR-085). One route line and one import in `src/modules/microfinance/routes.ts`, nothing else in MF; a Howlader token is 401.
+- No migration. Test: `test/integration/mf-maps-config.test.ts`.
 ### Changed — two stale descriptions
 - The system module's description now names its job health, map config and geocoding routes; `scripts/check-catalog.ts` no longer calls microfinance "not built" (it is built and keeps its own catalog). Text only; no behaviour change.
 ### Fixed — browsers can read the paging headers; docs match the code (contract 1.103.0)

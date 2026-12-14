@@ -14,7 +14,7 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 **Waiting on the owner:**
 - OD-43 leave allowance: no `balanceDays` until the owner defines leave days per type (approvers see `takenDaysThisYear` and overlaps only).
 - OD-44 / ADR-089 (proposed): audit chain under load (audit item 10, not built). Until decided, every audited write links to one chain head in its transaction.
-- Ashar Alo `GET /mf/maps/config`: not built. The map code is in `src/core/maps/` so MF can serve it; adding the `/mf/*` route needs the owner's approval under the MF rules.
+- Ashar Alo `GET /mf/maps/config`: built (contract 1.104.0, owner approval 2026-12-14). Same answer as `/maps/config`, from the same owner setting through `src/core/maps/`.
 
 ## Phase 0 — Foundations (≈ 2–3 weeks)
 | Item | Repo | Status |
