@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError } from '../../core/errors/index.js';
 import { ctx } from '../../core/context/index.js';
 import { etag, parse, parseIfMatch } from '../../core/http/index.js';
+import { mapConfig, mapConfigQuery } from '../../core/maps/index.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { RoutePluginOptions } from '../../core/module/types.js';
 import { MF_ROLES } from './catalog.js';
@@ -175,6 +176,7 @@ export function mfRoutes(app: FastifyInstance) {
   });
 
   // ---- settings, flags
+  add('GET', '/mf/maps/config', 'self', async (req) => mapConfig(parse(mapConfigQuery, req.query).client)); // 1.104.0: the owner's one map choice (core/maps), same answer as /maps/config
   add('GET', '/mf/settings', 'self', async (req) => S.getSettings({ appOnly: !(await A.can(req, 'mf.settings.manage')) }));
   add('PATCH', '/mf/settings', perm('mf.settings.manage'), async (req, reply, a) => {
     const b = parse(z.object({ values: z.record(z.unknown()).optional(), branchOverrides: z.array(z.object({ branchId: z.string(), key: z.string(), value: z.unknown().refine((v) => v !== undefined) })).optional(), reason: z.string().max(500).optional() }), req.body);

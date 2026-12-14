@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.103.0
+  version: 1.104.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.104.0 (additive; owner approval 2026-12-14): `GET /mf/maps/config` for Ashar Alo, same answer as GET /maps/config.
     1.103.0 (additive; FR-COL-018): GET /collections `status` takes a comma list; new `stage=posted|waiting|problem` opens exactly
     the rows a `totalsByStage` figure counts.
     1.102.0 (additive; audit 2026-12-13): GET /assignments, /devices and /handovers take `limit` / `cursor` and say a page is
@@ -4968,6 +4969,17 @@ paths:
           $ref: '#/components/responses/Problem'
         '404':
           $ref: '#/components/responses/Problem'
+  /mf/maps/config:
+    get:
+      tags: [mf-admin]
+      operationId: mfMapConfig
+      summary: The map one Ashar Alo client should draw (1.104.0)
+      description: 'Any signed-in Ashar Alo user (MF token, `aud: mf`). The same answer as GET /maps/config, from the same owner setting (`map.providers`, `map.keys`, `map.offline`), resolved by `core/maps` (ADR-085). Owner approval 2026-12-14. A Howlader token is 401.'
+      parameters: [ { name: client, in: query, required: true, schema: { type: string, enum: [web, app] } } ]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MapConfig' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /mf/settings:
     get:
       tags:
