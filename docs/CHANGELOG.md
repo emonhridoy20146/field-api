@@ -3,6 +3,19 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed / Added — API audit 2026-12-13, items 1–9 (contract 1.102.0, ADR-089 proposed for item 10)
+- **Nearby customers (1):** `GET /customers?sort=distance` is ordered by the database (`$geoNear` on the existing 2dsphere index). Before, at most 2000 rows of the radius were read in no order and sorted in memory, so with more than 2000 customers in the radius the nearest could be missing. Same response.
+- **Broken-promise alerts and reminders survive a cut-off run (2):** the status (or `remindedFor`) write now carries a marker (`effectsPending` / `remindPending`) that is cleared only after the overlay, cycle and event are done; the next run finishes what a run cut off by the host's time limit left. `promises.evaluate` runs every 10 minutes from 00:30 to 02:50 Dhaka within the run's budget (oldest promise first); a run with nothing due is one query. Test of the cut-off case: `test/integration/promise-cutoff.test.ts`.
+- **Conflict queue paging (3):** `GET /collections/conflicts` pages by keyset (raisedAt, receivedAt, _id); resolving rows no longer skips or repeats items on the next page. Old offset cursors still work.
+- **Audit search (4):** the `action` filter matches literally (only a trailing `*` is a wildcard; it used to pass regex characters to the database); query values are length-bounded.
+- **Bad input is 400, not 500 (5):** a value the database cannot read as its type (a tampered or stale cursor, an id that is not an ObjectId) answers 400 VALIDATION_FAILED instead of 500 INTERNAL.
+- **Indexes (6):** **migrations** `collections/20261213-0002-collections-list-order` and `audit/20261213-0001-audit-seq-indexes` for the default orders of `GET /collections` and `GET /audit` (the code works without them, only slower).
+- **Photo removal timeouts (7):** a Cloudinary delete call times out after 10 s; a purge request stops removing after 20 s and leaves the rest to the outbox, which already retries it.
+- **Lists that were cut off silently (8):** `GET /assignments` (2000), `/devices` (500) and `/handovers` (500) take `limit` / `cursor` and a page that is not the last carries `X-Truncated: true` and `X-Next-Cursor`; bodies unchanged. **Scope fix:** `GET /devices?branchId=` with a branch outside the caller's scope is now an empty list (it used to answer with all of the caller's branches).
+- **Map over 5000 customers (9):** `GET /customers/map` adds `truncated` and `totalInBox`; clusters still count the first 5000.
+- **Approximate location in more places (admin-web request):** `precise` is also on each `states` row of `GET /tracking/gaps` and on `Device` rows of `GET /devices` (the location module emits `location.precision_reported`; the devices module keeps it per phone, the newer report wins, the list order is not touched).
+- **Not built (10):** every audited write updates one audit-chain head, which serialises audited transactions at peaks. Proposal ADR-089 for the owner (it changes how the audit hash chain is built).
+- Tests: `customers-nearby`, `promise-cutoff`, `collections-conflict-paging`, `input-hardening`, `list-order-indexes`, `list-paging-headers` (new), `media-cloud`, `cloudinary` (extended). Each new test fails on the old code.
 ### Added — one person's day in one call `GET /staff/{id}/day` (contract 1.101.0, FR-LOC-020, admin-web request)
 - location.history.view, out of scope 404. Attendance punches (with attendance.view; replaced ones left out), visits and collections (each with its own view permission), stops and GPS-off / silent gaps, in time order, each `{ kind, at, end, summary (bn/en), refId, data }`, plus the day `summary` of `/location/history`. Built only from the existing reads; nothing new is computed. The attendance index now exports `attendanceEventsOfDay`.
 - No migration. Test: `test/integration/location.test.ts`.

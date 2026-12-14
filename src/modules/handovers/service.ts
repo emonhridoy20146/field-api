@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { keysetFilter, keysetPage } from '../../core/http/keyset.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, businessRule, notFound } from '../../core/errors/index.js';
 import { isOid, withTransaction, type LeanDoc } from '../../core/db/index.js';
@@ -119,13 +120,15 @@ async function visibleFilter(user: AuthUser): Promise<Record<string, unknown>> {
   return { $or: [{ fromUserId: user.id }, { toUserId: user.id }] };
 }
 
-export async function list(user: AuthUser, q: { branchId?: string | undefined; status?: string | undefined; mine?: boolean | undefined }) {
+export async function list(user: AuthUser, q: { branchId?: string | undefined; status?: string | undefined; mine?: boolean | undefined; limit?: number | undefined; cursor?: string | undefined }) {
   const and: Record<string, unknown>[] = [await visibleFilter(user)];
   if (q.branchId) and.push(branchQuery(user, q.branchId));
   if (q.status) and.push({ status: q.status });
   if (q.mine) and.push({ $or: [{ fromUserId: user.id }, { toUserId: user.id }] });
-  const rows = (await HandoverModel.find({ $and: and }).sort({ createdAt: -1 }).limit(500).lean()) as Lean[];
-  return rows.map(view);
+  const limit = q.limit ?? 500;
+  const rows = (await HandoverModel.find({ $and: [...and, keysetFilter('createdAt', q.cursor)] }).sort({ createdAt: -1, _id: -1 }).limit(limit + 1).lean()) as Lean[];
+  const { page, next } = keysetPage(rows, limit, 'createdAt');
+  return { items: page.map(view), next };
 }
 
 async function load(user: AuthUser, id: string): Promise<Lean> {

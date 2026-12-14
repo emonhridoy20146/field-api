@@ -20,5 +20,10 @@ export const manifest: ModuleManifest = {
       { collection: 'audit_logs', key: { actorId: 1, at: -1 } },
       { collection: 'audit_logs', key: { branchId: 1, action: 1, at: -1 } },
     ]),
+    // Audit 2026-12-13 (item 6): GET /audit sorts by seq within a branch or an actor (works without these, only slower).
+    indexMigration('20261213-0001-audit-seq-indexes', [
+      { collection: 'audit_logs', key: { branchId: 1, seq: -1 } },
+      { collection: 'audit_logs', key: { actorId: 1, seq: -1 } },
+    ]),
   ],
 };

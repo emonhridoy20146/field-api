@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { as, createTestApp, seedBasics, type Seeded, type TestApp } from '../helpers/app.js';
 import { expectConforms } from '../helpers/openapi.js';
+import { removeNow } from '../../src/modules/media/cloud.js';
 import { CloudinaryClient, setCloudinary, storage, type FetchLike, type MemoryStorage } from '../../src/core/storage/index.js';
 import { dispatchOutbox, OutboxModel } from '../../src/core/events/outbox.js';
 import { MediaModel } from '../../src/modules/media/models/media.model.js';
@@ -289,5 +290,20 @@ describe('delete the photos of previous months (FR-MED-003)', () => {
     const proofs = await sa.post('/media/purge', { before: '2026-11', includeMoneyProofs: true, confirmText: 'DELETE 2026-11' });
     expect(proofs.body).toMatchObject({ deleted: 1, remaining: 0 });
     expect((await MediaModel.findById(monthProof).lean())!.status).toBe('deleted');
+  });
+});
+
+describe('cloud removals within a time budget (audit item 7)', () => {
+  it('with no time left nothing is tried; the outbox keeps the work', async () => {
+    useCloud();
+    let deletes = 0;
+    const counting: FetchLike = async (url, init) => {
+      if (init?.method === 'DELETE') deletes++;
+      return fetch(url, init);
+    };
+    setCloudinary(new CloudinaryClient({ cloudName: 'demo', apiKey: 'key1', apiSecret: 'sec1', folder: 'fos', now: () => t.clock.now(), fetch: counting }));
+    await removeNow([{ batchId: 'b-budget', mediaIds: ['000000000000000000000001'] }], 0);
+    expect(deletes).toBe(0);
+    setCloudinary(null);
   });
 });

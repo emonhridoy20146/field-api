@@ -11,6 +11,8 @@ import { URL_TTL_SEC } from './types.js';
  * by name, joined as `k=v&k=v`, followed by the API secret, SHA-1 hex. The secret never leaves this file: it is not
  * logged and error messages carry only the HTTP status and Cloudinary's message.
  */
+/** Audit 2026-12-13 (item 7): one Cloudinary delete call waits at most this long. */
+export const DELETE_TIMEOUT_MS = 10_000;
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: FormData | string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 export interface CloudinaryOptions {
@@ -111,7 +113,9 @@ export class CloudinaryClient {
     for (const id of publicIds) q.append('public_ids[]', id);
     q.append('invalidate', 'true');
     const auth = Buffer.from(`${this.o.apiKey}:${this.o.apiSecret}`).toString('base64');
-    const res = await this.fetch(`${API}/${this.o.cloudName}/resources/image/authenticated?${q.toString()}`, { method: 'DELETE', headers: { Authorization: `Basic ${auth}` } });
+    // Audit 2026-12-13 (item 7): a hung delete must not hold the request past the host's time limit; on timeout the
+    // caller's outbox entry stays and retries it.
+    const res = await this.fetch(`${API}/${this.o.cloudName}/resources/image/authenticated?${q.toString()}`, { method: 'DELETE', headers: { Authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(DELETE_TIMEOUT_MS) });
     if (!res.ok) throw new CloudinaryError('delete', res.status, await errorText(res));
   }
 }

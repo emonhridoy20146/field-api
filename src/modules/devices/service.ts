@@ -1,4 +1,5 @@
 import { Schema, model, type ClientSession } from 'mongoose';
+import { keysetFilter, keysetPage } from '../../core/http/keyset.js';
 import { ctx } from '../../core/context/index.js';
 import { AppError, notFound } from '../../core/errors/index.js';
 import { isOid, withTransaction } from '../../core/db/index.js';
@@ -30,6 +31,9 @@ const deviceSchema = new Schema(
     rooted: { type: Boolean, default: false },
     emulator: { type: Boolean, default: false },
     fcmToken: { type: String, default: null },
+    /** 1.102.0: false = the phone reported approximate location only (from location state events); null = never reported. */
+    precise: { type: Boolean, default: null },
+    preciseAt: { type: Date, default: null },
   },
   { collection: 'devices', versionKey: false, timestamps: true },
 );
@@ -49,6 +53,7 @@ const view = (d: Row) => ({
   emulator: !!d.emulator,
   status: d.status as 'active' | 'pending_approval' | 'unbound',
   likelyReinstall: false,
+  precise: (d.precise ?? null) as boolean | null,
 });
 
 /** Takes a phone off its account and opens a revoked period (once: an unbound phone stays as it was). */
@@ -163,12 +168,17 @@ async function inScope(actor: AuthUser, userId: string): Promise<boolean> {
   return !!u && (hasAllBranches(actor) || u.branchIds.some((b) => actor.branchIds.includes(b)));
 }
 
-export async function list(actor: AuthUser, q: { branchId?: string; userId?: string }) {
+export async function list(actor: AuthUser, q: { branchId?: string | undefined; userId?: string | undefined; limit?: number | undefined; cursor?: string | undefined }) {
   const filter: Record<string, unknown> = {};
   if (q.userId) filter.userId = q.userId;
-  if (!hasAllBranches(actor)) filter.branchId = q.branchId && actor.branchIds.includes(q.branchId) ? q.branchId : { $in: actor.branchIds };
+  // Audit 2026-12-13 (item 8): a branch out of the caller's scope gives an empty list (it used to fall back to all of
+  // the caller's branches, which answered a different question than the one asked).
+  if (!hasAllBranches(actor) && q.branchId && !actor.branchIds.includes(q.branchId)) return { items: [], next: null };
+  if (!hasAllBranches(actor)) filter.branchId = q.branchId ?? { $in: actor.branchIds };
   else if (q.branchId) filter.branchId = q.branchId;
-  const rows = await DeviceModel.find(filter).sort({ updatedAt: -1 }).limit(500).lean();
+  const limit = q.limit ?? 500;
+  const found = (await DeviceModel.find({ ...filter, ...keysetFilter('updatedAt', q.cursor) }).sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).lean()) as unknown as (Row & { _id: { toHexString(): string }; updatedAt: Date })[];
+  const { page: rows, next } = keysetPage(found, limit, 'updatedAt');
   const out = rows.map((r) => view(r as unknown as Row));
   const idleDays = await getSetting<number>('devices.reinstallHintIdleDays');
   const pendingUsers = [...new Set(rows.filter((r) => r.status === 'pending_approval').map((r) => r.userId))];
@@ -176,10 +186,10 @@ export async function list(actor: AuthUser, q: { branchId?: string; userId?: str
     const actives = await DeviceModel.find({ userId: { $in: pendingUsers }, status: 'active' }).lean();
     const now = ctx().clock.now();
     rows.forEach((r, i) => {
-      if (r.status === 'pending_approval') out[i]!.likelyReinstall = isLikelyReinstall(r, actives.filter((a) => a.userId === r.userId), idleDays, now);
+      if (r.status === 'pending_approval') out[i]!.likelyReinstall = isLikelyReinstall(r as { model?: unknown; androidVersion?: unknown }, actives.filter((a) => a.userId === r.userId), idleDays, now);
     });
   }
-  return out;
+  return { items: out, next };
 }
 
 async function load(actor: AuthUser, id: string) {
@@ -297,4 +307,15 @@ export async function deviceRevokedAt(userId: string, deviceId: string, at: Date
 /** 1.63.0 (GET /admin/summary): new phones waiting for a manager's approval in the caller's scope. */
 export async function pendingApprovalCount(user: AuthUser, branchId: string | undefined): Promise<number> {
   return DeviceModel.countDocuments({ ...branchQuery(user, branchId), status: 'pending_approval' });
+}
+
+/**
+ * 1.102.0 (admin-web request): the location module reports a phone's precise / approximate permission as the event
+ * `location.precision_reported`; it is kept on that device row so System → devices can show "approximate only".
+ * An older report never overwrites a newer one. Does not touch `updatedAt` (the device list's order).
+ */
+export async function onPrecisionReported(p: Record<string, unknown>): Promise<void> {
+  if (typeof p.deviceId !== 'string' || typeof p.userId !== 'string' || typeof p.precise !== 'boolean' || typeof p.at !== 'string') return;
+  const at = new Date(p.at);
+  await DeviceModel.updateOne({ deviceId: p.deviceId, userId: p.userId, $or: [{ preciseAt: null }, { preciseAt: { $lt: at } }] }, { $set: { precise: p.precise, preciseAt: at } }, { timestamps: false });
 }

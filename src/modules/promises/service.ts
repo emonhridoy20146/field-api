@@ -7,6 +7,7 @@ import { decodeCursor, encodeCursor } from '../../core/http/index.js';
 import { formatBdt } from '../../core/money/index.js';
 import { addDays, businessDate, isIsoDate } from '../../core/time/index.js';
 import type { RequestMeta } from '../../core/http/router.js';
+import type { JobRunOptions } from '../../core/jobs/index.js';
 import { branchQuery, hasAllBranches, type AuthUser } from '../../core/security/types.js';
 import * as audit from '../audit/index.js';
 import { raiseInboxItem, resolveInboxItem } from '../inbox/index.js';
@@ -426,27 +427,52 @@ async function paidFor(p: Lean, until: string) {
 }
 
 async function closeWith(p: Lean, status: 'kept' | 'partially_kept' | 'broken', paid: number) {
-  const r = await PromiseModel.updateOne({ _id: p._id, status: 'open' }, { $set: { status, paidTowardsPoisha: paid, closedAt: ctx().clock.now() } });
+  // Audit 2026-12-13 (item 2): `effectsPending` is set in the same write as the status, and cleared only after the
+  // overlay, cycle and event are done. A run cut off in between (Vercel's time limit) leaves the marker, and the next
+  // run finishes the job (closeEffects), so a broken promise never loses its inbox item and push.
+  const r = await PromiseModel.updateOne({ _id: p._id, status: 'open' }, { $set: { status, paidTowardsPoisha: paid, closedAt: ctx().clock.now(), effectsPending: true } });
   if (r.modifiedCount !== 1) return;
+  await closeEffects(p, status, paid);
+}
+
+/** What follows a promise's close: overlay, change feed, cycle, then the kept / broken event. Safe to run again. */
+async function closeEffects(p: Lean, status: 'kept' | 'partially_kept' | 'broken', paid: number) {
   await syncOverlay(p.customerId);
   await touch(p);
   await recomputeCycle(p.customerId as string);
   const base = { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, status, paidTowardsPoisha: paid };
-  if (status === 'kept') return void (await ctx().bus.emit('promise.kept', base));
-  // 1.62.0 (FR-INB-004): who, how much, when and how often, so the attention item reads on its own.
-  const [refs, breaks] = await Promise.all([getCustomerRefs([p.customerId]), breakCounts([p.customerId])]);
-  const ref = refs.get(p.customerId);
-  await ctx().bus.emit('promise.broken', { ...base, customerName: ref?.name ?? null, customerCode: ref?.code ?? null, promisedAmountPoisha: p.promisedAmountPoisha, promisedDate: p.promisedDate, breakCount: breaks.get(p.customerId) ?? 1 });
+  if (status === 'kept') await ctx().bus.emit('promise.kept', base);
+  else {
+    // 1.62.0 (FR-INB-004): who, how much, when and how often, so the attention item reads on its own.
+    const [refs, breaks] = await Promise.all([getCustomerRefs([p.customerId]), breakCounts([p.customerId])]);
+    const ref = refs.get(p.customerId);
+    await ctx().bus.emit('promise.broken', { ...base, customerName: ref?.name ?? null, customerCode: ref?.code ?? null, promisedAmountPoisha: p.promisedAmountPoisha, promisedDate: p.promisedDate, breakCount: breaks.get(p.customerId) ?? 1 });
+  }
+  await PromiseModel.updateOne({ _id: p._id }, { $unset: { effectsPending: 1 } });
+}
+
+/** Closes whose follow-up was cut off: finish them first (oldest first). */
+async function finishPendingCloses(deadline: number): Promise<void> {
+  const rows = (await PromiseModel.find({ effectsPending: true }).sort({ closedAt: 1, _id: 1 }).limit(500).lean()) as Lean[];
+  for (const p of rows) {
+    if (performance.now() >= deadline) return;
+    await closeEffects(p, p.status as 'kept' | 'partially_kept' | 'broken', (p.paidTowardsPoisha as number) ?? 0);
+  }
 }
 
 /**
  * FR-PRM-003 nightly: judge promises whose date + grace has passed. Paid = ERP payments on the plan from the day
  * the promise was made to promised date + grace (field collections count once ERP has them — money truth is ERP).
  */
-export async function evaluateDue(): Promise<number> {
+export async function evaluateDue(opts: JobRunOptions = {}): Promise<number> {
   const date = today();
+  // Audit 2026-12-13 (item 2): runs several times a night within a time budget; each run takes the oldest still-open
+  // promises (closed ones drop out of the query), so a cut-off run simply continues in the next one.
+  const deadline = opts.budgetMs !== undefined ? performance.now() + opts.budgetMs - 5_000 : Infinity;
+  await finishPendingCloses(deadline);
   let n = 0;
-  for (const p of (await PromiseModel.find({ status: 'open', promisedDate: { $lt: date } }).limit(5000).lean()) as Lean[]) {
+  for (const p of (await PromiseModel.find({ status: 'open', promisedDate: { $lt: date } }).sort({ promisedDate: 1, _id: 1 }).limit(5000).lean()) as Lean[]) {
+    if (performance.now() >= deadline) break;
     const grace = (await getSetting<number>('promises.graceDays', p.branchId)) ?? 0;
     if (!isDue(p.promisedDate, grace, date)) continue;
     const paid = await paidFor(p, date);
@@ -473,12 +499,19 @@ export async function onPaymentsSynced(customerId: string) {
 /** FR-PRM-002: 09:00 Dhaka — one `promise.due` event per promise per day (FCM backup of the local reminder). */
 export async function remindToday(): Promise<number> {
   const date = today();
+  // Audit 2026-12-13 (item 2): `remindPending` goes with `remindedFor` in one write and is cleared after the event, so a
+  // run cut off in between sends the reminder in the next run instead of never.
+  const pending = (await PromiseModel.find({ status: 'open', promisedDate: date, remindedFor: date, remindPending: true }).lean()) as Lean[];
   const rows = (await PromiseModel.find({ status: 'open', promisedDate: date, remindedFor: { $ne: date } }).lean()) as Lean[];
   for (const p of rows) {
-    await PromiseModel.updateOne({ _id: p._id }, { $set: { remindedFor: date } });
-    await ctx().bus.emit('promise.due', { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, promisedAmountPoisha: p.promisedAmountPoisha });
+    const r = await PromiseModel.updateOne({ _id: p._id, remindedFor: { $ne: date } }, { $set: { remindedFor: date, remindPending: true } });
+    if (r.modifiedCount === 1) pending.push(p);
   }
-  return rows.length;
+  for (const p of pending) {
+    await ctx().bus.emit('promise.due', { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, promisedAmountPoisha: p.promisedAmountPoisha });
+    await PromiseModel.updateOne({ _id: p._id }, { $unset: { remindPending: 1 } });
+  }
+  return pending.length;
 }
 
 /** FR-HO-003: open promises follow the customer to the new assignee. */

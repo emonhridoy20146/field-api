@@ -28,7 +28,7 @@ export const manifest: ModuleManifest = {
     { key: 'location.history.view', description: { en: 'Route history and stops', bn: 'রুটের ইতিহাস ও বিরতি' }, defaults: { super_admin: true, area_manager: true, branch_manager: true } },
   ],
   routes: locationRoutes,
-  events: { emits: ['location.mock_detected', 'location.tracking_incident_opened', 'location.tracking_incident_resolved', 'location.tracking_wake'], consumes: ['sync.device_state_reported'] },
+  events: { emits: ['location.precision_reported', 'location.mock_detected', 'location.tracking_incident_opened', 'location.tracking_incident_resolved', 'location.tracking_wake'], consumes: ['sync.device_state_reported'] },
   settings: [
     { key: 'location.sampling', label: { en: 'Location sampling', bn: 'লোকেশন নেওয়ার হার' }, help: { en: 'How often the app records a position when moving, slow and still.', bn: 'চলমান, ধীর ও স্থির অবস্থায় অ্যাপ কত ঘন ঘন অবস্থান নেয়।' }, group: 'location', type: 'json', default: DEFAULT_SAMPLING, branchOverridable: true, exposeToApp: true, description: 'FR-LOC-002 sampling intervals sent to the app' },
     { key: 'location.trackDuringBreak', label: { en: 'Track during breaks', bn: 'বিরতিতে ট্র্যাকিং' }, help: { en: 'On: positions are also recorded during breaks.', bn: 'চালু থাকলে বিরতিতেও অবস্থান রেকর্ড হয়।' }, group: 'location', type: 'bool', default: false, branchOverridable: true, exposeToApp: true, description: 'OD-05: accept points during breaks (default paused)' },

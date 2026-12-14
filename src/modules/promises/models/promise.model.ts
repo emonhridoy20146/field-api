@@ -18,6 +18,9 @@ const promiseSchema = new Schema(
     closedAt: { type: Date, default: null },
     closeReason: { type: String, default: null },
     remindedFor: { type: String, default: null },
+    // Audit 2026-12-13: set with a status / reminder change, cleared once its event went out (a cut-off run finishes it).
+    effectsPending: { type: Boolean },
+    remindPending: { type: Boolean },
     // 1.45.0 (FR-PRM-006) follow-up chain. Documents older than 1.45.0 lack these: attempt reads as 1, chainRootId as own id.
     followUpOf: { type: String, default: null },
     followUpId: { type: String, default: null }, // newest non-cancelled follow-up

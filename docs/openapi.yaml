@@ -1,11 +1,14 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.101.0
+  version: 1.102.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.102.0 (additive; audit 2026-12-13): GET /assignments, /devices and /handovers take `limit` / `cursor` and say a page is
+    cut with `X-Truncated` / `X-Next-Cursor`; GET /devices with a branchId out of scope is an empty list; GET /customers/map
+    adds `truncated`; `precise` on the tracking-day `states` and on `Device` rows.
     1.101.0 (additive; FR-SET-005, FR-LOC-020): `MapConfig.offline` adds `downloadUrl`, `maxTiles`, `maxRequestsPerSecond`, `refreshDays`, `termsNote`;
     new `GET /staff/{id}/day` (one person's day as one ordered list).
     1.100.0 (additive; FR-SYNC-007, FR-ATT-020): sync push `conflict` and `Collection.conflict` add `resolutionHint` and `notifiedAt`;
@@ -694,9 +697,9 @@ paths:
     get:
       tags: [users]
       operationId: listDevices
-      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: userId, in: query, schema: { type: string } } ]
+      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: userId, in: query, schema: { type: string } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 }, description: 'Added in 1.102.0: page size (default and maximum 500)' }, { name: cursor, in: query, schema: { type: string }, description: 'Added in 1.102.0: the X-Next-Cursor header of the previous page' } ]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Device' } } } } }
+        '200': { description: 'OK. Since 1.102.0 (audit 2026-12-13) a page that is not the last carries `X-Truncated: true` and `X-Next-Cursor` (send it as `cursor`); newest first, no row twice', headers: { X-Next-Cursor: { schema: { type: string } }, X-Truncated: { schema: { type: string, enum: ['true'] } } }, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Device' } } } } }
   /devices/{id}/unbind:
     post:
       tags: [users]
@@ -998,6 +1001,8 @@ paths:
               schema:
                 type: object
                 properties:
+                  truncated: { type: boolean, description: 'Added in 1.102.0 (audit 2026-12-13): true when the box holds more than 5000 matching customers; only 5000 are drawn (pins or clusters). Zoom in or filter.' }
+                  totalInBox: { type: integer, description: 'Added in 1.102.0: how many customers match in the box (all of them, also when truncated)' }
                   pins: { type: array, items: { $ref: '#/components/schemas/MapPin' } }
                   clusters:
                     type: array
@@ -1664,9 +1669,9 @@ paths:
     get:
       tags: [assignments]
       operationId: listAssignments
-      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: userId, in: query, schema: { type: string } }, { name: active, in: query, schema: { type: boolean, default: true } } ]
+      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: userId, in: query, schema: { type: string } }, { name: active, in: query, schema: { type: boolean, default: true } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 2000 }, description: 'Added in 1.102.0: page size (default and maximum 2000)' }, { name: cursor, in: query, schema: { type: string }, description: 'Added in 1.102.0: the X-Next-Cursor header of the previous page' } ]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Assignment' } } } } }
+        '200': { description: 'OK. Since 1.102.0 (audit 2026-12-13) a page that is not the last carries `X-Truncated: true` and `X-Next-Cursor` (send it as `cursor`); newest first, no row twice', headers: { X-Next-Cursor: { schema: { type: string } }, X-Truncated: { schema: { type: string, enum: ['true'] } } }, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Assignment' } } } } }
     post:
       tags: [assignments]
       operationId: createAssignment
@@ -2059,9 +2064,9 @@ paths:
     get:
       tags: [handovers]
       operationId: listHandovers
-      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { $ref: '#/components/schemas/HandoverStatus' } }, { name: mine, in: query, schema: { type: boolean } } ]
+      parameters: [ { $ref: '#/components/parameters/BranchId' }, { name: status, in: query, schema: { $ref: '#/components/schemas/HandoverStatus' } }, { name: mine, in: query, schema: { type: boolean } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500 }, description: 'Added in 1.102.0: page size (default and maximum 500)' }, { name: cursor, in: query, schema: { type: string }, description: 'Added in 1.102.0: the X-Next-Cursor header of the previous page' } ]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Handover' } } } } }
+        '200': { description: 'OK. Since 1.102.0 (audit 2026-12-13) a page that is not the last carries `X-Truncated: true` and `X-Next-Cursor` (send it as `cursor`); newest first, no row twice', headers: { X-Next-Cursor: { schema: { type: string } }, X-Truncated: { schema: { type: string, enum: ['true'] } } }, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Handover' } } } } }
     post:
       tags: [handovers]
       operationId: createHandover
@@ -9134,7 +9139,7 @@ components:
       properties: { id: { type: string }, client: { type: string }, deviceId: { type: string }, userAgent: { type: string }, ip: { type: string }, createdAt: { type: string }, lastUsedAt: { type: string }, current: { type: boolean } }
     Device:
       type: object
-      properties: { id: { type: string }, deviceId: { type: string }, userId: { type: string }, model: { type: string }, androidVersion: { type: string }, appVersion: { type: string }, boundAt: { type: string }, lastSeenAt: { type: string }, rooted: { type: boolean }, emulator: { type: boolean }, status: { type: string, enum: [active, pending_approval, unbound] }, likelyReinstall: { type: boolean, description: 'Added in 1.47.0. Only on pending_approval rows: same model and Android version as the user''s only active device, which was not seen for devices.reinstallHintIdleDays days (0 = off, then always false). A hint for the admin; the device still needs approval' } }
+      properties: { id: { type: string }, deviceId: { type: string }, userId: { type: string }, model: { type: string }, androidVersion: { type: string }, appVersion: { type: string }, boundAt: { type: string }, lastSeenAt: { type: string }, rooted: { type: boolean }, emulator: { type: boolean }, status: { type: string, enum: [active, pending_approval, unbound] }, likelyReinstall: { type: boolean, description: 'Added in 1.47.0. Only on pending_approval rows: same model and Android version as the user''s only active device, which was not seen for devices.reinstallHintIdleDays days (0 = off, then always false). A hint for the admin; the device still needs approval' }, precise: { type: [boolean, 'null'], description: 'Added in 1.102.0: false = this phone last reported approximate location only (location state events); null = never reported' } }
     PermissionDef:
       type: object
       properties:
@@ -10733,7 +10738,7 @@ components:
         gpsOffMin: { type: integer }
         silentMin: { type: integer }
         intervals: { type: array, items: { $ref: '#/components/schemas/TrackingInterval' } }
-        states: { type: array, items: { type: object, required: [at, kind], properties: { at: { type: string, format: date-time }, kind: { $ref: '#/components/schemas/LocationStateKind' }, permission: { type: [string, 'null'] }, gpsOn: { type: [boolean, 'null'] }, reason: { type: [string, 'null'] } } } }
+        states: { type: array, items: { type: object, required: [at, kind], properties: { at: { type: string, format: date-time }, kind: { $ref: '#/components/schemas/LocationStateKind' }, permission: { type: [string, 'null'] }, precise: { type: [boolean, 'null'], description: 'Added in 1.102.0: false = approximate location only' }, gpsOn: { type: [boolean, 'null'] }, reason: { type: [string, 'null'] } } } }
         incidents: { type: array, items: { $ref: '#/components/schemas/TrackingIncident' } }
     AttendanceDay:
       type: object

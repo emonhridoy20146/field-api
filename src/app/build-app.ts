@@ -176,6 +176,10 @@ export async function buildApp(opts: BuildOptions): Promise<Built> {
     else if ((err as { code?: string }).code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE' || (err as { code?: string }).code === 'FST_ERR_CTP_EMPTY_JSON_BODY' || err instanceof SyntaxError || (err as { statusCode?: number }).statusCode === 400)
       e = new AppError('VALIDATION_FAILED', { fields: [{ path: 'body', message: (err as Error).message }] });
     else if ((err as { statusCode?: number }).statusCode === 429) e = new AppError('RATE_LIMITED');
+    // Audit 2026-12-13 (item 5): a value the database cannot read as its type (a tampered or stale cursor, an id that is
+    // not an ObjectId) is the caller's input, so 400, not 500 "unhandled error".
+    else if ((err as { name?: string }).name === 'CastError' || (err as { name?: string }).name === 'BSONError')
+      e = new AppError('VALIDATION_FAILED', { fields: [{ path: String((err as { path?: string }).path ?? 'cursor'), message: 'not a valid value' }] });
     else {
       req.log.error({ err }, 'unhandled error');
       e = new AppError('INTERNAL');

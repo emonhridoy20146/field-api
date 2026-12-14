@@ -120,6 +120,8 @@ export async function reportStates(user: AuthUser, deviceId: string, events: Sta
   for (const e of accepted) {
     const m = markOf(e);
     if (m.gpsOn !== null || m.permission || m.batteryOptimized !== null || m.precise !== null) await applyDeviceState(user.id, branchId, m);
+    // 1.102.0: the devices module keeps it per phone (System → devices).
+    if (m.precise !== null) await ctx().bus.emit('location.precision_reported', { userId: user.id, deviceId, precise: m.precise, at: m.at.toISOString() });
   }
   for (const d of new Set(accepted.filter((e) => e.kind === 'mock_detected').map((e) => businessDate(new Date(e.at))))) await ctx().bus.emit('location.mock_detected', { userId: user.id, branchId, businessDate: d });
   return { accepted: accepted.length, rejected };
@@ -337,7 +339,7 @@ export async function gaps(user: AuthUser, q: { userId: string; date: string }) 
     gpsOffMin: g.gpsOffMin,
     silentMin: g.silentMin,
     intervals: g.intervals.map(intervalOut),
-    states: states.map((x) => ({ at: (x.at as Date).toISOString(), kind: x.kind as string, permission: (x.permission ?? null) as string | null, gpsOn: (x.gpsOn ?? null) as boolean | null, reason: (x.reason ?? null) as string | null })),
+    states: states.map((x) => ({ at: (x.at as Date).toISOString(), kind: x.kind as string, permission: (x.permission ?? null) as string | null, precise: (x.precise ?? null) as boolean | null, gpsOn: (x.gpsOn ?? null) as boolean | null, reason: (x.reason ?? null) as string | null })),
     incidents: incidents.map(incidentView),
   };
 }

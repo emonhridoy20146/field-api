@@ -15,16 +15,16 @@ const bound = (edge: 'start' | 'end') =>
 
 const query = z
   .object({
-    branchId: z.string().optional(),
-    actorId: z.string().optional(),
-    action: z.string().optional(),
+    branchId: z.string().max(64).optional(),
+    actorId: z.string().max(64).optional(),
+    action: z.string().max(120).optional(),
     group: z.string().max(40).optional(),
-    entity: z.string().optional(),
-    entityId: z.string().optional(),
+    entity: z.string().max(64).optional(),
+    entityId: z.string().max(64).optional(),
     from: bound('start').optional(),
     to: bound('end').optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
-    cursor: z.string().optional(),
+    cursor: z.string().max(512).optional(),
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, { message: '`from` is after `to`', path: ['from'] });
 
