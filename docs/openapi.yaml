@@ -1,11 +1,13 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.102.0
+  version: 1.103.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
     Money is integer poisha. Times are UTC ISO-8601; business dates are YYYY-MM-DD in Asia/Dhaka.
+    1.103.0 (additive; FR-COL-018): GET /collections `status` takes a comma list; new `stage=posted|waiting|problem` opens exactly
+    the rows a `totalsByStage` figure counts.
     1.102.0 (additive; audit 2026-12-13): GET /assignments, /devices and /handovers take `limit` / `cursor` and say a page is
     cut with `X-Truncated` / `X-Next-Cursor`; GET /devices with a branchId out of scope is an empty list; GET /customers/map
     adds `truncated`; `precise` on the tracking-day `states` and on `Device` rows.
@@ -1428,7 +1430,8 @@ paths:
         - { name: to, in: query, schema: { type: string, format: date } }
         - { name: method, in: query, schema: { type: string }, description: 'One PaymentMethod, or since 1.84.0 several separated by commas (`bkash,nagad,rocket`). An unknown method is 400.' }
         - { name: nonCash, in: query, schema: { type: string, enum: ['true', 'false'] }, description: 'Added in 1.84.0. `true` = every method but cash (ignored when `method` is given). `totals` follow the same filter.' }
-        - { name: status, in: query, schema: { $ref: '#/components/schemas/CollectionStatus' } }
+        - { name: status, in: query, schema: { type: string }, description: 'A CollectionStatus, or since 1.103.0 several comma separated (e.g. `conflict,posting_failed`)' }
+        - { name: stage, in: query, schema: { type: string, enum: [posted, waiting, problem] }, description: 'Added in 1.103.0: exactly the rows a `totalsByStage` figure counts (counted collections of that stage); combines with the other filters' }
         - { name: flag, in: query, schema: { type: string } }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'

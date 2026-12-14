@@ -42,6 +42,8 @@ import {
   receiptPrefix,
   resolutionHintOf,
   stageOf,
+  STAGES,
+  STAGE_STATUSES,
 } from './domain/rules.js';
 import { CollectionModel } from './models/collection.model.js';
 
@@ -343,6 +345,8 @@ async function withCash(v: Record<string, unknown>, userId: string) {
 
 // ---------------- read ----------------
 
+const ALL_STATUSES = ['received', 'posting', 'posted', 'conflict', 'posting_failed', 'resolved_posted', 'resolved_refund', 'resolved_voided', 'voided'] as const;
+
 export const listSchema = z.object({
   branchId: z.string().max(64).optional(),
   collectorId: z.string().max(64).optional(),
@@ -356,7 +360,14 @@ export const listSchema = z.object({
     .refine((v) => v.split(',').every((m) => (METHODS as readonly string[]).includes(m)), { message: 'unknown payment method' })
     .optional(),
   nonCash: z.enum(['true', 'false']).optional(),
-  status: z.enum(['received', 'posting', 'posted', 'conflict', 'posting_failed', 'resolved_posted', 'resolved_refund', 'resolved_voided', 'voided']).optional(),
+  // 1.103.0 (admin-web request): one status or several, comma separated (as `method`).
+  status: z
+    .string()
+    .max(200)
+    .refine((v) => v.split(',').every((x) => (ALL_STATUSES as readonly string[]).includes(x)), { message: 'unknown status' })
+    .optional(),
+  // 1.103.0: exactly the rows a totalsByStage figure counts (counted collections in that stage).
+  stage: z.enum(STAGES).optional(),
   flag: z.string().max(40).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(200).optional(),
@@ -369,7 +380,12 @@ function filterOf(user: AuthUser, q: Partial<z.infer<typeof listSchema>>) {
   if (q.from || q.to) f.businessDate = { ...(q.from ? { $gte: q.from } : {}), ...(q.to ? { $lte: q.to } : {}) };
   if (q.method) f.method = q.method.includes(',') ? { $in: q.method.split(',') } : q.method;
   else if (q.nonCash === 'true') f.method = { $ne: 'cash' };
-  if (q.status) f.status = q.status;
+  if (q.status) f.status = q.status.includes(',') ? { $in: q.status.split(',') } : q.status;
+  if (q.stage) {
+    // AND with any status filter: `stage` narrows to the counted rows of that stage, like totalsByStage.
+    const and = (f.$and as Record<string, unknown>[] | undefined) ?? [];
+    f.$and = [...and, { status: { $in: STAGE_STATUSES[q.stage] } }, { 'erp.reversed': { $ne: true } }];
+  }
   if (q.flag) f.flags = q.flag;
   return f;
 }

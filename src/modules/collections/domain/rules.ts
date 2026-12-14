@@ -147,10 +147,11 @@ export const CASH_COUNTED_STATUSES: Status[] = [
  * ERP) have no stage.
  */
 export type Stage = 'posted' | 'waiting' | 'problem';
+export const STAGES = ['posted', 'waiting', 'problem'] as const;
+/** The statuses of each stage (1.103.0: the `stage` filter of GET /collections uses exactly these). */
+export const STAGE_STATUSES: Record<Stage, Status[]> = { posted: ['posted', 'resolved_posted'], waiting: ['received', 'posting'], problem: ['conflict', 'posting_failed'] };
 export function stageOf(status: string): Stage | null {
-  if (status === 'posted' || status === 'resolved_posted') return 'posted';
-  if (status === 'received' || status === 'posting') return 'waiting';
-  if (status === 'conflict' || status === 'posting_failed') return 'problem';
+  for (const s of STAGES) if ((STAGE_STATUSES[s] as string[]).includes(status)) return s;
   return null;
 }
 

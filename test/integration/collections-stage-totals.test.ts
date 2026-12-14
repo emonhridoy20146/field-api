@@ -57,4 +57,22 @@ describe('GET /collections totalsByStage (1.98.0)', () => {
     const fsB = await as(t, '01700000005');
     expect((await fsB.get('/collections?from=2026-11-15&to=2026-11-15')).body.totalsByStage.waiting.count).toBe(0);
   });
+
+  it('stage opens exactly the rows its figure counts; status takes a comma list (1.103.0)', async () => {
+    const bm = await as(t, '01700000002');
+    const totals = (await bm.get('/collections?from=2026-11-15&to=2026-11-15')).body.totalsByStage;
+    for (const stage of ['posted', 'waiting', 'problem'] as const) {
+      const r = await bm.get(`/collections?from=2026-11-15&to=2026-11-15&stage=${stage}&limit=200`);
+      expect(r.status).toBe(200);
+      expectConforms('GET', '/collections', 200, r.body);
+      expect(r.body.items).toHaveLength(totals[stage].count);
+      expect(r.body.items.reduce((n: number, i: { amountPoisha: number }) => n + i.amountPoisha, 0)).toBe(totals[stage].poisha);
+    }
+    // resolved_posted removed in the ERP is not counted, so it is not in stage=posted
+    expect((await bm.get('/collections?from=2026-11-15&to=2026-11-15&stage=posted')).body.items.map((i: { id: string }) => i.id)).toEqual([ids[0]]);
+    const two = await bm.get('/collections?from=2026-11-15&to=2026-11-15&status=conflict,voided');
+    expect(two.body.items.map((i: { status: string }) => i.status).sort()).toEqual(['conflict', 'voided']);
+    expect((await bm.get('/collections?status=conflict,nope')).status).toBe(400);
+    expect((await bm.get('/collections?stage=lost')).status).toBe(400);
+  });
 });
