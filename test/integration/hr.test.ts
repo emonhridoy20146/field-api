@@ -315,6 +315,36 @@ describe('FR-HR-004: payslips and advances', () => {
   });
 });
 
+describe('FR-HR-013: team payroll in one call (1.99.0)', () => {
+  it('everyone in scope with their payslips; payroll.view; branch scope; one person the ERP cannot answer does not hide the rest', async () => {
+    const sa = await web(SA);
+    const r = await sa.get(`/hr/payroll?month=2026-10&branchId=${s.branchA}`);
+    expect(r.status).toBe(200);
+    expectConforms('GET', '/hr/payroll', 200, r.body);
+    const fs1 = r.body.items.find((i: { user: { id: string } }) => i.user.id === s.fs1.id);
+    const one = await sa.get(`/users/${s.fs1.id}/payslips?month=2026-10`);
+    const { user: _u, ...slips } = fs1;
+    expect(slips).toEqual(one.body); // the same answer as the one-person route
+    expect(fs1.user).toMatchObject({ employeeCode: 'FS014', role: 'field_staff' });
+    expect(r.body.linked).toBe(r.body.items.filter((i: { linked: boolean }) => i.linked).length);
+    expect(r.body.items.some((i: { user: { id: string } }) => i.user.id === s.fsB.id)).toBe(false);
+    // ETag / 304
+    const etag = r.headers.etag as string;
+    expect(etag).toBeTruthy();
+    expect((await sa.get(`/hr/payroll?month=2026-10&branchId=${s.branchA}`, { 'if-none-match': etag })).status).toBe(304);
+    // a month nobody has cached while the ERP is down: 503 like the one-person route
+    t.erp.hr.unavailable = true;
+    expect((await sa.get('/hr/payroll?month=2026-08')).status).toBe(503);
+    // cached people still come back, marked stale only if their read failed
+    expect((await sa.get(`/hr/payroll?month=2026-10&branchId=${s.branchA}`)).status).toBe(200);
+    t.erp.hr.unavailable = false;
+    expect((await (await web(BM)).get('/hr/payroll?month=2026-10')).status).toBe(403);
+    expect((await sa.get('/hr/payroll?month=2026-10&branchId=000000000000000000000000')).body.items).toEqual([]); // every branch is in a super admin's scope
+    expect((await sa.get('/hr/payroll?month=10-2026')).status).toBe(400);
+    expect((await client(t.app).get('/hr/payroll?month=2026-10')).status).toBe(401);
+  });
+});
+
 describe('FR-HR-005: targets and performance', () => {
   it('own targets and achievement per branch; admin sets the totals (audited proxy)', async () => {
     const fs = await as(t, FS1);

@@ -32,6 +32,8 @@ export const hrRoutes = defineRoutes((r) => {
   r.get('/hr/users/:id/performance', { access: perm('target.view') }, async (req) => s.userPerformance(requireUser(req), idOf(req), parse(q.monthQuery, req.query).month));
   r.put('/hr/users/:id/target', { access: perm('target.manage') }, async (req) => s.setUserTarget(requireUser(req), idOf(req), parse(q.targetBody, req.body), requestMeta(req)));
   // 1.62.0 (FR-HR-012): the whole team in one ERP call; bulk targets in one ERP transaction.
+  // 1.99.0 (FR-HR-013): everyone's payslips of a month in one call (one cached ERP read per person).
+  r.get('/hr/payroll', { access: perm('payroll.view') }, async (req, reply) => conditional(req, reply, await s.teamPayroll(requireUser(req), parse(q.teamPerformanceQuery, req.query))));
   r.get('/hr/performance', { access: perm('target.view') }, async (req, reply) => conditional(req, reply, await s.teamPerformance(requireUser(req), parse(q.teamPerformanceQuery, req.query))));
   r.put('/hr/targets', { access: perm('target.manage') }, async (req) => s.setTargets(requireUser(req), parse(q.targetsBulkBody, req.body), requestMeta(req)));
   r.get('/hr/data-quality', { access: perm('report.view') }, async (req) => s.dataQuality(requireUser(req), parse(q.branchQuery, req.query)));

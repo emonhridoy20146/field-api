@@ -41,6 +41,7 @@ import {
   type NotCountedReason,
   receiptPrefix,
   resolutionHintOf,
+  stageOf,
 } from './domain/rules.js';
 import { CollectionModel } from './models/collection.model.js';
 
@@ -380,11 +381,23 @@ export async function list(user: AuthUser, q: z.infer<typeof listSchema>) {
   const rows = (await CollectionModel.find({ ...f, ...page }).sort({ recordedAt: -1, _id: -1 }).limit(q.limit + 1).lean()) as Lean[];
   const items = rows.slice(0, q.limit);
   const last = items[items.length - 1];
-  const totalsAgg = await CollectionModel.aggregate([{ $match: { $and: [f, COUNTED_FILTER] } }, { $group: { _id: '$method', sum: { $sum: '$amountPoisha' } } }]);
+  // One pass over the counted rows of the whole filter: per method (totals) and, since 1.98.0, per ERP stage.
+  const agg = (await CollectionModel.aggregate([{ $match: { $and: [f, COUNTED_FILTER] } }, { $group: { _id: { method: '$method', status: '$status' }, sum: { $sum: '$amountPoisha' }, n: { $sum: 1 } } }])) as { _id: { method: string; status: string }; sum: number; n: number }[];
+  const totals: Record<string, number> = {};
+  const totalsByStage = { posted: { poisha: 0, count: 0 }, waiting: { poisha: 0, count: 0 }, problem: { poisha: 0, count: 0 } };
+  for (const g of agg) {
+    totals[g._id.method] = (totals[g._id.method] ?? 0) + g.sum;
+    const stage = stageOf(g._id.status);
+    if (stage) {
+      totalsByStage[stage].poisha += g.sum;
+      totalsByStage[stage].count += g.n;
+    }
+  }
   return {
     items: await views(items),
     nextCursor: rows.length > q.limit && last ? encodeCursor({ at: (last.recordedAt as Date).toISOString(), id: last._id.toHexString() }) : null,
-    totals: Object.fromEntries(totalsAgg.map((t: { _id: string; sum: number }) => [t._id, t.sum])),
+    totals,
+    totalsByStage,
   };
 }
 

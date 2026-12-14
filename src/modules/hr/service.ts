@@ -851,6 +851,35 @@ export async function userPayslips(actor: AuthUser, userId: string, month: strin
   return payslipsOf(await getUserInScope(actor, userId), month);
 }
 
+/**
+ * 1.99.0 (FR-HR-013, admin-web request): the payslips and advances of everyone in scope for one month, in one call.
+ * The ERP answers payslips per employee only, so this asks it once per linked person (5 at a time), each through the
+ * same cache as GET /users/{id}/payslips; a person the ERP cannot answer comes back empty with `stale`, the rest
+ * still arrive. Amounts are the ERP's; nothing is added up here (CLAUDE.md §2.1).
+ */
+export async function teamPayroll(actor: AuthUser, q: { branchId?: string | undefined; month: string }) {
+  await requireHr();
+  const month = validMonth(q.month);
+  const people = await teamOf(actor, q.branchId);
+  const codes = await branchCodesOf(people.map((u) => u.id));
+  type Slips = Awaited<ReturnType<typeof payslipsOf>>;
+  const empty: Slips = { month, linked: true, erpFetchedAt: null, stale: true, items: [], advances: { outstandingPoisha: 0, advancedPoisha: 0, recoveredPoisha: 0, plannedNextDeductionPoisha: 0, items: [] } };
+  let failed: unknown = null;
+  const one = (u: UserView): Promise<Slips> =>
+    payslipsOf(u, month).catch((e: unknown) => {
+      // One person the ERP cannot answer (and nothing cached) must not hide everyone else's.
+      if (!(e instanceof AppError) || e.status !== 503) throw e;
+      failed = e;
+      return empty;
+    });
+  const slips: Slips[] = [];
+  for (let i = 0; i < people.length; i += 5) slips.push(...(await Promise.all(people.slice(i, i + 5).map(one))));
+  if (failed && slips.every((x) => !x.linked || x === empty)) throw failed; // nothing at all came back: same 503 as one person
+  const items = people.map((u, i) => ({ user: { id: u.id, name: u.name, employeeCode: u.employeeCode, role: u.role, branchCode: codes.get(u.id) ?? null }, ...slips[i]! }));
+  const fetched = items.map((i) => i.erpFetchedAt).filter((d) => d !== null).sort((a, b) => String(a).localeCompare(String(b)));
+  return { month, branchId: q.branchId ?? null, erpFetchedAt: fetched[0] ?? null, stale: items.some((i) => i.stale), linked: items.filter((i) => i.linked).length, items };
+}
+
 // ---------------- FR-HR-005: targets and performance ----------------
 
 async function performanceOf(u: UserView, month: string) {

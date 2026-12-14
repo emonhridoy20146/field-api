@@ -141,6 +141,19 @@ export const CASH_COUNTED_STATUSES: Status[] = [
  * comes back from the ERP sync as reversed (`erp.reversed`); the collection keeps its status and its history (it is
  * never dropped, ADR-018) but stops counting everywhere. Use this filter for every sum; never a status list alone.
  */
+/**
+ * 1.98.0: the ERP stage of a counted collection, the same three as the money-of-the-day report (D3): in the ERP,
+ * on its way there, or stopped (conflict / failed post). Uncounted rows (withdrawn, voided, refunded, removed in the
+ * ERP) have no stage.
+ */
+export type Stage = 'posted' | 'waiting' | 'problem';
+export function stageOf(status: string): Stage | null {
+  if (status === 'posted' || status === 'resolved_posted') return 'posted';
+  if (status === 'received' || status === 'posting') return 'waiting';
+  if (status === 'conflict' || status === 'posting_failed') return 'problem';
+  return null;
+}
+
 export const COUNTED_FILTER = { status: { $in: CASH_COUNTED_STATUSES }, 'erp.reversed': { $ne: true } } as const;
 /** Counted and in the ERP. */
 export const POSTED_COUNTED_FILTER = { status: { $in: POSTED_STATUSES }, 'erp.reversed': { $ne: true } } as const;
