@@ -8,7 +8,7 @@ export const manifest: ModuleManifest = {
   name: 'system',
   version: '1.0.0',
   core: true,
-  description: 'Health, app config and version gate (FR-AUTH-009)',
+  description: 'Health, app config and version gate (FR-AUTH-009); scheduled-job health (/system/jobs); map provider config and key test (/maps/*); address suggestions (/geocode/reverse)',
   dependsOn: ['settings', 'erp-gateway'],
   permissions: [],
   routes: systemRoutes,

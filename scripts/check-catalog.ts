@@ -6,7 +6,7 @@
  *  - every audit action code written in a module's source (`audit.record({ action: '…' })`, either branch of a
  *    `cond ? '…' : '…'`, and the fixed part of a template like `task.${x}`) is declared in the catalog.
  *  - (1.62.0, FR-INB-004) every inbox type has a bn + en label;
- * Reserved modules (microfinance, FR-MF-001) are not built and are skipped.
+ * Microfinance (Ashar Alo, ADR-MF-015) is skipped: it keeps its own settings, flags and audit catalog (mf_* collections), checked by its own tests.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';

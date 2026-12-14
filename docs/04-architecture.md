@@ -82,7 +82,7 @@ From `src/app/register-modules.ts` and each `src/modules/<name>/manifest.ts`. "c
 | `rbac` | core | Permission catalog, overrides and evaluation (FR-RBAC-*) | — |
 | `auth` | core | Login, rotating refresh tokens, password change, sessions (FR-AUTH-*) | `auth.grace-wipe` `*/5 * * * *` |
 | `devices` | `module.devices` | Device binding, approval and remote unbind (FR-AUTH-007) [ADDED] | — |
-| `system` | core | Health, app config and version gate (FR-AUTH-009) | — |
+| `system` | core | Health, app config and version gate (FR-AUTH-009); scheduled-job health (/system/jobs); map provider config and key test (/maps/*); address suggestions (/geocode/reverse) | — |
 | `customers` | `module.customers` | Customer read model from Laravel plus FOS overlay; status, bad suggestion, map, pin corrections and map pins (FR-CUS-*) | `customers.recompute-derived` `*/10 * * * *` |
 | `tags` | `module.tags` | Bad-customer tag, history, approval mode and balance-cleared reviews (FR-TAG-*) | — |
 | `assignments` | `module.assignments` | Areas and staff assignments; computes each customer’s primary assignee (FR-ASG-*) | — |
