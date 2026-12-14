@@ -50,5 +50,8 @@ describe('CORS for the admin panel', () => {
     const res = await t.app.inject({ method: 'GET', url: '/api/v1/system/health', headers: { origin: ORIGIN } });
     expect(res.headers['access-control-allow-origin']).toBe(ORIGIN);
     expect(String(res.headers['access-control-expose-headers']).toLowerCase()).toContain('x-request-id');
+    // 1.102.0 paging of bare-array lists: the browser must be allowed to read these (audit 2026-12-13)
+    expect(String(res.headers['access-control-expose-headers']).toLowerCase()).toContain('x-next-cursor');
+    expect(String(res.headers['access-control-expose-headers']).toLowerCase()).toContain('x-truncated');
   });
 });

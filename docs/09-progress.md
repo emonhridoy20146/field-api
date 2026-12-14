@@ -5,6 +5,17 @@ Order of work across repos for every phase: **field-api contract (openapi.yaml) 
 
 Estimates assume one AI-assisted developer per repo; they are planning aids, not commitments.
 
+## Current state (2026-12-14, contract 1.103.0)
+**Live in the API** (`CONTRACT_VERSION` 1.103.0, 36 modules in `src/app/register-modules.ts`; module list in `04-architecture.md §3.1`):
+- Phase 1 field operations, phase 2 location and phase 3 reports are built in the API (tables below). Screens in admin-web and staff-app follow at their own pace.
+- Latest: collections list `?stage=posted|waiting|problem` and `status` as a comma list (1.103.0); API audit items 1–9 (1.102.0: nearest-first nearby, cut-off-safe promise job every 10 minutes from 00:30 to 02:50 Dhaka, keyset conflict queue, 400 for unreadable cursors, `X-Next-Cursor` / `X-Truncated` on `/assignments`, `/devices`, `/handovers`, map `truncated`); `GET /staff/{id}/day` and offline map rules (1.101.0); conflict hints and leave overlaps (1.100.0); `GET /hr/payroll` (1.99.0); `totalsByStage` (1.98.0); `GET /geocode/reverse` (1.97.0); GPS `pinCheck` (1.96.0); owner-chosen map providers `GET /maps/config` (1.95.0).
+- Decided: F4 / ADR-087 (accepted 2026-12-13): a point taken with a collection, promise or prospect is kept at any time; background tracking off duty stays refused. OD-42 closed.
+
+**Waiting on the owner:**
+- OD-43 leave allowance: no `balanceDays` until the owner defines leave days per type (approvers see `takenDaysThisYear` and overlaps only).
+- OD-44 / ADR-089 (proposed): audit chain under load (audit item 10, not built). Until decided, every audited write links to one chain head in its transaction.
+- Ashar Alo `GET /mf/maps/config`: not built. The map code is in `src/core/maps/` so MF can serve it; adding the `/mf/*` route needs the owner's approval under the MF rules.
+
 ## Phase 0 — Foundations (≈ 2–3 weeks)
 | Item | Repo | Status |
 |---|---|---|
@@ -122,11 +133,16 @@ Estimates assume one AI-assisted developer per repo; they are planning aids, not
 | API audit 2026-12-13, items 1–9: nearest-first nearby, cut-off-safe promise job, keyset conflict queue, literal audit filter, 400 for bad cursors, list-order indexes, photo-delete timeouts, list truncation headers, map `truncated` (contract 1.102.0) | NFR | ✅ API; item 10 (audit chain) waits for the owner (ADR-089, OD-44); admin-web: read `X-Next-Cursor` on /assignments, /devices, /handovers and show `truncated` on the map |
 | Day timeline `GET /staff/{id}/day`; offline map rules in `MapConfig.offline` (added 2026-12-13, contract 1.101.0) | FR-LOC-020, FR-SET-005 | ✅ API; admin-web: staff day page; staff-app: follow `downloadUrl` / `maxTiles` / rate / `refreshDays` when saving maps |
 | Conflict `resolutionHint` / `notifiedAt`; leave `overlapsWith[]` and `takenDaysThisYear` for approvers (added 2026-12-13, contract 1.100.0) | FR-SYNC-007, FR-ATT-020 | ✅ API; staff-app: translate the hint codes, show overlaps to approvers; balance waits for OD-43 |
-| Day timeline `GET /staff/{id}/day`; offline map rules in `MapConfig.offline` (added 2026-12-13, contract 1.101.0) | FR-LOC-020, FR-SET-005 | ✅ API; admin-web: staff day page; staff-app: follow `downloadUrl` / `maxTiles` / rate / `refreshDays` when saving maps |
-| Conflict `resolutionHint` / `notifiedAt`; leave `overlapsWith[]` and `takenDaysThisYear` for approvers (added 2026-12-13, contract 1.100.0) | FR-SYNC-007, FR-ATT-020 | ✅ API; staff-app: translate the hint codes, show overlaps to approvers; balance waits for OD-43 |
-| Conflict `resolutionHint` / `notifiedAt`; leave `overlapsWith[]` and `takenDaysThisYear` for approvers (added 2026-12-13, contract 1.100.0) | FR-SYNC-007, FR-ATT-020 | ✅ API; staff-app: translate the hint codes, show overlaps to approvers; balance waits for OD-43 |
 | Team payroll in one call `GET /hr/payroll` (added 2026-12-13, contract 1.99.0); team performance was already one call (`GET /hr/performance`, 1.62.0) | FR-HR-013 | ✅ API; admin-web: payroll page reads one call per month |
 | Collections list totals by ERP stage `totalsByStage` (added 2026-12-13, contract 1.98.0) | FR-COL-018 | ✅ API; admin-web: show posted / waiting / problem above the list |
+| Collections list `?stage=posted\|waiting\|problem` (same rows `totalsByStage` counts), `status` as a comma list (added 2026-12-13, contract 1.103.0) | FR-COL-018 | ✅ API; admin-web: stage tabs above the list |
+| Owner chooses the map service per client (`map.providers`, secret `map.keys`, `map.offline`), `GET /maps/config` with OSM fallback, `POST /maps/test-key`; sensitive settings hidden in the audit log (added 2026-12-13, contract 1.95.0) | FR-SET-005 | ✅ API (ADR-085); admin-web + staff-app: draw `provider`, fall back to `fallback` |
+| Read one broadcast `GET /broadcasts/{id}`; broadcasts in the phone bootstrap (last 60 days) (contract 1.93.0) | FR-NOT-005 | ✅ API |
+| `GET /visits/{id}` and `GET /promises/{id}` answer the list-row shape (contract 1.92.0) | — | ✅ API |
+| Server-changed attendance days (finalize, approved leave, holidays) reach the phone; `exempt` on my month (contract 1.94.0) | — | ✅ API |
+| Jobs health `GET /system/jobs` (1.88.0); inbox alert `system.scheduler_stale` when jobs stop for 20 minutes (1.89.0) | FR-SYS-001, FR-SYS-002 | ✅ API; admin-web: System page |
+| Money of the day per branch and collector `GET /reports/money-day` (1.90.0); stuck items `GET /reports/stuck-items` (1.91.0) | FR-REP-013, FR-REP-014 | ✅ API |
+| Refresh rotation atomic with a 60 s grace and `REFRESH_RACE` (1.86.0); failed pushes retried through the outbox, broadcast `clientId` (1.87.0) | FR-AUTH-002, FR-NOT-001/005 | ✅ API |
 | Address suggestions at a pin through Barikoi, key server-side, cached (added 2026-12-13, contract 1.97.0) | FR-SET-006 | ✅ API (ADR-088); staff-app / admin-web: call `GET /geocode/reverse` after a pin is placed, hide when `available: false` |
 | No attendance for the super admin: `attendance.exempt`, `attendanceRequired` (added 2026-11-23, contract 1.45.0) | FR-ATT-014 | ✅ API (ADR-060); staff-app hides attendance when false |
 | ERP pull finishes: progress saved per page, budget per customer, unreadable rows skipped and reported, failed branches counted; `pnpm coverage:report` (fixed 2026-11-23, contract 1.44.0) | FR-ERP-002, FR-ERP-007, FR-ERP-008 | ✅ API (ADR-056; setting `erp.customerScope` default `all`, cash invoices shown never due, ADR-057; empty JSON body accepted, the app's reload works); owner: run "Sync from ERP" until `partial` is false, then `pnpm coverage:report` |

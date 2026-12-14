@@ -2,8 +2,9 @@
 
 Backend for the Howlader Electronics **Field Operations System**: field collections with offline sync, visits, notes, promises, attendance, duty-hour location, assignments, handovers, RBAC, audit, notifications and reports. Integrates with the existing Laravel ERP (source of truth for money) through versioned integration endpoints.
 
-- Stack: Node.js 22, TypeScript, Fastify 5, Mongoose 8, MongoDB Atlas, S3-compatible storage, Firebase Cloud Messaging.
-- API: `/api/v1`, contract in [`docs/openapi.yaml`](docs/openapi.yaml).
+- Stack: Node.js 22, TypeScript, Fastify 5, Mongoose 8, MongoDB Atlas, file storage in S3-compatible storage or MongoDB (optional copy of photos to Cloudinary), Firebase Cloud Messaging (HTTP v1).
+- API: `/api/v1`, contract in [`docs/openapi.yaml`](docs/openapi.yaml). The contract version this build implements is `CONTRACT_VERSION` in `src/core/http/contract.ts` (now 1.103.0); `GET /api/v1/system/health` reports it as `contract`.
+- Modules: the only list is `src/app/register-modules.ts` (36 modules incl. `microfinance`, Ashar Alo, under `/api/v1/mf/*`). See `docs/04-architecture.md §3`.
 - Consumers: `admin-web` (Next.js) and `staff-app` (Flutter).
 
 ## Run locally
@@ -63,12 +64,15 @@ Limits of the test setup: rate limits are counted per function instance, the fir
 ## Checks (all run in CI)
 | Command | What it proves |
 |---|---|
-| `pnpm lint` | ESLint (no `any`, injected clock only), Prettier on scripts, module boundaries (dependency-cruiser) |
+| `pnpm lint` | ESLint (no `any`, injected clock only), Prettier on `scripts/` and `mock-erp/`, module boundaries (dependency-cruiser) |
 | `pnpm typecheck` | strict TypeScript |
 | `pnpm test` / `pnpm test:coverage` | unit + integration + contract tests on an in-memory MongoDB replica set; coverage gates |
 | `pnpm check:permissions` | every route declares access; permission keys match `docs/02-requirements.md §3.1` |
+| `pnpm check:catalog` | every setting, audit action and inbox type has bn + en labels and a known group |
 | `pnpm openapi:lint` | contract is well formed; every implemented route is in `docs/openapi.yaml` |
-| `pnpm check:changelog` | `src/` changes come with a `docs/CHANGELOG.md` entry |
+| `pnpm check:changelog` | `src/` changes come with a `docs/CHANGELOG.md` entry (pull requests only) |
+
+CI (`.github/workflows/ci.yml`) runs `check:changelog`, `lint`, `typecheck`, `check:permissions`, `check:catalog`, `openapi:lint`, `test:coverage` and `build`.
 
 New module: `pnpm new:module <name>`, then follow the checklist in `CLAUDE.md §5`.
 
@@ -77,10 +81,11 @@ New module: `pnpm new:module <name>`, then follow the checklist in `CLAUDE.md §
 |---|---|
 | `NODE_ENV` | development / staging / production |
 | `PROCESS_ROLE` | `api` or `worker` |
-| `PORT` | HTTP port |
+| `PORT` | HTTP port (default 4000) |
 | `PUBLIC_BASE_URL` | e.g. https://api.example.com |
 | `ADMIN_WEB_ORIGIN` | CORS allow-origin for admin-web (comma-separated; exact origin, e.g. `https://howlader-apps-admin.vercel.app`, no trailing slash) |
 | `COOKIE_DOMAIN` | parent domain for refresh cookie |
+| `TRUST_PROXY` | read the client IP from `X-Forwarded-For`; unset = true on Vercel, false elsewhere (login lock, ADR-064) |
 | `MONGODB_URI` | Atlas connection string (SRV) |
 | `MONGODB_DB_NAME` | database name |
 | `MF_DB_NAME` | Ashar Alo database on the same cluster (default `ashar_alo`; ADR-MF-003). Staging seed: `MF_SEED_PASSWORD=… pnpm seed:mf` |
@@ -97,23 +102,30 @@ New module: `pnpm new:module <name>`, then follow the checklist in `CLAUDE.md §
 | `ERP_API_TOKEN_NEXT` | next token during rotation |
 | `ERP_MODE` | `live` / `record_only` / `mock` |
 | `ERP_TIMEOUT_MS` | default 10000 |
+| `ERP_WEBHOOK_SECRET` | shared secret of `POST /erp/webhook` (at least 32 characters; unset = webhook off, ADR-074) |
 | `S3_ENDPOINT` | S3-compatible endpoint |
 | `S3_REGION` | region |
 | `S3_BUCKET_MEDIA` | private media bucket |
 | `S3_BUCKET_EXPORTS` | exports bucket |
 | `S3_ACCESS_KEY_ID` | key |
 | `S3_SECRET_ACCESS_KEY` | secret |
-| `STORAGE_DRIVER` | `s3`, `db` (files in MongoDB, ADR-039) or `memory`; empty = automatic |
+| `STORAGE_DRIVER` | `s3`, `db` (files in MongoDB, ADR-039), `cloudinary` (ADR-053) or `memory`; empty = automatic |
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name (ADR-050); photos are copied there when name, key and secret are all set |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret (secret; never logged) |
 | `CLOUDINARY_FOLDER` | optional folder (public id prefix), default `fos` |
 | `FCM_PROJECT_ID` | Firebase project id; with `FCM_SERVICE_ACCOUNT_JSON` pushes go to phones through FCM HTTP v1 (ADR-078), else they are only logged. `GET /system/health` shows `push: fcm|log` |
 | `FCM_SERVICE_ACCOUNT_JSON` | Firebase service-account key (secret; the whole JSON, raw or base64; needs `client_email`, `private_key`). Never logged |
-| `SMS_PROVIDER` / `SMS_API_KEY` / `SMS_SENDER_ID` | proposed SMS module |
+| `SMS_PROVIDER` / `SMS_API_KEY` / `SMS_SENDER_ID` | proposed SMS module; not read by the code yet |
 | `SENTRY_DSN` | error tracking (optional) |
 | `LOG_LEVEL` | info / debug |
 | `TZ_BUSINESS` | `Asia/Dhaka` (fixed) |
+| `CRON_SECRET` | bearer secret for `/api/cron` on Vercel (see above) |
+| `RATE_LIMIT_AUTH_PER_MIN` | login and refresh requests per minute (default 60) |
+| `RATE_LIMIT_PASSWORD_CHANGE_PER_MIN` | password changes per minute (default 10) |
+| `RATE_LIMIT_INGEST_PER_MIN` | `POST /location/points` uploads per minute (default 240) |
+| `SEED_PASSWORD` | password of the `pnpm seed:dev` users (local / staging only) |
+| `MOCK_ERP_PORT` / `MOCK_ERP_HOST` / `MOCK_ERP_TOKEN` | `pnpm mock:erp` listen port (default 4100), host and optional token |
 
 ## Documentation
 | File | Content |

@@ -8,16 +8,16 @@
 | HTTP | Fastify 5 + `fastify-type-provider-zod` | plugin encapsulation = module boundary (ADR-003) |
 | Validation | zod (request/response); responses checked against `docs/openapi.yaml` in tests | ADR-004 |
 | DB | MongoDB Atlas, Mongoose 8 | ADR-001 (fixed) |
-| Jobs | Mongo-backed job runner (`@field/core/jobs`, Agenda-compatible interface) | ADR-008 |
-| Object storage | S3-compatible (AWS S3 / Cloudflare R2 / DO Spaces / Wasabi), `@aws-sdk/client-s3` + presigner | ADR-010 |
-| Push | Firebase Admin SDK (FCM HTTP v1) | — |
+| Jobs | Own scheduler in `src/core/jobs` (5-field cron evaluated in Asia/Dhaka, leases in MongoDB, a missed slot runs once); run by the worker process, or on Vercel by calls to `/api/cron` | ADR-008, ADR-034 |
+| Object storage | `STORAGE_DRIVER`: S3-compatible (`@aws-sdk/client-s3` + presigner), `db` (files in MongoDB behind signed URLs), `cloudinary` (photos), `memory` (development); empty = chosen automatically | ADR-010, ADR-039, ADR-050, ADR-053 |
+| Push | FCM HTTP v1 with plain `fetch`, no SDK (`src/core/push/fcm.ts`); without `FCM_PROJECT_ID` + `FCM_SERVICE_ACCOUNT_JSON` pushes are only logged | ADR-078 |
 | Auth | JWT access (EdDSA/ES256, 15 min) + opaque rotating refresh tokens (hashed in DB) | ADR-006 |
 | Passwords | argon2id | — |
 | Logs | pino JSON, requestId correlation | NFR-OBS-001 |
 | Tests | vitest, supertest/`fastify.inject`, mongodb-memory-server, nock / MSW for ERP, k6 load | 07-test-plan |
 | Lint | eslint + typescript-eslint + dependency-cruiser (boundaries) + prettier | NFR-MNT-001 |
 | Package manager | pnpm | — |
-| Deploy | Docker image, 2 instances behind a load balancer (API) + 1 worker process (jobs) same image, `PROCESS_ROLE=api|worker` | ADR-011 |
+| Deploy | Docker image, 2 instances behind a load balancer (API) + 1 worker process (jobs) same image, `PROCESS_ROLE=api|worker`. Test only: Vercel functions `api/index.js` (API) and `api/cron.js` (jobs + outbox), region `bom1` | ADR-011, ADR-034 |
 
 ## 2. Layering inside a module
 
@@ -30,6 +30,8 @@ domain/ holds pure functions (rules like overdue status, bad-suggestion, stop de
 ```
 
 ## 3. Module list
+
+The table below is the original design (2026-11-15). The modules that exist in the code are listed in §3.1; where they differ, §3.1 is right. `dashboard` is part of `reports` (`GET /dashboard/overview`), stops are part of `location`, and `sms` is not built.
 
 | Module | Flag key (default OFF) | Core? | Owns collections | Public API (index.ts) | Emits | Consumes | Phase |
 |---|---|---|---|---|---|---|---|
@@ -64,6 +66,56 @@ domain/ holds pure functions (rules like overdue status, bad-suggestion, stop de
 | `reports` | `module.reports` | no | `daily_metrics`, `overdue_snapshots`, `exports` | — | `export.ready` | nightly jobs | P3 |
 | `sms` **[ADDED]** | `module.sms` | no | `sms_messages` | `send(to, templateKey, vars)` | — | `collection.received` | P4 |
 | `microfinance` | `module.microfinance` (cannot enable, see FR-MF-001) | no | none (reserved prefix `mf_`) | none | none | none | reserved |
+
+### 3.1 Modules in the code (2026-12-14, contract 1.103.0)
+
+From `src/app/register-modules.ts` and each `src/modules/<name>/manifest.ts`. "core" modules cannot be switched off; every other module has a flag that defaults to OFF. Job schedules are cron in Asia/Dhaka.
+
+| Module | Core / flag | Description (manifest) | Scheduled jobs |
+|---|---|---|---|
+| `audit` | core | Append-only, hash-chained audit log (FR-AUD-*) | — |
+| `settings` | core | Typed org/branch settings, holidays and shifts (FR-SET-*) | — |
+| `flags` | core | In-house feature flags, global default OFF with per-branch overrides (ADR-015) | — |
+| `erp-gateway` | core | The only integration point with the Laravel ERP (ADR-005) | `erp.delta-sync` `*/2 * * * *`<br>`erp.nightly-reconcile` `*/5 2-5 * * *` |
+| `branches` | core | Branch mirror from Laravel plus FOS-only extras (FR-BR-001) | — |
+| `users` | core | FOS users (FR-USER-*) | — |
+| `rbac` | core | Permission catalog, overrides and evaluation (FR-RBAC-*) | — |
+| `auth` | core | Login, rotating refresh tokens, password change, sessions (FR-AUTH-*) | `auth.grace-wipe` `*/5 * * * *` |
+| `devices` | `module.devices` | Device binding, approval and remote unbind (FR-AUTH-007) [ADDED] | — |
+| `system` | core | Health, app config and version gate (FR-AUTH-009) | — |
+| `customers` | `module.customers` | Customer read model from Laravel plus FOS overlay; status, bad suggestion, map, pin corrections and map pins (FR-CUS-*) | `customers.recompute-derived` `*/10 * * * *` |
+| `tags` | `module.tags` | Bad-customer tag, history, approval mode and balance-cleared reviews (FR-TAG-*) | — |
+| `assignments` | `module.assignments` | Areas and staff assignments; computes each customer’s primary assignee (FR-ASG-*) | — |
+| `handovers` | `module.handovers` | Staff-to-staff handover with receiver acceptance, 72 h expiry and temporary cover (FR-HO-*) | `handovers.tick` `*/15 * * * *` |
+| `collections` | `module.collections` | Field collections: idempotent record, ERP posting via outbox, conflicts, void, resolve (FR-COL-*) | `collections.requeue-stuck` `*/10 * * * *` |
+| `cash` | `module.cash` | Cash on hand, limits, final deposits that send collections to the ERP, end-of-day closing (FR-CASH-*) | — |
+| `media` | core | Presigned uploads/downloads to private object storage with sha256 dedupe; copy to Cloudinary; admin deletion (FR-MED-001..004) | — |
+| `visits` | `module.visits` | Customer visits: check-in/out with GPS, outcome, photos (FR-VIS-001..004) | — |
+| `notes` | `module.notes` | Customer notes (15-min edit window) and call/SMS contact attempts (FR-NOTE-001, FR-M-014) | — |
+| `promises` | `module.promises` | Promise-to-pay with supersede, reminders, nightly evaluation and customer promise cycles and history (FR-PRM-001..003, FR-PRM-007, FR-PRM-009) | `promises.evaluate` `30,40,50 0 * * *`<br>`promises.evaluate-more` `*/10 1-2 * * *`<br>`promises.remind` `0 9 * * *`<br>`promises.follow-up-alert` `45 9 * * *` |
+| `attendance` | `module.attendance` | Work-in/out, breaks, derived days, corrections, auto-close and leave (FR-ATT-001..008) | `attendance.auto-close` `*/15 * * * *`<br>`attendance.finalize` `*/5 0-5 * * *`<br>`attendance.selfie-stuck` `*/15 * * * *` |
+| `sync` | `module.sync` | Offline sync for the staff app: pull change feed, push mutation batch, bootstrap snapshot, device sync health (FR-SYNC-001..006) | — |
+| `notifications` | `module.notifications` | Notification center, push with quiet hours, broadcasts (FR-NOT-001..005) | — |
+| `inbox` | `module.inbox` | "Needs attention" exceptions inbox fed by domain events (FR-INB-001) | — |
+| `reports` | `module.reports` | Overview dashboard (FR-DSH-001), staff performance with targets, branch trends, reconciliation, leaderboard and own performance, data quality, exports incl. Bangla PDF (FR-REP-001..005, FR-COL-014/015, FR-CUS-009) | `reports.overdue-snapshot` `30 23 * * *`<br>`reports.exports` `* * * * *` |
+| `search` | `module.search` | Global search across customers, staff and receipts (FR-SRCH-001) | — |
+| `location` | `module.location` | Duty-hours location: ingest with filters, tracking token, heartbeat, latest map, route history, stops, daily summary, device state events, tracking watchdog and gaps (FR-LOC-001..018) | `location.summarize` `*/5 1-6 * * *`<br>`location.watchdog` `*/3 * * * *` |
+| `cowork` | `module.cowork` | Staff working together: invite, accept, joint visits and their credit (FR-CW-001..005) | `cowork.end-day` `5 0 * * *` |
+| `targets` | `module.targets` | Daily amount and visit targets per staff with branch defaults, dated so history never changes (FR-COL-015) | — |
+| `tasks` | `module.tasks` | Free-form tasks an admin gives to field staff with a note: notify, resolve request, admin verification (FR-TASK-001..005) | — |
+| `activity` | `module.activity` | Staff activity feed for admins: collections, visits, promises and pins as they happen, with a count of what is new (FR-ACT-001) | — |
+| `places` | `module.places` | Map places: text markers (name, icon, note) staff and the office put on the map; staff move requests approved by the office (FR-PLC-001..006) | — |
+| `prospects` | `module.prospects` | Possible customers recorded by staff and the office; converted to a customer or dropped, re-opened when they return (FR-PRO-001) | — |
+| `requests` | `module.requests` | Requests / tickets from staff with a traced, append-only timeline: area manager and super admin queues, forward, assign, resolve (FR-REQ-001..006, ADR-066) | — |
+| `microfinance` | `module.microfinance` | Ashar Alo microfinance: separate database, identity (aud mf), RBAC, branches, users, settings, flags (MF-1 skeleton) | `mf.tracking.watchdog` `*/5 * * * *`<br>`mf.attendance.autoClose` `*/15 * * * *`<br>`mf.promises` `30 0 * * *`<br>`mf.portfolio.snapshot` `55 23 * * *`<br>`mf.integrity` `30 2 * * *` |
+| `hr` | core | ERP HR attendance v2 + payroll v2: attendance sent to the ERP, ERP day results, schedule, off-day plans, payslips, targets and performance read back (FR-HR-001..006) | `hr.send-unlinked` `17 * * * *` |
+
+Notes:
+- `system` also serves `GET /system/jobs` (jobs health), `GET /maps/config` and `POST /maps/test-key` (map providers; the resolution lives in `src/core/maps/`) and `GET /geocode/reverse` (Barikoi address suggestions).
+- `promises.evaluate` runs at 00:30, 00:40 and 00:50 and `promises.evaluate-more` every 10 minutes from 01:00 to 02:50, so the nightly evaluation can continue where a cut-off run stopped.
+- `reports.exports` runs every minute and builds the queued exports.
+- `microfinance` (Ashar Alo) is built under `/api/v1/mf/*` with its own database (`MF_DB_NAME`) and `aud: "mf"` tokens. Its flag stays off until `microfinance.legalApproved` is set (FR-MF-001).
+- Not jobs: the outbox is dispatched every 5 s by the worker (`src/app/worker.ts`), and on Vercel at the end of each `/api/cron` call.
 
 Future features land in `src/modules/<new-feature>/`. Examples already reserved by name: `payment-verify` (bKash/Nagad API verification), `printing` (server receipt PDF), `targets`, `complaints`, `microfinance`.
 
@@ -152,31 +204,33 @@ field-api/
 ├── package.json · pnpm-lock.yaml · tsconfig.json · vitest.config.ts
 ├── .env.example
 ├── .dependency-cruiser.cjs
-├── .eslintrc.cjs · .prettierrc
+├── eslint.config.js · .prettierrc
 ├── Dockerfile · docker-compose.yml          # mongo + minio + mock-erp for local dev
 ├── docs/
 │   ├── 01-system-analysis.md … 09-progress.md
 │   ├── openapi.yaml                          # API contract (source of truth)
 │   ├── erp-integration-spec.md
-│   ├── runbooks/                             # backup-restore.md, incident.md, rotate-secrets.md
 │   └── CHANGELOG.md
+├── api/                                      # Vercel test functions: index.js (API), cron.js (jobs + outbox)
+├── vercel.json
 ├── scripts/
-│   ├── gen-types.ts                          # openapi → src/generated/api.d.ts
-│   ├── check-permissions.ts                  # unique keys, used ⊆ declared
-│   ├── seed-dev.ts · seed-profile-prod-p1.ts # flags ON for released modules
-│   └── restore-drill.sh
+│   ├── check-permissions.ts · check-catalog.ts · check-changelog.ts · openapi-lint.ts
+│   ├── migrate.ts · seed-dev.ts · seed-mf-staging.ts · smoke.ts · new-module.ts
+│   └── gen-jwt-keys.ts · coverage-report.ts · unlock.ts
 ├── templates/module/                         # scaffold for a new module
 ├── test/
 │   ├── fixtures/erp/                         # recorded Laravel responses (JSON) per endpoint/version
 │   ├── contract/                             # ERP fixtures + OpenAPI conformance
-│   ├── helpers/                              # app factory, auth helper, clock mock
-│   └── load/                                 # k6 scripts
+│   ├── integration/                          # route tests on mongodb-memory-server (replica set)
+│   └── helpers/                              # app factory, auth helper, clock mock
 ├── mock-erp/                                 # tiny Fastify server serving fixtures (local + CI)
 └── src/
     ├── main.ts                               # starts api or worker by PROCESS_ROLE
+    ├── cli.ts                                # production first-run steps: migrate, create-admin
     ├── app/
     │   ├── build-app.ts                      # Fastify instance, plugins, error handler
     │   ├── register-modules.ts               # the ONLY list of manifests
+    │   ├── serverless.ts                     # Vercel: API handler and the /api/cron tick
     │   └── worker.ts                         # job runner + outbox dispatcher
     ├── core/
     │   ├── config/                           # env schema (zod), typed config
@@ -191,19 +245,21 @@ field-api/
     │   ├── geo/                              # haversine, bbox, BD bounds, polyline simplify
     │   ├── idempotency/                      # store + middleware
     │   ├── module/                           # ModuleManifest types, loader, validator
+    │   ├── maps/                             # map providers and /maps/config resolution (shared with Ashar Alo)
+    │   ├── push/ · storage/ · changefeed/ · context/
     │   └── logger/
-    ├── shared/                               # pure types/utilities with no I/O
-    ├── generated/api.d.ts                    # from openapi (do not edit)
+    ├── shared/                               # pure types/utilities with no I/O (e.g. domain/pin-check.ts)
     └── modules/
         ├── auth/            ├── rbac/          ├── users/          ├── branches/
         ├── settings/        ├── flags/         ├── audit/          ├── devices/
         ├── erp-gateway/     ├── customers/     ├── tags/           ├── assignments/
         ├── handovers/       ├── collections/   ├── cash/           ├── visits/
         ├── notes/           ├── promises/      ├── media/          ├── attendance/
-        ├── sync/            ├── notifications/ ├── inbox/          ├── dashboard/
-        ├── search/          ├── location/      ├── stops/          ├── reports/
-        ├── sms/             └── microfinance/  # README.md + manifest only (reserved)
-        └── <every module>/
+        ├── sync/            ├── notifications/ ├── inbox/          ├── reports/
+        ├── search/          ├── location/      ├── system/         ├── cowork/
+        ├── targets/         ├── tasks/         ├── activity/       ├── places/
+        ├── prospects/       ├── requests/      ├── hr/             └── microfinance/  # Ashar Alo, /mf/*
+        └── <every module>/   # actual files vary by module; the layout below is the template
             ├── manifest.ts
             ├── index.ts                      # public API (the only importable file)
             ├── routes.ts                     # Fastify plugin
@@ -318,11 +374,14 @@ app batches ≤500 points → POST /location/points (gzip)
  → filter accuracy > 50 m, speed > 120 km/h, future timestamps, duplicates (userId+recordedAt)
  → insertMany into time-series `location_points` (ordered:false)
  → upsert `location_latest`
- → emit location.batch_ingested → stops job (incremental per user, every 5 min) 
+ → stops are detected when the route is read (settings `stops.radiusM`, `stops.minDwellMin`; fake-GPS points not counted)
+In the code (2026-12-14): `location.maxSpeedKmh` (default 120) drops a point; `location.maxAccuracyM` (default 50)
+keeps a less accurate point on the live map only, not on the route. The day summary is the job `location.summarize`
+(every 5 min from 01:00 to 06:55 Dhaka); there is no `location.batch_ingested` event.
 ```
 
 ### 7.6 ERP delta sync
-Every 5 min per branch: `GET changes since cursor` → upsert `erp_customers` (with `erpFetchedAt`, `erpVersion`) → recompute status → change-feed entries for affected assignees → store cursor. Nightly 02:00 Dhaka: full reconcile per branch (paged) to catch missed deltas; mark customers missing from ERP as `erpStatus=missing` (never delete). On the serverless host the reconcile runs in parts (every 5 minutes 02:00–05:55, each inside the cron call's budget, resumed from `erp_sync_state` `reconcile`.`resume`) until the night's run is finished.
+Job `erp.delta-sync` every 2 min (and the ERP webhook since 1.56.0, ADR-074): `GET changes since cursor` → upsert `erp_customers` (with `erpFetchedAt`, `erpVersion`) → recompute status → change-feed entries for affected assignees → store cursor. Nightly (`erp.nightly-reconcile`, every 5 min from 02:00 to 05:55 Dhaka, continuing where it stopped): full reconcile per branch (paged) to catch missed deltas; mark customers missing from ERP as `erpStatus=missing` (never delete). On the serverless host the reconcile runs in parts (every 5 minutes 02:00–05:55, each inside the cron call's budget, resumed from `erp_sync_state` `reconcile`.`resume`) until the night's run is finished.
 
 ## 8. Environments
 `local` (docker-compose: mongo replica set, minio, mock-erp) · `staging` (Atlas M10, Laravel staging or mock-erp) · `production` (Atlas M10→M20, region close to Bangladesh, see OD-08). Same image, config via env.

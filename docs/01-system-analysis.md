@@ -2,6 +2,7 @@
 
 > Spec version 1.0.0 · 2026-11-15 · Status: initial specification
 > This file is the **system-wide** analysis. `admin-web` and `staff-app` have their own 01 files that point back here for shared context.
+> **State of the code (2026-12-14, contract 1.103.0):** the analysis below is the original one. What changed since is noted inline as *Now:*; the module list is `04-architecture.md §3.1`, the roadmap state `09-progress.md`.
 
 ---
 
@@ -49,6 +50,8 @@ The **Field Operations System (FOS)** adds what the ERP does not do:
    Optional (proposed): SMS gateway for customer receipts, called only by field-api.
 ```
 
+*Now:* the ERP field API base is `ERP_BASE_URL` (e.g. `…/api/field/v1`), with a bearer token (`ERP_API_TOKEN`) and an optional signed webhook from the ERP (`POST /erp/webhook`, ADR-074). Files are stored in S3-compatible storage or in MongoDB, with photos optionally copied to Cloudinary (`STORAGE_DRIVER`, ADR-039/050/053). The map service is chosen by the owner per client in settings (`map.providers`, keys kept server-side in `map.keys`) and served by `GET /maps/config` with an OpenStreetMap fallback (ADR-085); address suggestions come from Barikoi through `GET /geocode/reverse` (ADR-088). No SMS gateway is built.
+
 ### Rules that follow from the context
 1. `admin-web` and `staff-app` **only** talk to `field-api` (plus map tiles, FCM and presigned object-storage URLs). They never call Laravel.
 2. `field-api` is the **only** component holding Laravel credentials.
@@ -60,8 +63,10 @@ The **Field Operations System (FOS)** adds what the ERP does not do:
 | Actor | Count now → planned | Channel | Notes |
 |---|---|---|---|
 | Super admin | 1–2 | admin-web | Owner / head office. Full access, permission toggles, feature flags. |
+| Area manager | a few | admin-web | *Now:* role `area_manager` (1.48.0, ADR-065): every branch, but never user, role, password, flag or settings management; not device-bound. |
 | Branch manager | 1 per branch (~5–10) | admin-web (desktop + phone browser), optionally staff-app | Scoped to their branches. |
 | Field staff | 20–30 → ~100 | staff-app (low-end Android) | Several on motorbikes. Scoped to assigned customers/areas. |
+| Viewer | a few | admin-web | *Now:* role `viewer`: read-only, scoped to branches. |
 | Laravel integration user | 1 | server-to-server | Sanctum token, least privilege. |
 | Customer | thousands | none directly | Optional SMS receipt (proposed). |
 | Laravel maintainer | 1 | — | Implements the integration endpoints later. |
@@ -170,7 +175,7 @@ Grouped by why a premium client will ask for them:
 4. Let a new feature be added as a module without touching existing modules.
 
 ## 9. Out of scope (now)
-- Microfinance implementation (boundary reserved only).
+- Microfinance implementation (boundary reserved only). *Now:* built as Ashar Alo (ADR-MF-015, owner approval 2026-12-03) in `src/modules/microfinance/` under `/api/v1/mf/*`, own database and `aud: "mf"` tokens; flag off until `microfinance.legalApproved` is set.
 - Any change to Laravel schema or business logic.
 - iOS app (Flutter keeps the door open).
 - Customer-facing app or portal.
