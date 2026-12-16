@@ -59,7 +59,9 @@ export interface ChangeInput {
 export async function recordChanges(changes: ChangeInput[], session?: ClientSession, target: FeedTarget = howlader): Promise<void> {
   const real = changes
     .map((c) => ({ ...c, userIds: c.userIds.filter((u): u is string => !!u) }))
-    .filter((c) => c.userIds.length > 0 || !!c.fanoutBranchId);
+    // 2026-12-16: an entry with only a branch (an unassigned customer in an `assigned` branch) is kept for the devices
+    // that see the whole branch (managers, viewers, admins); before it was dropped and they never got the change.
+    .filter((c) => c.userIds.length > 0 || !!c.fanoutBranchId || !!c.branchId);
   if (!real.length) return;
   // Another feed target (Microfinance, own connection) keeps its own session handling.
   if (!session && target === howlader) return withTransaction((own) => writeChanges(real, own, target));
