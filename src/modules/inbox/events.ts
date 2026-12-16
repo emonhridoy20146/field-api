@@ -114,6 +114,8 @@ const RAISE: Raise[] = [
     context: (p) => ({
       customer: { id: str(p.customerId), ...(i18n(p.customerName) ? { name: i18n(p.customerName)! } : {}), ...(str(p.customerCode) ? { code: str(p.customerCode) } : {}) },
       ...(str(p.ownerId) ? { staff: { id: str(p.ownerId) } } : {}),
+      // 2026-12-16: who recorded the promise (name read when listed); events from before have none.
+      ...(str(p.createdBy) ? { maker: { id: str(p.createdBy) } } : {}),
       amountPoisha: num(p.promisedAmountPoisha),
       date: str(p.promisedDate) || undefined,
       breakCount: num(p.breakCount),

@@ -65,11 +65,13 @@ export const FROM_EVENT: Record<string, (p: P) => ActivityDraft | null> = {
       key: `promise:${id}`,
       type: 'promise',
       branchId: str(p.branchId) || null,
-      actorId: str(p.ownerId) || null,
+      // 2026-12-16 (owner report): the actor is who recorded the promise, not the assignee who owns it; events from
+      // before carry only ownerId.
+      actorId: str(p.createdBy) || str(p.ownerId) || null,
       customerId: str(p.customerId) || null,
       entity: 'promise',
       entityId: id,
-      data: { ...(str(p.promisedDate) ? { promisedDate: str(p.promisedDate) } : {}) },
+      data: { ...(str(p.promisedDate) ? { promisedDate: str(p.promisedDate) } : {}), ...(num(p.promisedAmountPoisha) !== null ? { promisedAmountPoisha: num(p.promisedAmountPoisha)! } : {}) },
     };
   },
   // 1.33.0: the collector deleted their own cash collection before it was deposited (FR-COL-016).
