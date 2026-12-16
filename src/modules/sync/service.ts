@@ -92,6 +92,22 @@ async function envelope(user: AuthUser) {
 
 // ---------------- pull (FR-SYNC-001) ----------------
 
+/**
+ * Which feed entries a device reads. Own entries, plus branch-wide ones of the user's branches (ADR-038). 1.105.1
+ * (production report 2026-12-16, due-today counts differing by account): users who see whole branches regardless
+ * of `customers.staffVisibility` — everyone but field staff, as in the customer scope — also read every entry of
+ * their branches (all branches for all-branch users). Before, in an `assigned` branch an entry reached only the
+ * assignee, so a manager's, viewer's or admin's device kept the snapshot's due-today status, ERP balances and
+ * unassigned customers until the record was opened. Each loader still applies the user's scope.
+ */
+function feedAudience(user: AuthUser): Record<string, unknown> {
+  const own = { userIds: user.id };
+  if (hasAllBranches(user)) return { $or: [own, { branchId: { $ne: null } }] };
+  if (!user.branchIds.length) return own;
+  const branchWide = user.role === 'field_staff' ? { fanoutBranchId: { $in: user.branchIds } } : { branchId: { $in: user.branchIds } };
+  return { $or: [own, branchWide] };
+}
+
 export async function pull(user: AuthUser, q: { cursor: string; limit: number; fresh?: boolean | undefined }, meta?: { appVersion?: string | null }, state?: DeviceStateInput) {
   const since = parseCursor(q.cursor);
   // 1.56.0 (FR-ERP-012): pull-to-refresh runs a short ERP sync first (skipped when recent; never fails the pull).
@@ -104,7 +120,7 @@ export async function pull(user: AuthUser, q: { cursor: string; limit: number; f
   if (since > head || since < floor || (since < head && (!oldest || since + 1 < oldest.seq))) throw new AppError('CURSOR_EXPIRED');
 
   // Own changes, plus branch-wide ones of the user's branches (ADR-038); each loader still applies the user's scope.
-  const audience = user.branchIds.length ? { $or: [{ userIds: user.id }, { fanoutBranchId: { $in: user.branchIds } }] } : { userIds: user.id };
+  const audience = feedAudience(user);
   const rows = await ChangeModel.find({ ...audience, seq: { $gt: since } }).sort({ seq: 1 }).limit(q.limit + 1).lean();
   const page = rows.slice(0, q.limit);
   const hasMore = rows.length > q.limit;

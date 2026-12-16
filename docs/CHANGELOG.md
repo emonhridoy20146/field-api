@@ -3,6 +3,9 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — managers', viewers' and admins' phones missed customer changes in `assigned` branches (production report 2026-12-16, "due today" counts differ by account)
+- Cause: with `customers.staffVisibility = assigned` a customer's change-feed entry went to its assignee only (no branch fan-out), and an unassigned customer's entry was dropped. Accounts that see the whole branch (everyone but field staff, as in the customer scope; all branches for all-branch users) never pulled those entries, so their phones kept the snapshot's due-today status (the daily recompute), ERP balances and unassigned customers until the customer was opened (`GET /customers/{id}` refreshes the record on the phone).
+- Fix: `GET /sync/pull` also returns every entry of the user's branches to those accounts (all entries with a branch for all-branch users); entries with only a branch are kept. Field staff unchanged. Loaders still apply scope. No contract change (1.105.0), no migration. Devices converge on the next change of each record; a fresh snapshot (re-login / bootstrap) converges at once. Test: `test/integration/sync-manager-feed.test.ts`.
 ### Changed — managers' phones shown to their branch's staff by default (owner decision 2026-12-14, OD-45 closed)
 - `collections.shareManagerPhone` defaults to **true** again: `GET /collections/contacts` returns the branch manager's phone. The setting stays (org-wide and per branch) so the owner can switch it off; off = `phone: null`, the app offers an in-app request. No contract change (1.105.0), no migration. Test: `test/integration/collection-contacts.test.ts`.
 ### Added — "call manager" on a collection problem `GET /collections/contacts` (contract 1.105.0, FR-COL-019, staff-app request)
