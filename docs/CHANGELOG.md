@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — phones kept yesterday's per-row figures (coordinator / staff-app 2026-12-16)
+- The derived-status recompute (`customers.recompute-derived`, every 10 minutes from `/api/cron`, resumes where a run stopped) sent a customer through the change feed only when the due-today, overdue or bad badge flipped. A customer overdue on both days (daysOverdue +1, perhaps a larger overdue amount, a new next due date or instalment, missed count) was never re-sent, so phones showed the figures of the day they last pulled it. It now sends the customer whenever any client-visible derived figure changed (not when only the day stamp did), with batched feed writes. Docs: `CustomerListItem.nextDueDate` described (earliest date today or later with money due; never past). No contract version change (description only), no migration. Test: `test/integration/sync-daily-derived.test.ts` (across 18:00 UTC).
 ### Fixed / Added — the office sees who made a promise (contract 1.106.0, owner report 2026-12-16)
 - A promise belongs to the customer's assignee (`ownerId`, who follows it up) but may be recorded by someone else (`createdBy`: a branch manager, another staff member). The activity line "promise" named the owner as `actor`, and the broken-promise inbox item named only the owner, so the office saw the wrong person or no maker.
 - `GET /activity`: a promise line's `actor` is now who recorded it; `data.promisedAmountPoisha` added. Lines written before keep the owner.

@@ -9374,7 +9374,7 @@ components:
         location: { $ref: '#/components/schemas/CustomerLocation' }
         distanceM: { type: [integer, 'null'] }
         totalOutstandingPoisha: { type: integer }
-        nextDueDate: { type: [string, 'null'], format: date }
+        nextDueDate: { type: [string, 'null'], format: date, description: 'Earliest date, today or later (Dhaka), with money still due on an active plan; never a past date (missed dates count in `daysOverdue` / `overduePoisha`). null = nothing due from today on. Worked out by the server for the day of its last recompute (every 10 minutes; a customer is sent through the change feed when any of these figures changes)' }
         daysOverdue: { type: integer }
         badges: { type: array, items: { $ref: '#/components/schemas/CustomerStatus' } }
         tag: { $ref: '#/components/schemas/Tag' }
