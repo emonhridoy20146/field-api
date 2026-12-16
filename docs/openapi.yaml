@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Howlader Field Operations API
-  version: 1.105.0
+  version: 1.106.0
   description: |
     Contract owned by field-api. Consumers (admin-web, staff-app) generate types from this file.
     Conventions (auth, pagination, idempotency, errors) are described in docs/05-api-contract.md.
@@ -11062,7 +11062,7 @@ components:
         type: { type: string, enum: [collection, visit, promise, pin, collection_withdrawn, collection_edited, deposit_deleted], description: 'Since 1.33.0 also collection_withdrawn (a collector deleted their own cash collection), collection_edited (they corrected it) and deposit_deleted (an office user deleted a staff deposit; `actor` is the staff member, `by` the office user)' }
         at: { type: string, format: date-time }
         branchId: { type: [string, 'null'] }
-        actor: { type: [object, 'null'], description: 'The staff member; null only for lines written before the event named them', properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string } } }
+        actor: { type: [object, 'null'], description: 'The staff member; null only for lines written before the event named them. Since 1.106.0 a promise line names who recorded the promise (before: the customer''s assignee who owns it; lines written before keep that)', properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string } } }
         customer: { type: [object, 'null'], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string } } }
         by: { type: [object, 'null'], description: '1.33.0: the office user who did it to the actor''s record (deposit_deleted); null otherwise', properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, employeeCode: { type: string } } }
         entity: { type: string, enum: [collection, visit, promise, customer, deposit], description: 'What a click opens (a pin opens the customer; a deposit opens the deposit drawer)' }
@@ -11077,6 +11077,7 @@ components:
             method: { type: string }
             outcome: { type: string }
             promisedDate: { type: string, format: date }
+            promisedAmountPoisha: { type: integer, description: 'Added in 1.106.0. promise: the promised amount (lines written before have none)' }
             applied: { type: boolean }
             flags: { type: array, items: { type: string } }
         unseen: { type: boolean, description: 'Newer than the caller''s last "seen"' }
@@ -11102,6 +11103,7 @@ components:
       properties:
         customer: { type: object, required: [id], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, code: { type: string } } }
         staff: { type: object, required: [id], properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, branchCode: { type: [string, 'null'] } } }
+        maker: { type: object, required: [id], description: 'Added in 1.106.0. promise.broken: who recorded the promise (name and branch code read when listed); `staff` is who follows it up (the customer''s assignee). Items raised before have none: show `staff`', properties: { id: { type: string }, name: { $ref: '#/components/schemas/I18nText' }, branchCode: { type: [string, 'null'] } } }
         amountPoisha: { type: integer }
         date: { type: string, format: date }
         breakCount: { type: integer }
