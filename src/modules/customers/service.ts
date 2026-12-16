@@ -393,6 +393,14 @@ export async function markMissing(erpBranchId: string, seen: string[]): Promise<
   return n;
 }
 
+/** Did a client-visible part of the derived status change? `computedFor` alone (same figures, new day) is not a change. */
+function derivedChanged(prev: unknown, next: Record<string, unknown>): boolean {
+  if (!prev || typeof prev !== 'object') return true;
+  const { computedFor: _a, ...a } = prev as Record<string, unknown>;
+  const { computedFor: _b, ...b } = next;
+  return JSON.stringify(a) !== JSON.stringify(b);
+}
+
 /**
  * Dates move even when data does not, so re-derive status (due today, overdue, missed) for everyone whose status was
  * worked out for an earlier day. Owner report 2026-12-12: run only at 00:05, a night without a cron call (or a run cut
@@ -404,19 +412,25 @@ export async function recomputeAllDerived(opts: { budgetMs?: number } = {}): Pro
   const date = today();
   const deadline = opts.budgetMs !== undefined ? performance.now() + opts.budgetMs : null;
   let n = 0;
+  const feed: ChangeInput[] = [];
   // Also documents derived before 1.14.0, which have no missedCount yet (ADR-035).
   const cursor = CustomerModel.find({ $or: [{ 'derived.computedFor': { $ne: date } }, { 'derived.missedCount': null }] })
     .lean()
     .cursor();
   for await (const c of cursor as AsyncIterable<Doc>) {
     if (deadline !== null && performance.now() >= deadline) break;
-    const prevBad = !!c.derived?.badSuggested;
     const derived = derivedFor(c.plans ?? [], date);
     await CustomerModel.updateOne({ _id: c._id }, { $set: { derived }, $inc: { version: 1 } });
-    if (prevBad !== derived.badSuggested || c.derived?.overdue !== derived.overdue || c.derived?.dueToday !== derived.dueToday)
-      await recordChange(await customerFeed(c._id.toHexString(), c.branchId, [c.fos?.assigneeId]));
+    // 2026-12-16 (staff-app keeps the per-row figures it pulled): send the customer whenever anything a client sees
+    // moved, not only a badge flip. Before, a customer overdue yesterday and today (daysOverdue +1, perhaps a larger
+    // overdue amount, a new next due date) never came through the feed, so phones showed yesterday's figures.
+    if (derivedChanged(c.derived, derived)) {
+      feed.push(await customerFeed(c._id.toHexString(), c.branchId, [c.fos?.assigneeId]));
+      if (feed.length >= 500) await recordChanges(feed.splice(0));
+    }
     n++;
   }
+  await recordChanges(feed);
   return n;
 }
 
