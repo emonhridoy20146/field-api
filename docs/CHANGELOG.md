@@ -3,6 +3,8 @@
 All notable changes. Format: Keep a Changelog; contract version = `docs/openapi.yaml` `info.version`.
 
 ## [Unreleased]
+### Fixed — contract text: who may change or remove a customer phone (doc only)
+- `PATCH` and `DELETE /customers/{id}/phones/{number}` and the sync mutation `customer_phone_edit` are guarded by `customer.phone.change` (super admin by default; others ask through a request), as the code and the permission catalog have it. `docs/openapi.yaml` said `customer.phone.manage` (which guards only `POST …/phones` and `customer_phone`). No behaviour change, no contract version change.
 ### Fixed — phones kept yesterday's per-row figures (coordinator / staff-app 2026-12-16)
 - The derived-status recompute (`customers.recompute-derived`, every 10 minutes from `/api/cron`, resumes where a run stopped) sent a customer through the change feed only when the due-today, overdue or bad badge flipped. A customer overdue on both days (daysOverdue +1, perhaps a larger overdue amount, a new next due date or instalment, missed count) was never re-sent, so phones showed the figures of the day they last pulled it. It now sends the customer whenever any client-visible derived figure changed (not when only the day stamp did), with batched feed writes. Docs: `CustomerListItem.nextDueDate` described (earliest date today or later with money due; never past). No contract version change (description only), no migration. Test: `test/integration/sync-daily-derived.test.ts` (across 18:00 UTC).
 ### Fixed / Added — the office sees who made a promise (contract 1.106.0, owner report 2026-12-16)
