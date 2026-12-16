@@ -27,6 +27,8 @@ export type Severity = keyof typeof RANK;
 export interface InboxContext {
   customer?: { id: string; name?: I18n; code?: string };
   staff?: { id: string; name?: I18n; branchCode?: string | null };
+  /** 2026-12-16: promise.broken — who recorded the promise (staff = who follows it up). */
+  maker?: { id: string; name?: I18n; branchCode?: string | null };
   amountPoisha?: number;
   date?: string;
   breakCount?: number;
@@ -52,13 +54,17 @@ function contextOf(i: Lean, staff: Map<string, StaffInfo>): InboxContext {
     const s = staff.get(c.staff.id);
     c.staff = { id: c.staff.id, name: s?.name ?? c.staff.name ?? { bn: '', en: '' }, branchCode: s?.branchCode ?? c.staff.branchCode ?? null };
   }
+  if (c.maker) {
+    const s = staff.get(c.maker.id);
+    c.maker = { id: c.maker.id, name: s?.name ?? c.maker.name ?? { bn: '', en: '' }, branchCode: s?.branchCode ?? c.maker.branchCode ?? null };
+  }
   return c;
 }
 
 const staffIdOf = (i: Lean): string | null => (i.context as InboxContext | null)?.staff?.id ?? (i.entity === 'user' ? (i.entityId as string) : null);
 
 async function staffOf(rows: Lean[]): Promise<Map<string, StaffInfo>> {
-  const ids = [...new Set(rows.map(staffIdOf).filter((x): x is string => !!x && isOid(x)))];
+  const ids = [...new Set(rows.flatMap((i) => [staffIdOf(i), (i.context as InboxContext | null)?.maker?.id ?? null]).filter((x): x is string => !!x && isOid(x)))];
   if (!ids.length) return new Map();
   const [users, codes] = await Promise.all([getUsers(ids), branchCodesOf(ids)]);
   return new Map(ids.flatMap((id) => { const u = users.get(id); return u ? [[id, { name: u.name, branchCode: codes.get(id) ?? null }] as const] : []; }));

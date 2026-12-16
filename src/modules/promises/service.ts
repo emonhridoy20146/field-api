@@ -282,7 +282,7 @@ export async function create(user: AuthUser, input: z.infer<typeof createSchema>
     // FR-AUD-001: the office recording a promise from admin-web is audited (the app's promises are the staff's own work).
     if (user.client === 'web')
       await audit.record({ actor: user, action: 'promise.created', entity: 'promise', entityId: lean._id.toHexString(), branchId: c.branchId, after: { customerId: c.id, erpPlanId, promisedDate: input.promisedDate, promisedAmountPoisha: input.promisedAmountPoisha, followUpOf: lean.followUpOf ?? null }, ...(meta ? { meta } : {}) });
-    await ctx().bus.emit('promise.created', { promiseId: lean._id.toHexString(), customerId: c.id, branchId: c.branchId, ownerId: lean.ownerId, promisedDate: input.promisedDate });
+    await ctx().bus.emit('promise.created', { promiseId: lean._id.toHexString(), customerId: c.id, branchId: c.branchId, ownerId: lean.ownerId, createdBy: lean.createdBy ?? lean.ownerId, promisedDate: input.promisedDate, promisedAmountPoisha: input.promisedAmountPoisha });
     return { statusCode: 201, body: await named(lean) };
   } catch (e) {
     if (isDuplicateKey(e)) return create(user, input, meta);
@@ -440,7 +440,8 @@ async function closeEffects(p: Lean, status: 'kept' | 'partially_kept' | 'broken
   await syncOverlay(p.customerId);
   await touch(p);
   await recomputeCycle(p.customerId as string);
-  const base = { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, status, paidTowardsPoisha: paid };
+  // 2026-12-16: `createdBy` = who recorded it (may differ from the owner who follows it up), shown to the office.
+  const base = { promiseId: p._id.toHexString(), customerId: p.customerId, branchId: p.branchId, ownerId: p.ownerId, createdBy: p.createdBy ?? p.ownerId, status, paidTowardsPoisha: paid };
   if (status === 'kept') await ctx().bus.emit('promise.kept', base);
   else {
     // 1.62.0 (FR-INB-004): who, how much, when and how often, so the attention item reads on its own.
